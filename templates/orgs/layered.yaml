@@ -1,0 +1,40 @@
+name: 多层团队
+about: 总监、2 个主任，各带 2 个组长。适合一个人已经记不住的大项目，花费也最高。
+en:
+  name: Layered
+  about: The director and two leads with two group leads each. For projects too big for one memory; costs the most.
+leads:
+  - name: product
+    title: 产品主任
+    intro: 负责用户看得到的一切，带两个组长。
+    duties: [页面, 交互, 使用说明]
+    en: { title: Product Lead, intro: "Looks after everything users see, with two group leads.", duties: [Pages, Interaction, User guides] }
+  - name: web
+    title: 页面组长
+    reports_to: product
+    intro: 负责页面和样式。
+    duties: [页面, 样式]
+    en: { title: Pages Group Lead, intro: Looks after the pages and their styles., duties: [Pages, Styles] }
+  - name: guide
+    title: 体验组长
+    reports_to: product
+    intro: 负责操作流程和使用说明。
+    duties: [操作流程, 使用说明, 多语言]
+    en: { title: Experience Group Lead, intro: Looks after how things are done and explained., duties: [User flows, User guides, Languages] }
+  - name: platform
+    title: 平台主任
+    intro: 负责页面背后的一切，带两个组长。
+    duties: [业务逻辑, 数据, 发布]
+    en: { title: Platform Lead, intro: "Looks after everything behind the pages, with two group leads.", duties: [Business logic, Data, Releases] }
+  - name: api
+    title: 接口组长
+    reports_to: platform
+    intro: 负责业务逻辑和对外接口。
+    duties: [业务逻辑, 接口]
+    en: { title: API Group Lead, intro: Looks after the business logic and the APIs., duties: [Business logic, APIs] }
+  - name: data
+    title: 数据组长
+    reports_to: platform
+    intro: 负责数据库、备份和发布流程。
+    duties: [数据库, 备份, 发布流程]
+    en: { title: Data Group Lead, intro: "Looks after the database, backups and the release process.", duties: [Database, Backups, Release process] }

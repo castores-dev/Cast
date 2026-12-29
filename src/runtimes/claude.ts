@@ -1,0 +1,215 @@
+import { createWriteStream, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { spawn, spawnSync } from 'cross-spawn';
+import type { RateLimitInfo } from '../quota.ts';
+import { RUNTIMES } from './catalog.ts';
+import { CLAUDE_LIMIT_TEXT, claudeLimitResetAt, parseClaudeRateLimit } from './claude-limits.ts';
+import { agentEnv, runCli } from './env.ts';
+import type { Account, AskOutcome, AskRequest, ProbeResult, RunOutcome, RunRequest, Runtime } from './types.ts';
+
+const ASK_TIMEOUT_MS = 5 * 60_000;
+
+// Drives the Claude Code CLI in headless mode (`claude -p`), so it runs on the user's
+// subscription login. One call = one turn of a long-lived agent; the session is resumed by id.
+export class ClaudeCodeRuntime implements Runtime {
+  private readonly bin: string;
+  private readonly signIn: Record<string, string>; // which account: see accountEnv()
+
+  constructor(bin: string, signIn: Record<string, string> = {}) {
+    this.bin = bin;
+    this.signIn = signIn;
+  }
+
+  run(req: RunRequest): Promise<RunOutcome> {
+    const args = [
+      '-p',
+      '--output-format', 'stream-json',
+      '--verbose',
+      '--mcp-config', req.mcpConfigPath,
+      '--strict-mcp-config',
+      '--settings', req.settingsPath,
+      '--permission-mode', req.permissionMode,
+      // Nobody is there to answer prompts: anything the settings do not pre-approve is denied.
+      '--permission-prompts', 'none',
+      '--max-turns', String(req.maxTurns),
+      '--append-system-prompt-file', req.roleFile,
+    ];
+    if (req.model) args.push('--model', req.model);
+    if (req.effort) args.push('--effort', req.effort);
+    for (const dir of req.addDirs ?? []) args.push('--add-dir', dir);
+    if (req.autocompactTokens) args.push('--autocompact', String(req.autocompactTokens));
+    if (req.sessionId) args.push('--resume', req.sessionId);
+
+    const log = createWriteStream(req.logPath, { flags: 'a' });
+    const child = spawn(this.bin, args, { cwd: req.cwd, env: agentEnv({ ...req.env, ...this.signIn }), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    child.stdin!.end(req.prompt);
+
+    const kill = () => {
+      if (child.pid === undefined || child.exitCode !== null) return;
+      // On Windows the CLI may sit behind a .cmd shim: kill the whole tree.
+      if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F']);
+      else child.kill('SIGTERM');
+    };
+    req.signal.addEventListener('abort', kill, { once: true });
+
+    const out: RunOutcome = { sessionId: req.sessionId, resultText: null, isError: false };
+    let stderr = '';
+    let rateLimit: RateLimitInfo | null = null;
+    child.stderr!.on('data', (d) => {
+      stderr += d;
+      log.write(JSON.stringify({ type: 'stderr', text: String(d) }) + '\n');
+    });
+
+    const lines = createInterface({ input: child.stdout! });
+    lines.on('line', (line) => {
+      log.write(line + '\n');
+      let ev: any;
+      try {
+        ev = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (ev.session_id) out.sessionId = ev.session_id;
+      const callUsage = ev.type === 'assistant' ? ev.message?.usage : null;
+      if (callUsage) {
+        const ctx = (callUsage.input_tokens ?? 0) + (callUsage.cache_read_input_tokens ?? 0) + (callUsage.cache_creation_input_tokens ?? 0);
+        out.contextTokens = Math.max(out.contextTokens ?? 0, ctx);
+      }
+      if (ev.type === 'rate_limit_event') {
+        rateLimit = parseClaudeRateLimit(ev.rate_limit_info);
+        if (rateLimit) req.onRateLimit?.(rateLimit);
+      }
+      if (ev.type === 'result') {
+        out.resultText = ev.result ?? null;
+        out.hitTurnLimit = ev.subtype === 'error_max_turns';
+        out.isError = !out.hitTurnLimit && (Boolean(ev.is_error) || ev.subtype !== 'success');
+        if (out.isError) out.error = ev.is_error && ev.result ? String(ev.result) : (ev.subtype ?? 'error');
+        out.costUsd = ev.total_cost_usd;
+        const u = ev.usage ?? {};
+        out.inputTokens =
+          (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+        out.outputTokens = u.output_tokens;
+      }
+    });
+
+    return new Promise((resolve) => {
+      let settled = false;
+      child.on('error', (e) => {
+        if (settled) return;
+        settled = true;
+        req.signal.removeEventListener('abort', kill);
+        log.end();
+        resolve({ ...out, isError: true, error: `cannot start ${this.bin}: ${e.message}` });
+      });
+      child.on('close', (code) => {
+        if (settled) return;
+        settled = true;
+        req.signal.removeEventListener('abort', kill);
+        log.end();
+        if (req.signal.aborted) {
+          out.isError = true;
+          out.error = 'killed (timeout or pause)';
+        } else if (code !== 0 && !out.error) {
+          out.isError = true;
+          out.error = `exit ${code}: ${stderr.slice(-1500)}`;
+        }
+        if (req.sessionId && /no conversation found|session.*not found/i.test(stderr)) out.sessionLost = true;
+        if (out.isError) {
+          const text = `${out.error ?? ''}
+${stderr}`;
+          out.limited = CLAUDE_LIMIT_TEXT.test(text) || rateLimit?.status === 'rejected';
+          const resetAt = claudeLimitResetAt(text) ?? (out.limited ? rateLimit?.resetsAt : undefined);
+          if (resetAt) out.quotaResetAt = resetAt;
+        }
+        resolve(out);
+      });
+    });
+  }
+
+  // `claude auth status` answers in JSON; only whether it is signed in and the plan are taken from it.
+  async account(): Promise<Account> {
+    const { installed, ok, out } = await runCli(this.bin, ['auth', 'status'], this.signIn);
+    let status: any = null;
+    try {
+      status = JSON.parse(out);
+    } catch {
+      // an older CLI answers in words: its exit code has to do
+    }
+    return { installed, loggedIn: status?.loggedIn ?? ok, plan: status?.subscriptionType ?? null };
+  }
+
+  // A one-word call on the cheapest model with a minimal system prompt and no tools: when the
+  // limit is hit it is refused at once and costs nothing; otherwise a few hundred tokens.
+  probe(): Promise<ProbeResult> {
+    const mcp = join(tmpdir(), 'coord-probe-mcp.json');
+    writeFileSync(mcp, '{"mcpServers":{}}');
+    const args = [
+      '-p', '--output-format', 'stream-json', '--verbose',
+      '--model', RUNTIMES.claude.probeModel, '--max-turns', '1',
+      '--mcp-config', mcp, '--strict-mcp-config',
+      '--system-prompt', 'Reply with the single word ok.',
+      '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
+    ];
+    return new Promise((resolve) => {
+      const child = spawn(this.bin, args, { cwd: tmpdir(), env: agentEnv(this.signIn), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+      child.stdin!.end('ok');
+      let info: RateLimitInfo | undefined;
+      let result: any = null;
+      let stderr = '';
+      child.stderr!.on('data', (d) => (stderr += d));
+      createInterface({ input: child.stdout! }).on('line', (line) => {
+        try {
+          const ev = JSON.parse(line);
+          if (ev.type === 'rate_limit_event') info = parseClaudeRateLimit(ev.rate_limit_info) ?? info;
+          if (ev.type === 'result') result = ev;
+        } catch {
+          // not JSON
+        }
+      });
+      const timer = setTimeout(() => child.kill(), 120_000);
+      child.on('error', (e) => {
+        clearTimeout(timer);
+        resolve({ ok: false, error: e.message });
+      });
+      child.on('close', () => {
+        clearTimeout(timer);
+        const ok = Boolean(result) && !result.is_error && result.subtype === 'success' && info?.status !== 'rejected';
+        const error = ok ? undefined : String(result?.result ?? stderr.slice(-500) ?? 'no result');
+        resolve({ ok, error, info, resetAt: ok ? null : (claudeLimitResetAt(error ?? '') ?? info?.resetsAt ?? null) });
+      });
+    });
+  }
+  // Nothing but the question: no tools, no user settings, nothing kept on disk.
+  ask(req: AskRequest): Promise<AskOutcome> {
+    const args = [
+      '-p', '--output-format', 'json', '--model', req.model, '--system-prompt', req.system, '--json-schema', JSON.stringify(req.schema),
+      '--tools', '', '--strict-mcp-config', '--safe-mode', '--no-session-persistence',
+      '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
+    ];
+    return new Promise((resolve) => {
+      const child = spawn(this.bin, args, { cwd: tmpdir(), env: agentEnv(this.signIn), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+      child.stdin!.end(req.prompt);
+      let [stdout, stderr] = ['', ''];
+      child.stdout!.setEncoding('utf8').on('data', (d) => (stdout += d));
+      child.stderr!.on('data', (d) => (stderr += d));
+      const timer = setTimeout(() => child.kill(), ASK_TIMEOUT_MS);
+      child.on('error', (e) => {
+        clearTimeout(timer);
+        resolve({ data: null, error: e.message, costUsd: 0 });
+      });
+      child.on('close', () => {
+        clearTimeout(timer);
+        let r: any = null;
+        try {
+          r = JSON.parse(stdout);
+        } catch {
+          // killed, or it never got as far as an answer
+        }
+        const data = r?.is_error ? null : (r?.structured_output ?? null);
+        resolve({ data, error: data ? undefined : String(r?.result || stderr.slice(-500) || 'no answer'), costUsd: r?.total_cost_usd ?? 0 });
+      });
+    });
+  }
+}

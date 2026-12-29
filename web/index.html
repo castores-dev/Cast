@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Castores">
+  <meta name="theme-color" id="theme-color" content="#0c0c0e">
+  <script>
+    // dark unless light was picked on this device; set before the first paint so the page never flashes white
+    (function () {
+      var t = 'dark';
+      try { t = localStorage.getItem('theme') || 'dark'; } catch (e) {}
+      document.documentElement.dataset.theme = t;
+      document.getElementById('theme-color').content = t === 'dark' ? '#0c0c0e' : '#f2f2f7';
+    })();
+  </script>
+  <title>Castores</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- wide screens: the sidebar. Phones: only its lower half, as a sheet behind the ··· button -->
+  <aside class="rail" id="rail">
+    <div class="menu project"></div>
+    <nav class="nav" id="nav" aria-label="页面">
+      <button type="button" data-view="today"><i data-ic="sun"></i>今天</button>
+      <button type="button" data-view="decisions"><i data-ic="tray"></i>待你决定<b class="badge" data-count="decisions"></b></button>
+      <button type="button" data-view="tasks"><i data-ic="list"></i>任务<span data-count="tasks"></span></button>
+      <button type="button" data-view="ideas"><i data-ic="bulb"></i>想法箱<span data-count="ideas"></span></button>
+      <button type="button" data-view="org"><i data-ic="team"></i>组织<span data-count="org"></span></button>
+      <button type="button" data-view="memory"><i data-ic="book"></i>共同记忆<span data-count="memory"></span></button>
+      <button type="button" data-view="settings"><i data-ic="gear"></i>设置</button>
+    </nav>
+    <div class="rail-foot">
+      <div id="quota" class="quota"></div>
+      <button type="button" class="btn pause"></button>
+      <div class="tools">
+        <button type="button" class="tool" id="to-settings"><i data-ic="gear"></i><span>设置</span></button>
+        <button type="button" class="tool" id="theme"></button>
+        <button type="button" class="tool" id="test-push" title="发一条测试推送到手机" hidden><i data-ic="bell"></i><span>测试推送</span></button>
+        <button type="button" class="tool" id="restart" title="平滑重启" hidden><i data-ic="restart"></i><span>平滑重启</span></button>
+        <div id="system" class="system"></div>
+      </div>
+    </div>
+  </aside>
+
+  <main id="main">
+    <header class="topbar">
+      <div class="menu project"></div>
+      <span id="quota-short" class="s"></span>
+      <button type="button" class="round pause"></button>
+      <button type="button" class="round" id="more" aria-label="更多"><i data-ic="more"></i></button>
+    </header>
+    <header class="head"><h1 id="title"></h1><span class="m" id="stats"></span></header>
+    <div id="notice" class="notice" hidden></div>
+
+    <section id="people" class="people" data-in="today"></section>
+
+    <div class="cols">
+      <div>
+        <section id="decisions-panel" data-in="today decisions">
+          <h2>待你决定</h2>
+          <div id="decisions" class="stack"></div>
+          <details class="history g">
+            <summary>最近已决定</summary>
+            <div id="answered" class="gl"></div>
+          </details>
+        </section>
+
+        <section id="ideas-panel" data-in="today ideas">
+          <h2>想法箱</h2>
+          <form id="idea-form" class="composer">
+            <textarea id="idea-text" rows="2" placeholder="随手写一句，可以附文件、照片、截图（拖进来或粘贴）…"></textarea>
+            <div id="idea-chips" class="chips" data-key="idea"></div>
+            <div class="row">
+              <label class="round quiet" title="添加附件：文本、Markdown、PDF、照片"><i data-ic="clip"></i><input type="file" id="idea-files" multiple accept="image/*,.pdf,.md,.markdown,.txt" hidden></label>
+              <span class="sp"></span>
+              <button class="round send" type="submit" aria-label="投递" title="投递"><i data-ic="up"></i></button>
+            </div>
+          </form>
+          <ul id="ideas" class="ideas g gl"></ul>
+          <details class="history g" id="ideas-history" hidden>
+            <summary>已处理的想法 <span id="ideas-done-count"></span></summary>
+            <ul id="ideas-done" class="ideas gl"></ul>
+          </details>
+        </section>
+      </div>
+
+      <div>
+        <section id="briefing-panel" data-in="today briefing">
+          <h2>总监汇报 <time id="briefing-time" class="s"></time></h2>
+          <div id="briefing" class="g pad md"></div>
+        </section>
+
+        <section id="tasks-panel" data-in="today briefing tasks">
+          <h2>正在做 <button type="button" class="link" data-go="tasks">全部任务<i data-ic="right"></i></button></h2>
+          <div id="task-filter" class="seg" role="group" aria-label="按状态筛选"></div>
+          <div id="tasks"></div>
+        </section>
+      </div>
+    </div>
+
+    <section id="org-panel" data-in="org">
+      <div id="office"></div>
+      <div class="row org-head"><p class="s">点一下就能看详情、改设置、换形象。</p><button type="button" class="btn" id="org-edit" hidden>调整组织</button></div>
+      <div id="org" class="org"></div>
+      <div id="org-editor" hidden></div>
+      <details class="history g" id="usage-box">
+        <summary>开销与准确性（近 7 天）</summary>
+        <div id="usage" class="pad"></div>
+      </details>
+    </section>
+
+    <section id="memory-panel" data-in="memory">
+      <p id="memory-size" class="m" hidden></p>
+      <div class="memory-grid">
+        <div>
+          <div class="menu picker" id="memory-file"></div>
+          <div id="memory-text" class="g pad md memory-text"></div>
+        </div>
+        <div>
+          <details class="history g">
+            <summary>待审提交 <span id="memory-pending-count" class="badge calm"></span></summary>
+            <ul id="memory-pending" class="ideas gl"></ul>
+          </details>
+          <details class="history g">
+            <summary>最近审阅 <span id="memory-recent-count"></span></summary>
+            <ul id="memory-recent" class="ideas gl"></ul>
+          </details>
+          <form id="memory-form" class="composer">
+            <textarea id="memory-instruct" rows="2" placeholder="给档案员的指示，比如：删掉「踩过的坑」里关于 X 的那条"></textarea>
+            <div class="row"><span class="sp"></span><button class="btn" type="submit">发给档案员</button></div>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <section id="settings-panel" class="settings-page" data-in="settings">
+      <h2>看板</h2>
+      <div class="g gl">
+        <div class="set"><div><h3>语言</h3><p class="s">只换这台设备上看板的文字。团队写的内容（汇报、任务、决策卡）目前还是中文。</p></div><div id="language" class="pickone" role="group" aria-label="语言"></div></div>
+      </div>
+      <h2>订阅</h2>
+      <p class="s hint">每个订阅给团队用多少，由你定。改了马上生效，正在跑的那一轮会先做完。</p>
+      <div id="subscriptions" class="stack"></div>
+      <details class="history g">
+        <summary>再接一个账号</summary>
+        <form id="add-subscription" class="settings pad">
+          <div class="field"><span>厂商</span><div class="menu boxed" data-field="vendor"></div><input type="hidden" name="vendor" aria-label="厂商"></div>
+          <label>名字<input name="name" maxlength="24" placeholder="比如：公司的账号" autocomplete="off"></label>
+          <div class="row"><button class="btn primary" type="submit">添加</button></div>
+          <div class="muted">同一家可以接好几个账号，各用各的登录和额度。名字只存在这台电脑上。</div>
+        </form>
+      </details>
+    </section>
+  </main>
+
+  <!-- phones: one page at a time, switched from the bottom -->
+  <nav class="tabbar" id="tabbar" aria-label="页面">
+    <button type="button" data-view="decisions"><i data-ic="tray"></i>决定<b class="badge" data-count="decisions"></b></button>
+    <button type="button" data-view="briefing"><i data-ic="doc"></i>汇报</button>
+    <button type="button" data-view="ideas"><i data-ic="bulb"></i>想法</button>
+    <button type="button" data-view="memory"><i data-ic="book"></i>记忆</button>
+    <button type="button" data-view="org"><i data-ic="team"></i>组织</button>
+  </nav>
+
+  <div id="scrim" class="scrim" hidden></div>
+  <aside id="drawer" class="drawer" role="dialog" aria-labelledby="drawer-title" hidden>
+    <div class="drawer-head">
+      <h2 id="drawer-title"></h2>
+      <button type="button" class="round" id="drawer-close" aria-label="关闭"><i data-ic="close"></i></button>
+    </div>
+    <div id="look"></div>
+    <div id="drawer-body"></div>
+  </aside>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script src="i18n.js"></script>
+  <script src="figures.js"></script>
+  <script src="app.js"></script>
+  <script src="org.js"></script>
+</body>
+</html>

@@ -1,0 +1,36 @@
+import { tmpdir } from 'node:os';
+import { spawn } from 'cross-spawn';
+import { DOTENV_KEYS } from '../config.ts';
+
+// Variables a Claude app session sets for its own children. If the coordinator was started from
+// inside such a session, passing them on would make the agents try to use that session's sign-in.
+const SESSION_VARS = /^(CLAUDECODE|CLAUDE_CODE_.*|CLAUDE_AGENT_SDK_.*|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_PREVIEW_.*)$/;
+
+// The environment of an agent process. The coordinator's own .env stays out of it: the agents run
+// the project's code, which would otherwise pick up our DATABASE_URL, TEST_DATABASE_URL or bot token.
+// What a project's agents do need comes from `agent_env` in its org file.
+export function agentEnv(extra: Record<string, string> = {}, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const inherited = env.CLAUDE_CODE_ENTRYPOINT !== undefined;
+  return {
+    ...Object.fromEntries(
+      Object.entries(env).filter(
+        ([k]) => !SESSION_VARS.test(k) && !DOTENV_KEYS.has(k) && !(inherited && k === 'ANTHROPIC_BASE_URL'),
+      ),
+    ),
+    ...extra,
+    // Agents keep no memory of their own: shared knowledge goes through the coordinator.
+    CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
+  };
+}
+
+// One short question to a vendor's CLI, like whether it is signed in.
+export function runCli(bin: string, args: string[], env: Record<string, string> = {}): Promise<{ installed: boolean; ok: boolean; out: string }> {
+  return new Promise((resolve) => {
+    const child = spawn(bin, args, { cwd: tmpdir(), env: agentEnv(env), stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    const timer = setTimeout(() => child.kill(), 15_000);
+    let out = '';
+    child.stdout!.on('data', (d) => (out += d));
+    child.on('error', () => (clearTimeout(timer), resolve({ installed: false, ok: false, out: '' })));
+    child.on('close', (code) => (clearTimeout(timer), resolve({ installed: true, ok: code === 0, out })));
+  });
+}

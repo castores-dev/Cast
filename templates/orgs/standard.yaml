@@ -1,0 +1,21 @@
+name: 标准团队
+about: 总监加 3 个主任，前端、后端和质量各管一块，可以同时推进。
+en:
+  name: Standard
+  about: The director and three leads for frontend, backend and quality, who can work at the same time.
+leads:
+  - name: frontend
+    title: 前端主任
+    intro: 负责用户看得到、点得到的部分。
+    duties: [页面, 交互, 样式]
+    en: { title: Frontend Lead, intro: Looks after what users see and click., duties: [Pages, Interaction, Styles] }
+  - name: backend
+    title: 后端主任
+    intro: 负责页面背后的程序和数据。
+    duties: [业务逻辑, 接口, 数据库]
+    en: { title: Backend Lead, intro: Looks after the program behind the pages and its data., duties: [Business logic, APIs, Database] }
+  - name: quality
+    title: 质量主任
+    intro: 负责让改动不出错，也负责文档。
+    duties: [自动化测试, 发布流程, 文档]
+    en: { title: Quality Lead, intro: Makes sure that changes do not break anything and keeps the documents., duties: [Automated tests, Release process, Documents] }

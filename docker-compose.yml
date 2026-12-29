@@ -1,0 +1,43 @@
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: coord
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: coordinator
+    ports:
+      - "127.0.0.1:${DB_PORT:-5433}:5432"
+    volumes:
+      - coord-db:/var/lib/postgresql/data
+      - ./docker/init-test-db.sql:/docker-entrypoint-initdb.d/init-test-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U coord -d coordinator"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Throwaway database for the agents' test runs, if a project needs one (docker compose up -d agent-test-db,
+  # and TEST_DATABASE_URL under agent_env in projects/*.yaml). It lives in memory:
+  # project tests create and drop whole schemas by the thousand, which must never touch the
+  # coordinator's own data directory (it made start-up after a power cut take minutes).
+  agent-test-db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: test
+      POSTGRES_PASSWORD: test
+      POSTGRES_DB: test
+    command: postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_wal_size=128MB
+    ports:
+      - "127.0.0.1:5434:5432"
+    tmpfs:
+      - /var/lib/postgresql/data:size=2g
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U test -d test"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  coord-db:

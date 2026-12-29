@@ -1,0 +1,341 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { isAbsolute, join, matchesGlob, relative, resolve } from 'node:path';
+import { z } from 'zod';
+import { emitChange } from './bus.ts';
+import type { Db } from './db/pool.ts';
+import { git } from './git.ts';
+
+// One-shot workers. A lead hands one a brief plus a hand-picked context pack (exact files and line
+// ranges, snippets) so it does not have to explore, and says exactly what it wants back. The worker
+// runs once, on any runtime, in its own worktree when it writes; the lead gets a compact result and
+// can pull more (log tail, diff, final message) only when it needs to.
+
+export const MAX_CONTEXT_CHARS = 60_000; // ~15k tokens: past this, the lead should trim the pack
+const MAX_FILE_CHARS = 20_000;
+
+export const contextPackShape = z.object({
+  files: z
+    .array(
+      z.object({
+        path: z.string().min(1).describe('相对你工作目录的路径'),
+        lines: z.string().regex(/^\d+-\d+$/).optional().describe('只给这几行，如 "40-120"；不写就是整个文件（过长会截断）'),
+        why: z.string().max(200).optional().describe('为什么给这个文件'),
+      }),
+    )
+    .max(30)
+    .default([]),
+  memory: z.array(z.string()).max(5).default([]).describe('共同记忆的主题名（见「主题索引」），整个主题原样附给 Worker'),
+  snippets: z
+    .array(z.object({ label: z.string().max(80), text: z.string().max(8000) }))
+    .max(10)
+    .default([])
+    .describe('你已经知道、不必让 Worker 再去找的信息：接口约定、报错原文、设计要点'),
+});
+
+export const returnSpecShape = z.object({
+  questions: z.array(z.string().max(300)).max(8).default([]).describe('要 Worker 明确回答的问题；只问你真正需要的'),
+  summary_chars: z.number().int().min(100).max(2000).default(500).describe('摘要最多多少字'),
+  include_changed_files: z.boolean().default(true),
+});
+
+export const spawnShape = {
+  title: z.string().min(1).max(100),
+  brief: z.string().min(1).max(6000).describe('要做什么、边界在哪、怎么做（如果你已经想好了）'),
+  acceptance: z.string().min(1).max(2000).describe('怎样算做完：可检验的标准'),
+  context: contextPackShape.default({ files: [], memory: [], snippets: [] }),
+  return: returnSpecShape.default({ questions: [], summary_chars: 500, include_changed_files: true }),
+  write: z.boolean().describe('true = 要改代码（在独立分支上，做完由你合并）；false = 只读：调研、审查、回答问题'),
+  base: z
+    .string()
+    .regex(/^\w[\w./~^-]*$/)
+    .optional()
+    .describe('Worker 从哪个提交开始（提交号或分支名），只用于 write: true；不写 = 你分支的当前提交。context.files 也取这个提交里的版本'),
+  runtime: z.string().optional().describe('claude 或 codex；不写用你的默认'),
+  model: z.string().optional(),
+  effort: z.string().optional(),
+  task_id: z.number().int().optional(),
+};
+const spawnSchema = z.object(spawnShape);
+export type WorkerSpec = z.infer<typeof spawnSchema>;
+
+// What a worker must end its final message with.
+export const workerResultSchema = z.object({
+  status: z.enum(['done', 'partial', 'blocked']),
+  summary: z.string(),
+  answers: z.array(z.object({ question: z.string(), answer: z.string() })).default([]),
+  tests: z.string().optional(),
+  issues: z.array(z.string()).default([]),
+});
+// The same shape as a JSON schema, for runtimes that can enforce it (codex --output-schema).
+export const WORKER_RESULT_JSON_SCHEMA = {
+  type: 'object',
+  properties: {
+    status: { type: 'string', enum: ['done', 'partial', 'blocked'] },
+    summary: { type: 'string' },
+    answers: {
+      type: 'array',
+      items: { type: 'object', properties: { question: { type: 'string' }, answer: { type: 'string' } }, required: ['question', 'answer'], additionalProperties: false },
+    },
+    tests: { type: 'string' },
+    issues: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['status', 'summary', 'answers', 'tests', 'issues'],
+  additionalProperties: false,
+};
+
+export type WorkerResult = z.infer<typeof workerResultSchema> & {
+  changed_files?: string[];
+  commits?: string[];
+  uncommitted?: string[];
+  unparsed?: boolean;
+};
+
+export type Worker = {
+  id: number;
+  project_id: string;
+  lead_id: number | null;
+  purpose: 'task' | 'review';
+  runtime: string;
+  model: string | null;
+  effort: string | null;
+  title: string;
+  spec: WorkerSpec & { base_branch?: string; base_sha?: string; prompt?: string };
+  status: string;
+  branch: string | null;
+  worktree: string | null;
+  result: WorkerResult | null;
+  error: string | null;
+  log_path: string | null;
+  task_id: number | null;
+  decision_id: number | null;
+};
+
+// ---- context pack -----------------------------------------------------------------
+
+// A path as an agent wrote it, relative to `root`; refused outside of the project or matching `denied`.
+export function projectPath(root: string, path: string, denied: string[]): { rel: string } | { error: string } {
+  const rel = relative(root, resolve(root, path)).replace(/\\/g, '/');
+  if (isAbsolute(path) || rel.startsWith('..')) return { error: `${path} 不在你的工作目录里` };
+  if (denied.some((p) => matchesGlob(rel, p))) return { error: `${path} 是禁止读取的文件` };
+  return { rel };
+}
+
+// Reads the pack from `root` (the lead's worktree), or through `read` when the worker starts from
+// another commit. Refuses paths outside the project or matching `denied`.
+export async function buildContextPack(
+  root: string,
+  pack: z.infer<typeof contextPackShape>,
+  denied: string[],
+  topics: { name: string; text: string }[] = [],
+  read: (path: string) => Promise<string | null> = async (path) => (existsSync(join(root, path)) ? readFileSync(join(root, path), 'utf8') : null),
+): Promise<{ text: string } | { error: string }> {
+  const parts: string[] = [];
+  for (const f of pack.files) {
+    const at = projectPath(root, f.path, denied);
+    if ('error' in at) return at;
+    const rel = at.rel;
+    let body = await read(rel);
+    if (body === null) return { error: `${f.path} 不存在` };
+    let label = rel;
+    if (f.lines) {
+      const [from, to] = f.lines.split('-').map(Number);
+      body = body.split('\n').slice(Math.max(0, from - 1), to).join('\n');
+      label += `（第 ${from}-${to} 行）`;
+    } else if (body.length > MAX_FILE_CHARS) {
+      body = `${body.slice(0, MAX_FILE_CHARS)}\n…（后面截断了；需要哪一段请指定 lines）`;
+    }
+    parts.push(`### ${label}${f.why ? ` — ${f.why}` : ''}\n\`\`\`\n${body}\n\`\`\``);
+  }
+  for (const name of pack.memory) {
+    const t = topics.find((t) => t.name === name);
+    if (!t) return { error: `共同记忆里没有主题 ${name}。现有：${topics.map((t) => t.name).join('、') || '（还没有主题文件）'}` };
+    parts.push(`### 团队共同记忆：${name}\n${t.text.trim()}`);
+  }
+  for (const s of pack.snippets) parts.push(`### ${s.label}\n${s.text}`);
+  const text = parts.join('\n\n');
+  if (text.length > MAX_CONTEXT_CHARS)
+    return { error: `上下文包有 ${text.length} 字，超过上限 ${MAX_CONTEXT_CHARS}：只留 Worker 真正需要的文件和行范围` };
+  return { text };
+}
+
+export function renderWorkerPrompt(spec: WorkerSpec, contextText: string, workspaceNote: string): string {
+  const questions = spec.return.questions.length
+    ? spec.return.questions.map((q, i) => `${i + 1}. ${q}`).join('\n')
+    : '（没有额外问题）';
+  return [
+    `# 任务：${spec.title}`,
+    `## 说明\n${spec.brief}`,
+    `## 验收标准\n${spec.acceptance}`,
+    `## 工作区\n${workspaceNote}`,
+    contextText
+      ? `## 上级给你准备的上下文\n下面就是你需要的内容，先基于它工作；只有确实不够时才自己再去读别的文件，而且只读必要的部分。\n\n${contextText}`
+      : '## 上下文\n上级没有附上下文：只读完成任务必需的文件。',
+    `## 要回答的问题\n${questions}`,
+    [
+      '## 交付格式（必须遵守）',
+      '做完后，你的**最后一条消息**只包含一个 ```json 代码块，格式如下，不要写别的：',
+      '```json',
+      '{"status": "done | partial | blocked", "summary": "做了什么、结果如何", "answers": [{"question": "…", "answer": "…"}], "tests": "跑了什么、结果", "issues": ["需要主任注意的问题"]}',
+      '```',
+      `- summary 不超过 ${spec.return.summary_chars} 字；answers 按上面的问题逐条回答，每条简短；issues 最多 5 条。`,
+      '- 不要贴代码、不要复述过程：上级需要细节时会自己去看。',
+    ].join('\n'),
+  ].join('\n\n');
+}
+
+// Pulls the JSON block out of the final message and applies the lead's size limits.
+export function parseWorkerResult(finalText: string | null, spec: WorkerSpec): WorkerResult {
+  const text = finalText ?? '';
+  const fenced = [...text.matchAll(/```(?:json)?\s*([\s\S]*?)```/g)].map((m) => m[1]);
+  const candidates = [...fenced.reverse(), text.trim(), text.slice(text.lastIndexOf('{"status"'))];
+  for (const c of candidates) {
+    try {
+      const parsed = workerResultSchema.safeParse(JSON.parse(c.trim()));
+      if (parsed.success) {
+        const r = parsed.data;
+        return {
+          ...r,
+          summary: clip(r.summary, spec.return.summary_chars),
+          answers: r.answers.slice(0, 8).map((a) => ({ question: clip(a.question, 300), answer: clip(a.answer, 800) })),
+          tests: r.tests ? clip(r.tests, 300) : undefined,
+          issues: r.issues.slice(0, 5).map((i) => clip(i, 300)),
+        };
+      }
+    } catch {
+      // not JSON
+    }
+  }
+  return {
+    status: 'partial',
+    summary: clip(`（Worker 没有按格式交付，以下是最后一条消息的结尾）${text.slice(-spec.return.summary_chars)}`, spec.return.summary_chars + 40),
+    answers: [],
+    issues: [],
+    unparsed: true,
+  };
+}
+
+function clip(s: string, n: number): string {
+  return s.length > n ? `${s.slice(0, n)}…` : s;
+}
+
+// The message the lead receives: only what it asked for.
+export function resultMessage(w: Worker, r: WorkerResult): string {
+  const lines = [`Worker #${w.id}「${w.title}」${{ done: '完成', partial: '部分完成', blocked: '卡住了' }[r.status]}（${w.runtime}）`, r.summary];
+  for (const a of r.answers) lines.push(`- 问：${a.question}\n  答：${a.answer}`);
+  if (r.tests) lines.push(`测试：${r.tests}`);
+  if (w.spec.return.include_changed_files && r.changed_files?.length) {
+    lines.push(`改动（分支 ${w.branch}，${r.commits?.length ?? 0} 个提交）：${r.changed_files.slice(0, 30).join('、')}`);
+  }
+  if (r.uncommitted?.length) lines.push(`⚠️ 有未提交的改动：${r.uncommitted.join('、')}`);
+  if (r.issues.length) lines.push(`注意：\n${r.issues.map((i) => `- ${i}`).join('\n')}`);
+  lines.push(
+    w.spec.write
+      ? `需要细节用 worker_detail(${w.id})；确认后 merge_worker(${w.id}) 合并到你的分支，不要就 discard_worker(${w.id})。`
+      : `需要细节用 worker_detail(${w.id})。`,
+  );
+  return lines.filter(Boolean).join('\n');
+}
+
+// ---- persistence ------------------------------------------------------------------
+
+export async function createWorker(
+  db: Db,
+  w: {
+    projectId: string;
+    leadId: number | null;
+    purpose: 'task' | 'review';
+    runtime: string;
+    model: string | null;
+    effort: string | null;
+    title: string;
+    spec: object;
+    taskId?: number | null;
+    decisionId?: number | null;
+  },
+): Promise<number> {
+  const { rows } = await db.query(
+    `INSERT INTO workers (project_id, lead_id, purpose, runtime, model, effort, title, spec, task_id, decision_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+    [w.projectId, w.leadId, w.purpose, w.runtime, w.model, w.effort, w.title, w.spec, w.taskId ?? null, w.decisionId ?? null],
+  );
+  emitChange({ projectId: w.projectId, type: 'worker' });
+  return rows[0].id;
+}
+
+export async function getWorker(db: Db, id: number): Promise<Worker | undefined> {
+  return (await db.query('SELECT * FROM workers WHERE id = $1', [id])).rows[0];
+}
+
+export async function queuedWorkers(db: Db): Promise<Worker[]> {
+  return (await db.query(
+    `SELECT w.* FROM workers w JOIN projects p ON p.id = w.project_id
+     WHERE w.status = 'queued' AND NOT p.paused ORDER BY w.id`,
+  )).rows;
+}
+
+export async function claimWorker(db: Db, id: number): Promise<boolean> {
+  const { rowCount } = await db.query(
+    `UPDATE workers SET status = 'running', started_at = now() WHERE id = $1 AND status = 'queued'`,
+    [id],
+  );
+  return (rowCount ?? 0) > 0;
+}
+
+export async function updateWorker(db: Db, id: number, fields: Partial<Record<string, unknown>>): Promise<void> {
+  const keys = Object.keys(fields);
+  if (!keys.length) return;
+  const sets = keys.map((k, i) => `${k} = $${i + 2}`).join(', ');
+  const { rows } = await db.query(`UPDATE workers SET ${sets} WHERE id = $1 RETURNING project_id`, [id, ...keys.map((k) => fields[k])]);
+  if (rows[0]) emitChange({ projectId: rows[0].project_id, type: 'worker' });
+}
+
+export async function listWorkers(db: Db, projectId: string, limit = 30): Promise<any[]> {
+  return (await db.query(
+    `SELECT w.id, w.lead_id, a.name AS lead, w.purpose, w.runtime, w.model, w.title, w.status, w.branch,
+            w.created_at, w.started_at, w.finished_at, w.cost_usd, w.result->>'status' AS result_status
+     FROM workers w LEFT JOIN agents a ON a.id = w.lead_id
+     WHERE w.project_id = $1 ORDER BY w.id DESC LIMIT $2`,
+    [projectId, limit],
+  )).rows;
+}
+
+// ---- git --------------------------------------------------------------------------
+
+export function workerBranch(leadName: string, id: number): string {
+  return `coord/${leadName}-w${id}`;
+}
+
+// A writing worker starts from the lead's branch as committed now, or from the commit the lead named.
+export async function addWorkerWorktree(repo: string, dir: string, branch: string, from: string): Promise<void> {
+  await git(repo, 'worktree', 'add', '-b', branch, dir, from);
+}
+
+// A reviewer gets the exact commit under review, detached.
+export async function addDetachedWorktree(repo: string, dir: string, sha: string): Promise<void> {
+  await git(repo, 'worktree', 'add', '--detach', dir, sha);
+}
+
+export async function removeWorktree(repo: string, dir: string | null, branch?: string | null): Promise<void> {
+  if (dir && existsSync(dir)) await git(repo, 'worktree', 'remove', '--force', dir).catch(() => undefined);
+  await git(repo, 'worktree', 'prune').catch(() => undefined);
+  if (branch) await git(repo, 'branch', '-D', branch).catch(() => undefined);
+}
+
+// What actually changed on the worker's branch (trusted over what the worker says).
+export async function branchChanges(
+  repo: string,
+  worktree: string,
+  base: string,
+  branch: string,
+): Promise<{ commits: string[]; files: string[]; uncommitted: string[] }> {
+  const lines = (s: string) => s.split('\n').filter(Boolean);
+  return {
+    commits: lines(await git(repo, 'log', '--format=%h %s', `${base}..${branch}`)),
+    files: lines(await git(repo, '-c', 'core.quotepath=false', 'diff', '--name-only', `${base}...${branch}`)),
+    uncommitted: lines(await git(worktree, '-c', 'core.quotepath=false', 'status', '--porcelain')).map((l) => l.slice(3)),
+  };
+}
+
+export function workerDir(projectBase: string, id: number): string {
+  return join(projectBase, 'worktrees', `w-${id}`);
+}

@@ -1,0 +1,69 @@
+import type { RateLimitInfo } from '../quota.ts';
+
+export type RunRequest = {
+  name: string; // who runs: an agent's name, or 'worker' / 'reviewer'
+  token?: string; // the agent's MCP token (workers have none: they get no coordinator tools)
+  cwd: string;
+  prompt: string;
+  roleFile: string; // role instructions and team memory, appended to the system prompt
+  sessionId: string | null; // resume this session, or start a new one
+  mcpConfigPath: string;
+  settingsPath: string;
+  permissionMode: 'dontAsk' | 'acceptEdits';
+  model: string | null;
+  effort: string | null;
+  maxTurns: number;
+  logPath: string;
+  env?: Record<string, string>; // the project's agent_env, on top of the cleaned environment
+  deniedPaths?: string[]; // globs inside cwd the run must not read, for runtimes that do not go by settingsPath
+  addDirs?: string[]; // extra directories the run may read (e.g. idea attachments)
+  autocompactTokens?: number; // compact inside a run once the context passes this (runtimes that support it)
+  outputSchemaPath?: string; // JSON schema the final message must follow (runtimes that support it)
+  signal: AbortSignal;
+  onRateLimit?: (info: RateLimitInfo) => void; // usage numbers, as the runtime reports them
+};
+
+export type RunOutcome = {
+  sessionId: string | null;
+  resultText: string | null; // the final message
+  isError: boolean;
+  error?: string;
+  sessionLost?: boolean; // the session to resume no longer exists; start fresh next time
+  hitTurnLimit?: boolean; // stopped at max turns with work left; continue right away
+  limited?: boolean; // refused because the subscription limit is reached
+  quotaResetAt?: Date; // when the runtime says the limit resets
+  inputTokens?: number;
+  outputTokens?: number;
+  contextTokens?: number; // the largest context one model call of this run saw
+  costUsd?: number;
+};
+
+export type ProbeResult = { ok: boolean; error?: string; info?: RateLimitInfo; resetAt?: Date | null };
+
+// How a subscription is connected on this machine. Never who it belongs to: that stays with the CLI.
+export type Account = {
+  installed: boolean;
+  loggedIn: boolean;
+  plan: string | null; // as the vendor names it, e.g. 'max'
+  info?: RateLimitInfo; // usage numbers, where the vendor gives them without calling a model
+};
+
+// One question to a model without tools, with the answer in the shape of a JSON schema.
+export type AskRequest = { model: string; system: string; prompt: string; schema: object };
+export type AskOutcome = { data: any; error?: string; costUsd: number };
+export type Ask = (req: AskRequest) => Promise<AskOutcome>;
+
+// The contract every vendor adapter (Claude Code, Codex, Gemini, …) implements. Quota handling
+// is per vendor: each adapter reports its own usage and limits, the scheduler treats them alike.
+//  - run(): one turn of an agent or one worker; pass usage reports to req.onRateLimit as they
+//    arrive, and set outcome.limited (+ quotaResetAt when the vendor names one) when refused for quota.
+//  - probe(): one minimal call on the catalog's probeModel for this vendor.
+export interface Runtime {
+  run(req: RunRequest): Promise<RunOutcome>;
+  // The cheapest possible call, to find out whether the subscription accepts work again.
+  probe(): Promise<ProbeResult>;
+  // Whether the CLI is there and signed in. Calls no model.
+  account?(): Promise<Account>;
+  // A plain question (AskRequest); adapters that cannot do this leave it out.
+  ask?: Ask;
+}

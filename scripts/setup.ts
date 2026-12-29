@@ -1,0 +1,49 @@
+// First run: writes .env if there is none and says what this computer still needs. Safe to repeat.
+//   npm run setup
+import { randomBytes } from 'node:crypto';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { join } from 'node:path';
+import { spawnSync } from 'cross-spawn';
+import { ROOT } from '../src/config.ts';
+import { say } from '../src/language.ts';
+
+const free = (port: number) =>
+  new Promise<boolean>((resolve) => {
+    const server = createServer().once('error', () => resolve(false));
+    server.listen(port, '127.0.0.1', () => server.close(() => resolve(true)));
+  });
+async function firstFree(from: number): Promise<number> {
+  for (let port = from; port < from + 100; port++) if (await free(port)) return port;
+  throw new Error(`no free port from ${from} to ${from + 99}`);
+}
+
+const envFile = join(ROOT, '.env');
+if (existsSync(envFile)) {
+  console.log(say('.env is there already, left as it is.', '.env 已经有了，没有改动。'));
+} else {
+  const [password, dbPort, port] = [randomBytes(18).toString('hex'), await firstFree(5433), await firstFree(7788)];
+  const env = readFileSync(join(ROOT, '.env.example'), 'utf8')
+    .replaceAll('change-me', password)
+    .replaceAll('5433', String(dbPort))
+    .replace(/^PORT=.*$/m, `PORT=${port}`);
+  writeFileSync(envFile, env, { mode: 0o600 });
+  console.log(say(`Wrote .env (dashboard on port ${port}, database on port ${dbPort}).`, `已写好 .env（看板用 ${port} 端口，数据库用 ${dbPort} 端口）。`));
+}
+
+const works = (bin: string, ...args: string[]) => spawnSync(bin, args, { stdio: 'ignore', timeout: 30_000 }).status === 0;
+const claude = process.env.CLAUDE_BIN ?? 'claude';
+const needed: [string, boolean, string][] = [
+  ['Node 24+', Number(process.versions.node.split('.')[0]) >= 24, say('install it from https://nodejs.org', '到 https://nodejs.org 安装')],
+  ['Git', works('git', '--version'), say('install it from https://git-scm.com', '到 https://git-scm.com 安装')],
+  ['Docker', works('docker', 'info'), say('install Docker Desktop from https://docker.com and open it', '到 https://docker.com 安装 Docker Desktop，并打开它')],
+  ['Claude Code', works(claude, '--version'), 'npm install -g @anthropic-ai/claude-code'],
+  [say('Signed in to Claude Code', 'Claude Code 已登录'), works(claude, 'auth', 'status'), say('run `claude auth login`', '运行 `claude auth login`')],
+];
+console.log();
+for (const [what, ok, fix] of needed) console.log(`${ok ? '✓' : '✗'} ${what}${ok ? '' : `: ${fix}`}`);
+console.log(`${works(process.env.CODEX_BIN ?? 'codex', 'login', 'status') ? '✓' : '–'} Codex (${say('optional: a second vendor that reviews releases and takes on work', '可选：由另一家来审查上线的改动，也能干活')})`);
+
+const missing = needed.filter(([, ok]) => !ok).length;
+console.log(`\n${missing ? say('Fix what is marked ✗, then run `npm run setup` again.', '先解决打 ✗ 的，再运行一次 `npm run setup`。') : say('Ready. Next: npm run db:up', '都准备好了。下一步：npm run db:up')}`);
+process.exitCode = missing ? 1 : 0;

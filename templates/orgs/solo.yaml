@@ -1,0 +1,12 @@
+# 三个现成的团队。duties 是他们负责什么；到了具体的项目里，再在 owns 里写负责哪些文件。
+name: 一人团队
+about: 总监加 1 个主任。最省额度，适合刚开始的小项目。
+en:
+  name: Solo
+  about: The director and one lead. Cheapest, for a project that is just starting.
+leads:
+  - name: builder
+    title: 开发主任
+    intro: 整个项目的代码、测试和文档都由他负责。
+    duties: [功能开发, 修 bug, 测试, 文档]
+    en: { title: Lead Developer, intro: "Looks after all of the code, the tests and the documents.", duties: [Features, Bug fixes, Tests, Documents] }

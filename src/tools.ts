@@ -1,0 +1,1080 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { z } from 'zod';
+import type { Db } from './db/pool.ts';
+import {
+  answerDecision,
+  answerSchema,
+  checkAnswer,
+  choiceCard,
+  choiceCardShape,
+  escalate,
+  formatIssues,
+  openCard,
+  openCardShape,
+  raiseChoice,
+  raiseOpen,
+} from './decisions.ts';
+import { fileAt, git, leadBranch, matching, pushBranch, summarizeBranch } from './git.ts';
+import { offerFullCompression } from './full-compression.ts';
+import { reviewUnderWay, wordsFor } from './language.ts';
+import { MAX_ADJUST, occupancy, occupancyLine, openReview, percent, publishGate, sizeReport } from './memory-budget.ts';
+import { checkReview, type Checked } from './memory-quiz.ts';
+import { loadMemory, publishMemory, readDraft, resolveRulesDraft, rulesDraft, searchMemory, uncoveredCards, viewFor } from './memory.ts';
+import { attachmentsFor } from './attachments.ts';
+import { condenseLog } from './runlog.ts';
+import { getQuota } from './quota.ts';
+import { RUNTIME_IDS } from './runtimes/catalog.ts';
+import type { Ask } from './runtimes/types.ts';
+import {
+  buildContextPack,
+  createWorker,
+  getWorker,
+  listWorkers,
+  MAX_CONTEXT_CHARS,
+  removeWorktree,
+  renderWorkerPrompt,
+  spawnShape,
+  updateWorker,
+  workerBranch,
+  type WorkerSpec,
+} from './workers.ts';
+import { borrowed, ownWork, syncBranch, takeOver, trunkOf } from './org-code.ts';
+import { cardReached, contactsOf, DIRECTOR, isNear, managerOf, reportsOf, titleOf } from './org-tree.ts';
+import { nameOf, vendorOf } from './subscriptions.ts';
+import { accountFor, currentOrg, loadOrg, mayStart, paths, runtimeUse, type Org } from './project.ts';
+import { answersShape, questionsShape, renderPack, renderQuestions, taskPackShape } from './task-pack.ts';
+import {
+  appendDecisionContext,
+  appendNote,
+  pendingSubmissions,
+  readNotes,
+  reviewNote,
+  submitNotes,
+  createTask,
+  getAgent,
+  getAgentByName,
+  getMessage,
+  isRepeat,
+  getDecision,
+  getDirector,
+  getTask,
+  insertDecision,
+  listAgents,
+  listDecisions,
+  listIdeas,
+  listTasks,
+  logEvent,
+  openSubtasks,
+  publishBriefing,
+  sendMessage,
+  takeInbox,
+  triageIdea,
+  updateTask,
+  type Agent,
+} from './store.ts';
+
+type Result = { content: { type: 'text'; text: string }[]; isError?: boolean };
+
+const ok = (data: unknown): Result => ({
+  // compact JSON: indentation alone was a fifth of the tokens of a tool result
+  content: [{ type: 'text', text: typeof data === 'string' ? data : JSON.stringify(data) }],
+});
+const fail = (msg: string): Result => ({ content: [{ type: 'text', text: msg }], isError: true });
+
+// Every tool call is audited and turned into a readable error instead of a protocol failure.
+function wrap<A>(db: Db, agent: Agent, name: string, fn: (args: A) => Promise<Result>) {
+  return async (args: A): Promise<Result> => {
+    try {
+      const r = await fn(args);
+      await logEvent(db, agent.project_id, agent.id, 'tool', { name, error: r.isError ? r.content[0].text : undefined });
+      return r;
+    } catch (e: any) {
+      await logEvent(db, agent.project_id, agent.id, 'tool', { name, error: String(e?.message ?? e) });
+      return fail(String(e?.message ?? e));
+    }
+  };
+}
+
+const MESSAGE_CAPS: Record<string, number> = { question: 1500, report: 800, note: 400 };
+const ACK_ONLY = /^(收到|好的|好|明白|了解|知道了|ok|okay|thanks|thank you|谢谢|没问题)[。.!！~～]*$/i;
+const INBOX_FULL_CHARS = 6000; // past this, non-urgent messages arrive shortened
+const SHORTENED_CHARS = 200;
+const DRAFT_PAGE_CHARS = 12_000; // Claude Code cuts a tool result off at about 25,000 tokens
+
+// L2 compression: urgent messages always in full; when the backlog is large the rest show their
+// opening lines and an id for get_message.
+export function compressInbox(msgs: { id: number; from_name: string | null; kind: string; task_id: number | null; priority?: string; body: string }[]) {
+  const total = msgs.reduce((n, m) => n + m.body.length, 0);
+  return msgs.map((m) => {
+    const shorten = total > INBOX_FULL_CHARS && m.priority !== 'urgent' && m.body.length > SHORTENED_CHARS;
+    return {
+      id: m.id,
+      from: m.from_name ?? 'coordinator',
+      kind: m.kind,
+      ...(m.task_id ? { task: m.task_id } : {}),
+      body: shorten ? `${m.body.slice(0, SHORTENED_CHARS)}…（截短了，全文用 get_message(${m.id})）` : m.body,
+    };
+  });
+}
+
+// Builds the tool set for one agent. Its role and its place in the org decide which tools exist at all.
+// `ask`: puts a plain question to a model, for the quiz of a whole review of the memory.
+export function buildMcpServer(db: Db, agent: Agent, ask?: Ask): McpServer {
+  const server = new McpServer({ name: 'coord', version: '0.1.0' });
+  const project = agent.project_id;
+  const isDirector = agent.role === 'director';
+  const org = currentOrg(project);
+  const boss = managerOf(org, agent.name) ?? 'ceo';
+  const bossTitle = isDirector ? 'CEO' : titleOf(org, boss);
+  const tool = <S extends z.ZodRawShape>(
+    name: string,
+    description: string,
+    inputSchema: S,
+    fn: (args: z.infer<z.ZodObject<S>>) => Promise<Result>,
+  ) => server.registerTool(name, { description, inputSchema }, wrap(db, agent, name, fn) as any);
+
+  // ---- shared -------------------------------------------------------------------
+
+  tool('get_inbox', '取出你所有未读消息（取出即标记已读）。每次被唤醒后先调用它。积压多时非紧急消息只给开头，需要全文用 get_message。', {}, async () => {
+    const msgs = await takeInbox(db, agent.id);
+    if (!msgs.length) return ok('收件箱为空。');
+    return ok(compressInbox(msgs));
+  });
+
+  tool('get_message', '按编号取一条发给你的消息的全文（收件箱里被截短的那些）。', { id: z.number().int() }, async ({ id }) => {
+    const m = await getMessage(db, id, agent.id);
+    return m ? ok(`#${m.id} 来自 ${m.from_name ?? 'coordinator'}（${m.kind}）：\n${m.body}`) : fail('没有这条消息（或者不是发给你的）');
+  });
+
+  tool(
+    'send_message',
+    '给本项目的另一个 Agent 发消息。question = 需要对方答复（马上唤醒）；report = 里程碑结果：完成、卡住、需要决定（几分钟内合并唤醒）；' +
+      'note = 仅供参考（不唤醒，对方下次醒来时看到）。进度不要发消息，用 update_task；不要发「收到」「好的」之类的确认。',
+    {
+      to: z.string().describe(`对方名字。你可以找：${contactsOf(org, agent.name).join('、')}`),
+      kind: z.enum(['report', 'question', 'note']),
+      body: z.string().min(1).max(1500).describe('question 不超过 1500 字，report 不超过 800 字，note 不超过 400 字'),
+      task_id: z.number().int().optional(),
+    },
+    async ({ to, kind, body, task_id }) => {
+      const target = await getAgentByName(db, project, to);
+      if (!target) return fail(`没有名为 ${to} 的 Agent`);
+      if (target.id === agent.id) return fail('不能给自己发消息');
+      if (!isNear(org, agent.name, target.name))
+        return fail(`${to} 不和你同组。你可以直接找：${contactsOf(org, agent.name).join('、')}。跨组的事交给你的上级 ${boss} 去协调`);
+      const cap = MESSAGE_CAPS[kind];
+      if (body.length > cap) return fail(`${kind} 最多 ${cap} 字（现在 ${body.length}）：只写结论和对方要做的事，细节留在任务说明或你的小本子里`);
+      if (ACK_ONLY.test(body.trim())) return fail('不用发纯确认的消息：对方不需要知道你收到了');
+      if (await isRepeat(db, agent.id, target.id, body)) return fail('30 分钟内已经给对方发过一模一样的内容');
+      const id = await sendMessage(db, { projectId: project, from: agent.id, to: target.id, kind, body, taskId: task_id });
+      return ok(`已发送（#${id}）`);
+    },
+  );
+
+  if (agent.role === 'archivist') {
+    registerArchivistTools(db, agent, tool, ask);
+    return server;
+  }
+
+  tool('read_project_state', '读取项目状态：和你打交道的 Agent、他们未完成的任务（说明截短）、未决的决策卡。完成的任务不在这里。', {}, async () => {
+    const [agents, tasks, decisions] = await Promise.all([
+      listAgents(db, project),
+      listTasks(db, project),
+      listDecisions(db, project, { status: 'open' }),
+    ]);
+    const near = (name: string | null) => (name === null ? isDirector || boss === DIRECTOR : isNear(org, agent.name, name));
+    const open = tasks.filter((t) => !['done', 'cancelled'].includes(t.status));
+    // of the levels further down only how much is still open
+    const below = (id: number) => open.filter((t) => t.parent_task_id === id && !near(t.owner_name)).length;
+    return ok({
+      agents: agents.filter((a) => near(a.name)).map((a) => ({ name: a.name, role: a.role, status: a.status })),
+      tasks: open.filter((t) => near(t.owner_name)).map((t) => ({
+        id: t.id,
+        owner: t.owner_name ?? 'ceo',
+        title: t.title,
+        status: t.status,
+        progress: t.progress_pct,
+        note: t.last_note.slice(0, 120),
+        ...(below(t.id) && { open_subtasks: below(t.id) }),
+      })),
+      open_decisions: decisions
+        .filter((d) => near(d.raised_by_name) || cardReached(org, agent.name, d.raised_by_name, holderOf(d)))
+        .map((d) => ({ id: d.id, waits_on: holderOf(d) ?? 'ceo', kind: d.kind, title: d.title, by: d.raised_by_name })),
+    });
+  });
+
+  tool(
+    'update_task',
+    `更新任务状态/进度。只能更新你负责的任务${isDirector ? '和直接下级的任务' : reportsOf(org, agent.name).length ? '，以及你直接下级的任务' : ''}。`,
+    {
+      task_id: z.number().int(),
+      status: z
+        .enum(['todo', 'doing', 'review', 'queuing', 'blocked', 'done', 'cancelled'])
+        .optional()
+        .describe(
+          `review = 做完了，等派活的上级审阅；queuing = ${titleOf(org, DIRECTOR)}审阅通过，排队等上线（只有${titleOf(org, DIRECTOR)}能设）；done = 已上线，或不需要单独上线`,
+        ),
+      progress_pct: z.number().int().min(0).max(100).optional(),
+      note: z.string().max(1000).optional().describe('一句话说明现在的情况'),
+      answers: answersShape,
+    },
+    async ({ task_id, status, progress_pct, note, answers }) => {
+      const t = await getTask(db, task_id);
+      if (!t || t.project_id !== project) return fail(`任务 ${task_id} 不存在`);
+      const mine = t.owner_agent_id === agent.id;
+      const owner = t.owner_agent_id === null ? null : (await getAgent(db, t.owner_agent_id))!.name;
+      // whoever hands out the work reviews it; the CEO's own tasks are looked after by the director
+      const reviewer = owner === null ? DIRECTOR : managerOf(org, owner);
+      if (!mine && reviewer !== agent.name) return fail(`这个任务不归你负责${reviewer ? `，由 ${reviewer} 审阅` : ''}`);
+      if (status === 'queuing' && t.status !== 'queuing' && !isDirector)
+        return fail(
+          mine
+            ? `queuing（排队上线）由${titleOf(org, DIRECTOR)}审阅通过后设置。做完了请设为 review`
+            : `queuing 只用于${titleOf(org, DIRECTOR)}派的任务。下级的任务审阅通过、收进你的分支后设为 done`,
+        );
+      // work that a lead handed on has to come back before the whole is called finished
+      const closing = status !== undefined && ['review', 'queuing', 'done', 'cancelled'].includes(status);
+      const waiting = closing && owner !== DIRECTOR ? await openSubtasks(db, t) : [];
+      const list = waiting.map((w) => `#${w.id}（${w.owner_name}）`).join('、');
+      if (waiting.length && status !== 'cancelled') return fail(`#${t.id} 下面还有没做完的任务：${list}。先等它们完成，或者取消不需要的`);
+      // the questions that came with the task are part of handing it in
+      const handingIn = mine && (status === 'review' || (status === 'done' && !['review', 'queuing'].includes(t.status)));
+      if (handingIn && t.questions.length !== (answers?.length ?? 0))
+        return fail(
+          t.questions.length
+            ? `交回 #${t.id} 要在 answers 里按顺序逐条回答这 ${t.questions.length} 个问题：\n${renderQuestions(t.questions)}`
+            : `#${t.id} 没有要回答的问题，不用填 answers`,
+        );
+      const u = await updateTask(db, task_id, { status, progressPct: progress_pct, note }, agent.id);
+      const reader = handingIn && t.questions.length && reviewer ? await getAgentByName(db, project, reviewer) : undefined;
+      if (reader) {
+        const body = [`#${u.id}「${u.title}」${status === 'review' ? '做完了，请审阅' : '做完了'}。`, note, ...t.questions.map((q, i) => `- 问：${q}\n  答：${answers![i]}`)];
+        await sendMessage(db, { projectId: project, from: agent.id, to: reader.id, kind: 'report', taskId: u.id, body: body.filter(Boolean).join('\n') });
+      }
+      const left = status === 'done' && !mine && !isDirector ? await ownWork(project, owner!).then((w) => w.commits.length, () => 0) : 0;
+      return ok(
+        `任务 #${u.id} → ${u.status} ${u.progress_pct}%` +
+          (reader ? `\n你的回答已经发给 ${reader.name}，不用再发一条 report。` : '') +
+          (left ? `\n注意：${owner} 的分支上还有 ${left} 个提交没收进你的分支。属于这个任务的，用 review_branch 看过后用 merge_branch 收进来。` : '') +
+          (waiting.length ? `\n它下面还有没做完的任务：${list}。${mine ? '请一并处理' : `请让 ${owner} 一并处理`}。` : ''),
+      );
+    },
+  );
+
+  // ---- notebook (append-only) and shared memory ----------------------------------
+
+  tool(
+    'note_append',
+    '往你的小本子里追加一条（不能修改或删除）。handoff = 交接记录（当前任务、进行到哪、下一步），新会话会自动读到最新一条；' +
+      'fact / convention / pitfall / decision 是值得团队记住的东西，之后可以用 note_submit 提交给档案员。',
+    {
+      kind: z.enum(['handoff', 'fact', 'convention', 'pitfall', 'decision', 'note']),
+      text: z.string().min(1).max(3000),
+      evidence: z.string().max(500).optional().describe('依据：文件路径、提交号、测试结果、ADR'),
+      task_id: z.number().int().optional(),
+    },
+    async ({ kind, text, evidence, task_id }) => {
+      const id = await appendNote(db, { agentId: agent.id, kind, text, evidence, taskId: task_id });
+      return ok(`已记下（#${id}）。`);
+    },
+  );
+
+  tool(
+    'note_read',
+    '读你自己小本子里最近的条目（含档案员的审阅回执）。',
+    { kind: z.enum(['handoff', 'fact', 'convention', 'pitfall', 'decision', 'note', 'receipt']).optional(), limit: z.number().int().min(1).max(50).default(15) },
+    async ({ kind, limit }) => ok(await readNotes(db, agent.id, { kind, limit })),
+  );
+
+  tool(
+    'note_submit',
+    '把小本子里的几条提交给档案员审阅，通过后写进团队共同记忆（AGENTS.md）。只提交对别的 Agent 以后也有用的内容。',
+    { entry_ids: z.array(z.number().int()).min(1).max(20), reason: z.string().min(1).max(300) },
+    async ({ entry_ids, reason }) => {
+      const n = await submitNotes(db, agent.id, entry_ids, reason);
+      return ok(n ? `已提交 ${n} 条，档案员审阅后会在你的小本子里留回执。` : '没有可提交的条目（只能提交自己未提交过的，handoff 不提交）。');
+    },
+  );
+
+  tool('read_shared_memory', '重读团队共同记忆的核心（和角色说明后面附的一样）和 CEO 的新决定。细节用 read_memory_topic 或 search_memory。只读。', {}, async () => {
+    const m = await loadMemory(project);
+    const view = m && viewFor(agent, m);
+    return ok([view?.core, view?.recent && `## CEO 的新决定（原文，还没整理成规则）\n${view.recent}`].filter(Boolean).join('\n\n') || '（共同记忆还是空的）');
+  });
+
+  tool(
+    'read_memory_topic',
+    '读共同记忆里的主题文件（名字见「主题索引」）。只在做到相关的事时读；要交给 Worker 的，直接写进 spawn_worker 的 context.memory，不用自己先读一遍再转述。',
+    { names: z.array(z.string()).min(1).max(5) },
+    async ({ names }) => {
+      const topics = (await loadMemory(project))?.topics ?? [];
+      const unknown = names.filter((n) => !topics.some((t) => t.name === n));
+      if (unknown.length) return fail(`没有这些主题：${unknown.join('、')}。现有：${topics.map((t) => t.name).join('、') || '（还没有主题文件）'}`);
+      await logEvent(db, project, agent.id, 'memory.read', { names });
+      return ok(topics.filter((t) => names.includes(t.name)).map((t) => t.text.trim()).join('\n\n---\n\n'));
+    },
+  );
+
+  tool(
+    'search_memory',
+    '在全部共同记忆里搜：规则、核心、主题、CEO 决定的原文、已过时的存档。几个词用空格分开，先找全部命中的条目；搜卡号写 #45。每条结果都注明出处，标着「已过时」的不能当依据。',
+    { query: z.string().min(1).max(200), limit: z.number().int().min(1).max(20).default(8) },
+    async ({ query, limit }) => {
+      const m = await loadMemory(project);
+      const hits = m ? searchMemory(m, query, limit) : [];
+      await logEvent(db, project, agent.id, 'memory.search', { query, hits: hits.length });
+      return ok(hits.map((h) => `【${h.where}】\n${h.text}`).join('\n\n') || '没有找到。换个说法，或少用几个词再试。');
+    },
+  );
+
+  tool(
+    'raise_decision',
+    isDirector
+      ? '向 CEO 提交一张决策卡（会出现在 CEO 的 Dashboard 上）。只在满足上报条件时使用。'
+      : `向${bossTitle}提交一张决策卡。${bossTitle}会自己回答，或上报给${boss === DIRECTOR ? ' CEO' : '再上一级'}。`,
+    choiceCardShape,
+    async (args) => {
+      const parsed = choiceCard.safeParse(args);
+      if (!parsed.success) return fail(`决策卡不合格：\n${formatIssues(parsed.error)}`);
+      const d = await raiseChoice(db, agent, parsed.data);
+      return ok(`已提交决策卡 #${d.id}。等待答复期间，先做不依赖它的工作。`);
+    },
+  );
+
+  tool(
+    'raise_open_question',
+    '提交一个无法整理成选项的开放问题。必须说明为什么给不出选项。能给选项时请用 raise_decision。',
+    openCardShape,
+    async (args) => {
+      const parsed = openCard.safeParse(args);
+      if (!parsed.success) return fail(`开放问题不合格：\n${formatIssues(parsed.error)}`);
+      if (isDirector) {
+        const open = (await listDecisions(db, project, { level: 'ceo', status: 'open' })).filter((d) => d.kind === 'open');
+        if (open.length >= 1) return fail(`CEO 已经有一个未答的开放问题（#${open[0].id}），一次只能有一个。`);
+      }
+      const d = await raiseOpen(db, agent, parsed.data);
+      return ok(`已提交开放问题 #${d.id}。`);
+    },
+  );
+
+  if (isDirector || reportsOf(org, agent.name).length) registerManagerTools(db, agent, org, tool);
+  if (isDirector) registerDirectorTools(db, agent, tool);
+  else {
+    if (reportsOf(org, agent.name).length) registerTakeOverTools(db, agent, org, tool);
+    registerLeadTools(db, agent, org, tool);
+    registerWorkerTools(db, agent, tool);
+  }
+  return server;
+}
+
+type ToolFn = <S extends z.ZodRawShape>(
+  name: string,
+  description: string,
+  inputSchema: S,
+  fn: (args: z.infer<z.ZodObject<S>>) => Promise<Result>,
+) => unknown;
+
+// Who has to answer a card; null = the CEO.
+const holderOf = (d: { level: string; waiting_on_name: string | null }) => (d.level === 'ceo' ? null : (d.waiting_on_name ?? DIRECTOR));
+
+// ---- for everybody with people of their own, on any level ------------------------------
+
+function registerManagerTools(db: Db, agent: Agent, org: Org, tool: ToolFn): void {
+  const project = agent.project_id;
+  const isDirector = agent.role === 'director';
+  const team = reportsOf(org, agent.name).map((l) => l.name);
+
+  tool(
+    'create_task',
+    isDirector
+      ? '立项并派给一位主任（对方会被唤醒）。brief 要写清背景和边界，acceptance 写可检验的验收标准。'
+      : '把你手上的一个任务拆一块，派给你的直接下级（对方会被唤醒）。对方只看得到你写在这里的内容：brief 写清背景和边界，acceptance 写可检验的验收标准，context 列出要先看的文件和你已经知道的信息，questions 写交回时要回答的问题。',
+    {
+      owner: z.string().describe(`直接下级的名字：${team.join('、')}`),
+      title: z.string().min(1).max(120),
+      brief: z.string().min(1).max(6000),
+      acceptance: z.string().min(1).max(2000),
+      context: taskPackShape.optional(),
+      questions: questionsShape,
+      parent_task_id: z.number().int().optional().describe(isDirector ? '属于哪个更大的任务' : '必填：属于你手上的哪个任务'),
+    },
+    async ({ owner, title, brief: told, acceptance, context, questions, parent_task_id }) => {
+      const to = await getAgentByName(db, project, owner);
+      if (!to || to.role !== 'lead') return fail(`没有名为 ${owner} 的下级。你能派活给：${team.join('、')}`);
+      const theirs = managerOf(org, owner);
+      if (theirs !== agent.name) return fail(`${owner} 归 ${theirs} 管，不能越级派活。你能派活给：${team.join('、')}`);
+      const parent = parent_task_id === undefined ? undefined : await getTask(db, parent_task_id);
+      if (parent_task_id !== undefined && parent?.project_id !== project) return fail(`任务 ${parent_task_id} 不存在`);
+      // so that from any task of the director's one can follow the work down to the last level
+      if (!isDirector && (parent?.owner_agent_id !== agent.id || ['done', 'cancelled'].includes(parent.status)))
+        return fail('parent_task_id 要填你自己手上还没完成的任务：派下去的活都是它的一部分');
+      const places = [trunkOf(org, owner), leadBranch(owner)]; // where the owner can find a file
+      const inReach = async (path: string) =>
+        (await Promise.all(places.map((rev) => git(paths(project).repo, 'cat-file', '-e', `${rev}:${path}`).then(() => true, () => false)))).includes(true);
+      const topics = context?.memory.length ? ((await loadMemory(project))?.topics ?? []).map((m) => m.name) : [];
+      const pack = context ? await renderPack(context, paths(project).repo, org.denied_paths, topics, inReach) : { text: '' };
+      if ('error' in pack) return fail(pack.error);
+      if (context?.memory.length) await logEvent(db, project, agent.id, 'memory.read', { names: context.memory, for: owner });
+      const brief = pack.text ? `${told}\n\n${pack.text}` : told;
+      const t = await createTask(db, {
+        projectId: project,
+        ownerAgentId: to.id,
+        createdBy: agent.id,
+        title,
+        brief,
+        acceptance,
+        questions,
+        parentTaskId: parent_task_id,
+      });
+      await sendMessage(db, {
+        projectId: project,
+        from: agent.id,
+        to: to.id,
+        kind: 'assign',
+        taskId: t.id,
+        body:
+          `新任务 #${t.id}：${title}\n\n## 说明\n${brief}\n\n## 验收标准\n${acceptance}` +
+          (questions.length ? `\n\n## 交回时要回答\n${renderQuestions(questions)}\n（交审时在 update_task 的 answers 里按顺序逐条回答）` : ''),
+      });
+      return ok(`已立项 #${t.id} 并派给 ${owner}。`);
+    },
+  );
+
+  tool(
+    'list_decisions',
+    '列出交到你这里或经过你手的决策卡（含完整内容）。waits_on=me 是等你回答的，waits_on=ceo 是在等 CEO 的。',
+    { waits_on: z.enum(['me', 'ceo']).optional(), status: z.enum(['open', 'answered', 'defaulted', 'rework']).default('open') },
+    async ({ waits_on, status }) => {
+      const cards = await listDecisions(db, project, { status });
+      return ok(
+        cards.filter((d) => {
+          const holder = holderOf(d);
+          if (waits_on === 'me') return holder === agent.name;
+          return (waits_on !== 'ceo' || holder === null) && cardReached(org, agent.name, d.raised_by_name, holder);
+        }),
+      );
+    },
+  );
+
+  const waitsOnMe = (d: { level: string; waiting_on: number | null }) => d.level !== 'ceo' && (d.waiting_on === null ? isDirector : d.waiting_on === agent.id);
+
+  tool(
+    'resolve_decision',
+    `直接回答${isDirector ? '主任' : '下级'}提交的决策卡（在你的权限内），或用 rework 打回。部署卡不能由你批准，只能上报 CEO 或打回。`,
+    {
+      decision_id: z.number().int(),
+      answers: answerSchema.shape.answers,
+      text: answerSchema.shape.text,
+      rework: answerSchema.shape.rework,
+    },
+    async ({ decision_id, ...answer }) => {
+      const d = await getDecision(db, decision_id);
+      if (!d || d.project_id !== project || d.status !== 'open') return fail('没有这张未决的决策卡');
+      if (!waitsOnMe(d)) return fail(d.level === 'ceo' ? '这张卡在等 CEO，你不能代答' : '这张卡在等别人回答，你不能代答');
+      if (d.kind === 'deploy' && answer.rework === undefined)
+        return fail('部署必须由 CEO 批准：用 escalate_decision 上报，或用 rework 打回');
+      const err = checkAnswer(d, answer);
+      if (err) return fail(err);
+      await answerDecision(db, d, answer, agent);
+      return ok('已答复，已通知提交人。');
+    },
+  );
+
+  tool(
+    'escalate_decision',
+    `把${isDirector ? '主任' : '下级'}提交的决策卡上报给${isDirector ? ' CEO' : '你的上级'}，可附上你的意见。`,
+    {
+      decision_id: z.number().int(),
+      note: z.string().max(800).default(''),
+      default_after_hours: z.number().positive().max(336).optional().describe('仅当所有问题都有可逆的默认选项时可设；只在上报给 CEO 时有效'),
+    },
+    async ({ decision_id, note, default_after_hours }) => {
+      const d = await getDecision(db, decision_id);
+      if (!d || d.project_id !== project || d.status !== 'open') return fail('没有这张未决的决策卡');
+      if (!waitsOnMe(d)) return fail(d.level === 'ceo' ? '这张卡已经在等 CEO 了' : '这张卡在等别人回答，不用你上报');
+      if (default_after_hours !== undefined) {
+        if (d.kind !== 'choice' || d.card.questions.some((q: any) => q.default_option === undefined))
+          return fail('这张卡不是每个问题都有默认选项，不能设超时默认');
+      }
+      const deadline = default_after_hours ? new Date(Date.now() + default_after_hours * 3600_000) : null;
+      const to = await escalate(db, d, agent, note, deadline);
+      return ok(`已上报${to ? `给 ${to.name}` : ' CEO'}（#${decision_id}）。`);
+    },
+  );
+}
+
+// ---- for a lead with people of its own: their code comes in through its branch ----------
+
+function registerTakeOverTools(db: Db, agent: Agent, org: Org, tool: ToolFn): void {
+  const project = agent.project_id;
+  const p = paths(project);
+  const branch = leadBranch(agent.name);
+  const worktree = p.worktree(agent.name);
+  const team = reportsOf(org, agent.name);
+  const owner = z.enum(team.map((l) => l.name) as [string, ...string[]]).describe('直接下级的名字');
+  const ADRIFT = (who: string) => `${who} 的分支被改写过，已经不是接在你的分支上。请对方先调用 sync_branch，再重新交审`;
+
+  tool(
+    'review_branch',
+    '看直接下级的分支上还没收进你分支的改动：提交、文件、有没有超出对方的范围，以及 diff。确认后用 merge_branch 收下。',
+    {
+      owner,
+      files: z.array(z.string()).max(20).optional().describe('只看这几个文件的 diff；不写就是全部'),
+      max_chars: z.number().int().min(200).max(20_000).default(6000).describe('diff 最多多少字'),
+    },
+    async ({ owner, files, max_chars }) => {
+      const w = await ownWork(project, owner);
+      if (w.adrift) return fail(ADRIFT(owner));
+      const dirty = w.dirty.length ? `\n⚠️ 对方还有没提交的改动，不在下面：${w.dirty.slice(0, 20).join('、')}` : '';
+      if (!w.commits.length) return ok(`${owner} 的分支上没有新的提交。${dirty}`);
+      const owns = team.find((l) => l.name === owner)!.owns;
+      const inside = matching(w.files, owns);
+      const outside = owns.length ? w.files.filter((f) => !inside.includes(f)) : [];
+      const hits = matching(w.files, org.protected_paths);
+      const diff = await git(p.repo, 'diff', w.base, w.sha, '--', ...(files ?? []));
+      return ok(
+        [
+          `${owner} 的分支停在 ${w.sha.slice(0, 10)}，有 ${w.commits.length} 个提交还没收进 ${branch}：`,
+          ...w.commits.map((c) => `- ${c}`),
+          `改动文件（${w.files.length}）：${w.files.slice(0, 40).join('、')}${w.files.length > 40 ? ' …' : ''}`,
+          outside.length && `⚠️ 超出对方负责的范围：${outside.slice(0, 20).join('、')}`,
+          hits.length && `⚠️ 涉及受保护路径：${hits.slice(0, 20).join('、')}`,
+        ]
+          .filter(Boolean)
+          .join('\n') +
+          dirty +
+          `\n\n${diff.length > max_chars ? `${diff.slice(0, max_chars)}\n…（还有 ${diff.length - max_chars} 字：用 files 只看几个文件，或调大 max_chars）` : diff}` +
+          `\n\n同意就用 merge_branch(owner: ${owner}, sha: ${w.sha.slice(0, 10)}) 收下；要返工就把任务设回 doing，并说明改什么。`,
+      );
+    },
+  );
+
+  tool(
+    'merge_branch',
+    `把直接下级的提交收进你的分支 ${branch}，只收到你审过的那个提交为止。收完在你的工作区里跑一遍测试。有冲突时不会改动你的分支。`,
+    { owner, sha: z.string().regex(/^[0-9a-f]{7,40}$/).describe('你审过的最后一个提交，review_branch 会告诉你') },
+    async ({ owner, sha: seen }) => {
+      if ((await git(worktree, 'status', '--porcelain')).trim()) return fail('你的工作区有未提交的改动：先提交或收好再合并');
+      if ((await git(worktree, 'rev-parse', '--abbrev-ref', 'HEAD')) !== branch) return fail(`你的工作区现在不在 ${branch} 上（可能 rebase 到一半），先处理完再合并`);
+      const w = await ownWork(project, owner);
+      if (w.adrift) return fail(ADRIFT(owner));
+      const own = (await git(p.repo, 'rev-list', `${w.base}..${w.sha}`)).split('\n');
+      const sha = own.find((c) => c.startsWith(seen));
+      if (!sha) return fail(`${seen} 不在 ${owner} 还没收下的提交里：可能已经收过，或者对方改写了提交。先用 review_branch 再看一遍`);
+      const r = await takeOver(project, agent.name, owner, sha);
+      if ('conflict' in r)
+        return fail(`和你的分支有冲突，没有合并：${r.conflict.join('、')}。请 ${owner} 先调用 sync_branch 解决冲突、跑过测试，再重新交审`);
+      return ok(
+        r.taken.length
+          ? `已收进 ${branch}（${r.taken.length} 个提交）：\n${r.taken.map((c) => `- ${c}`).join('\n')}\n先跑一遍测试，再把对方的任务设为 done。`
+          : `${owner} 的这些改动你的分支里已经有了，没有新的提交。`,
+      );
+    },
+  );
+}
+
+function registerDirectorTools(db: Db, agent: Agent, tool: ToolFn): void {
+  const project = agent.project_id;
+
+  tool(
+    'read_ceo_rules_draft',
+    '取出档案员整理的 CEO 规则改动：每条新规则下面附着它引用的卡片原文，供你逐条核对。改动多时分几页，每页都要看。',
+    { page: z.number().int().min(1).default(1) },
+    async ({ page }) => {
+      const draft = await rulesDraft(project);
+      if (!draft) return ok('没有等你核对的整理稿。');
+      const pages = [''];
+      for (const item of draft.items) {
+        if (pages.at(-1) && pages.at(-1)!.length + item.length > DRAFT_PAGE_CHARS) pages.push('');
+        pages[pages.length - 1] += `${item}\n\n`;
+      }
+      if (page > pages.length) return fail(`只有 ${pages.length} 页`);
+      return ok(`整理稿版本 ${draft.hash}，共 ${draft.items.length} 处改动，第 ${page}/${pages.length} 页：\n\n${pages[page - 1].trim()}`);
+    },
+  );
+
+  tool(
+    'review_ceo_rules',
+    '核对完整理稿后给出结论。approve = true：所有改动都忠于原文，马上生效；false：退回给档案员，note 里写清楚哪条错了、原文是什么意思。',
+    { draft: z.string().describe('整理稿版本'), approve: z.boolean(), note: z.string().max(1500).default('') },
+    async ({ draft, approve, note }) => {
+      if (!approve && !note.trim()) return fail('退回时要写清楚哪条错了');
+      const r = await resolveRulesDraft(project, draft, approve);
+      if ('error' in r) return fail(r.error);
+      await logEvent(db, project, agent.id, 'memory.rules', { draft, approve });
+      if (!approve) {
+        const archivist = await getAgentByName(db, project, 'archivist');
+        if (archivist)
+          await sendMessage(db, { projectId: project, from: agent.id, to: archivist.id, kind: 'report', body: `CEO 规则的整理稿 ${draft} 退回，请在 CEO.md 里改好后再发布：\n${note}` });
+      }
+      return ok(approve ? `已生效（共同记忆 ${r.rev}）。` : '已退回给档案员。');
+    },
+  );
+
+  tool(
+    'publish_briefing',
+    '发布给 CEO 的汇报（替换 Dashboard 上的上一份）。只写进度；决策卡会单独显示，不要在这里重复。',
+    {
+      progress_md: z
+        .string()
+        .min(1)
+        .max(4000)
+        .describe('Markdown：每位主任一行的进度表（立项/进度/状态/一句话），然后是“本期完成”和“风险”'),
+      open_question: z.string().max(500).optional().describe('可选，最多一个开放问题的一句话摘要'),
+    },
+    async ({ progress_md, open_question }) => {
+      await publishBriefing(db, project, { progressMd: progress_md, openQuestion: open_question });
+      return ok('汇报已更新。');
+    },
+  );
+
+  tool(
+    'list_ideas',
+    '列出 CEO 想法箱里的想法。带附件的会列出文件路径：用 Read 打开（文本、Markdown、PDF、图片都能直接读）。需要主任处理时，把路径写进任务说明，主任也能读。',
+    { only_new: z.boolean().default(true) },
+    async ({ only_new }) => {
+      const ideas = await listIdeas(db, project, only_new);
+      const files = await attachmentsFor(db, ideas.map((i) => i.id));
+      return ok(
+        ideas.map((i) => ({
+          ...i,
+          attachments: (files.get(i.id) ?? []).map((a) => ({ name: a.filename, type: a.mime, size: a.size, path: a.path })),
+        })),
+      );
+    },
+  );
+
+  tool(
+    'triage_idea',
+    '处理一条想法：planned=已立项（填 task_id），merged=并入已有任务，answered=他在提问或告诉你一件事，note 就是回复、没有别的要做，clarify=有问题要 CEO 回答（先提决策卡，把编号填进 decision_id；他答复后再更新一次状态），rejected=建议不做（写理由），ceo=CEO 自己在做。',
+    {
+      idea_id: z.number().int(),
+      status: z.enum(['planned', 'merged', 'answered', 'clarify', 'rejected', 'ceo']),
+      note: z.string().min(1).max(500),
+      task_id: z.number().int().optional(),
+      decision_id: z.number().int().optional().describe('clarify 必填：等 CEO 答复的决策卡编号'),
+    },
+    async ({ idea_id, status, note, task_id, decision_id }) => {
+      if (status === 'clarify') {
+        const d = decision_id === undefined ? null : await getDecision(db, decision_id);
+        if (d?.project_id !== project || d.level !== 'ceo' || d.status !== 'open')
+          return fail('clarify 只用于有问题等 CEO 回答：先提决策卡，再把还没答复的那张卡的编号填进 decision_id。没有问题要问，只是回复他，就用 answered。');
+      }
+      const done = await triageIdea(db, project, idea_id, { status, note, taskId: task_id, decisionId: status === 'clarify' ? decision_id : null }, agent.id);
+      return done ? ok('已处理。') : fail(`没有想法 #${idea_id}，或者 CEO 已经把它收掉了，不用再处理。`);
+    },
+  );
+
+  tool(
+    'propose_full_compression',
+    '向 CEO 提一张决策卡，建议对共同记忆做一次全局压缩（T4）：核心只留项目骨架，其余搬进主题文件。只在一个大阶段结束时用（例如一整条路线做完并稳定上线，它的细节以后很少用到）；记忆超预算时协调器会自己提。',
+    { reason: z.string().min(10).max(400).describe('哪个阶段结束了，哪些内容以后很少用到；写给 CEO 看，用大白话') },
+    async ({ reason }) => {
+      const r = await offerFullCompression(db, loadOrg(project), agent, reason);
+      return 'error' in r ? fail(r.error) : ok(`已提交决策卡 #${r.id}。CEO 批准后协调器会直接叫档案员去做，你不用跟进。`);
+    },
+  );
+}
+
+function registerLeadTools(db: Db, agent: Agent, org: Org, tool: ToolFn): void {
+  const project = agent.project_id;
+  const p = paths(project);
+  const branch = leadBranch(agent.name);
+  const worktree = p.worktree(agent.name);
+
+  tool(
+    'push_branch',
+    `把你的分支 ${branch} 推送到 GitHub（会触发 CI 跑测试，不会部署）。推送前先提交。`,
+    {},
+    async () => {
+      const s = await summarizeBranch(p.repo, worktree, branch);
+      if (s.dirty.length) return fail(`还有未提交的改动：\n${s.dirty.join('\n')}`);
+      const out = await pushBranch(worktree, branch);
+      return ok(`已推送 ${branch}（${s.commits.length} 个提交领先 main）。\n${out}`);
+    },
+  );
+
+  // One way out per branch of the tree: everybody further down goes live with their superior's code.
+  const superior = managerOf(org, agent.name)!;
+  if (superior !== DIRECTOR) {
+    tool(
+      'sync_branch',
+      `把你自己的提交接到上级 ${superior} 的分支的最新位置后面。开始新任务前、交审前各调用一次。先提交你的改动。`,
+      {},
+      async () => {
+        const dirty = (await git(worktree, 'status', '--porcelain')).trim();
+        if (dirty) return fail(`先提交你的改动，再同步：\n${dirty}`);
+        if ((await git(worktree, 'rev-parse', '--abbrev-ref', 'HEAD')) !== branch) return fail('上一次 rebase 还没做完：先做完，再调用 sync_branch');
+        const r = await syncBranch(project, org, agent.name);
+        if ('conflict' in r)
+          return fail(
+            `和 ${superior} 的最新改动有冲突，你的分支没有动：${r.conflict.join('、')}。请自己解决：\n` +
+              `1. git rebase --onto ${r.onto.slice(0, 12)} ${r.base.slice(0, 12)}\n2. 改好冲突的文件，git add，再 git rebase --continue\n3. 跑测试，然后再调用一次 sync_branch`,
+          );
+        return ok(`${r.moved ? `已接到 ${superior} 的最新位置后面` : `已经在 ${superior} 的最新位置上`}，你有 ${r.own} 个还没被收下的提交。${r.moved && r.own ? '跑一遍测试再继续。' : ''}`);
+      },
+    );
+    return;
+  }
+
+  tool(
+    'request_deploy',
+    '申请把你的分支部署到 main（= 生产部署）。会生成部署卡交给总监，最终由 CEO 批准。分支必须已提交、已推送、能快进 main。',
+    {
+      summary: z.string().min(1).max(1500).describe('这次部署包含什么、为什么现在部署'),
+      test_result: z.string().min(1).max(800).describe('你本地跑的测试/检查及结果'),
+      rollback: z.string().min(1).max(500).describe('出问题时怎么回滚'),
+      adr_path: z.string().optional(),
+      task_id: z.number().int().optional(),
+    },
+    async ({ summary, test_result, rollback, adr_path, task_id }) => {
+      const org = loadOrg(project);
+      const s = await summarizeBranch(p.repo, worktree, branch);
+      if (s.dirty.length) return fail(`还有未提交的改动：\n${s.dirty.join('\n')}`);
+      if (!s.commits.length) return fail('分支没有领先 main 的提交，没什么可部署的');
+      const others = await borrowed(project, org, agent.name);
+      if (others.length) return fail(`你的分支还接在原来上级的代码后面，这些提交不是你的，不能跟着上线：\n${others.join('\n')}\n先结束本轮：下一轮开始前，协调器会把你自己的提交接到 main 上。`);
+      if (!s.fastForward) return fail('main 有你分支里没有的提交：先 git fetch && git rebase origin/main，测试通过后 push_branch 再申请');
+      const remote = await git(p.repo, 'rev-parse', `origin/${branch}`).catch(() => '');
+      if (remote !== s.sha) return fail('GitHub 上的分支和本地不一致：先 push_branch，等 CI 通过再申请');
+      const hits = matching(s.files, org.protected_paths);
+      const words = wordsFor(org.language);
+      const context = [
+        summary,
+        `${words('**Tests:** ', '**测试**：')}${test_result}`,
+        `${words('**Going back:** ', '**回滚**：')}${rollback}`,
+        `${words(`**Commits (${s.commits.length}):**`, `**提交（${s.commits.length}）**：`)}\n${s.commits.map((c) => `- ${c}`).join('\n')}`,
+        `${words(`**Files changed (${s.files.length}):** `, `**改动文件（${s.files.length}）**：`)}${s.files.slice(0, 40).join(words(', ', '、'))}${s.files.length > 40 ? ' …' : ''}`,
+        hits.length ? `⚠️ ${words('**Protected paths changed:** ', '**涉及受保护路径**：')}${hits.join(words(', ', '、'))}` : words('No protected paths changed.', '未涉及受保护路径。'),
+      ].join('\n\n');
+      const d = await insertDecision(db, {
+        projectId: project,
+        raisedBy: agent.id,
+        level: 'ceo',
+        kind: 'deploy',
+        title: `${words('Release', '部署')} ${branch} → main${adr_path ? words(` (${adr_path})`, `（${adr_path}）`) : ''}`,
+        context,
+        taskId: task_id,
+        card: {
+          adr_path,
+          questions: [
+            {
+              id: 'deploy',
+              question: words(`Move main to ${s.sha.slice(0, 8)}?`, `把 ${s.sha.slice(0, 8)} 推送到 main 并触发生产部署？`),
+              options: [
+                { id: 'go', label: words('Approve', '批准部署'), pros: [words('The next step can start', '按计划推进下一步')], cons: [words('Live at once if the project deploys from main', '上线即生效')], cost: '—', reversible: true },
+                { id: 'hold', label: words('Not yet', '暂不部署'), pros: [words('Time to look at the branch', '可以先看看分支')], cons: [words('The steps after it wait', '后续步骤等待')], cost: '—', reversible: true },
+              ],
+              recommendation: 'go',
+              confidence: hits.length ? 'medium' : 'high',
+            },
+          ],
+          protected_hits: hits,
+        },
+        action: { type: 'deploy', branch, sha: s.sha },
+      });
+      const reviewNote = await requestCrossReview(db, agent, d.id, s.sha, adr_path);
+      if (reviewNote) await appendDecisionContext(db, d.id, reviewNote);
+      const director = await getDirector(db, project);
+      await sendMessage(db, {
+        projectId: project,
+        from: agent.id,
+        to: director.id,
+        kind: 'note',
+        taskId: task_id,
+        body: `${agent.name} 申请部署（部署卡 #${d.id}，已直接交给 CEO）。有不同意见可以给 CEO 留言。`,
+      });
+      return ok(`已生成部署卡 #${d.id}，直接交给 CEO 审批。审批前不要再往 ${branch} 提交与本次部署无关的改动。`);
+    },
+  );
+}
+
+function registerArchivistTools(db: Db, agent: Agent, tool: ToolFn, ask?: Ask): void {
+  const project = agent.project_id;
+
+  tool('list_submissions', '列出等你审阅的小本子条目（来自各个 Agent），以及核心记忆现在占了多少预算、这次要不要压缩。', {}, async () => {
+    const items = await pendingSubmissions(db, project);
+    const m = await loadMemory(project);
+    const open = m ? uncoveredCards(m.ceo, m.decisions) : [];
+    return ok(
+      (items.length ? JSON.stringify(items) : '没有待审的提交。') +
+        (open.length ? `\n\nCEO 的这些新决定还没整理进 CEO.md（原文在 DECISIONS.md）：${open.map((c) => `#${c}`).join('、')}` : '') +
+        `\n\n${await sizeReport(db, loadOrg(project))}`,
+    );
+  });
+
+  tool(
+    'review_submission',
+    '记下对一条提交的审阅结论（提交人会收到回执）。accepted = 写进了共同记忆；merged = 并入了已有条目；rejected = 不采纳（写清理由）。',
+    {
+      entry_id: z.number().int(),
+      decision: z.enum(['accepted', 'merged', 'rejected']),
+      note: z.string().min(1).max(500),
+    },
+    async ({ entry_id, decision, note }) => {
+      await reviewNote(db, project, entry_id, decision, note);
+      return ok('已记录。');
+    },
+  );
+
+  tool(
+    'set_memory_budget',
+    `调整核心记忆的预算。预算由协调器按项目大小算出来；只有它明显不合适时才调，最多上下 ${MAX_ADJUST}%，0 = 恢复。理由 CEO 会在看板上看到。先压缩，压不动了再考虑加预算。`,
+    { percent: z.number().int().min(-MAX_ADJUST).max(MAX_ADJUST), reason: z.string().min(10).max(300) },
+    async ({ percent, reason }) => {
+      await logEvent(db, project, agent.id, 'memory.budget', { adjust: percent, reason });
+      const o = await occupancy(db, loadOrg(project));
+      return ok(`已调整。${o ? occupancyLine(o) : ''}`);
+    },
+  );
+
+  tool(
+    'publish_memory',
+    '改完工作目录里的文件后调用：协调器检查通过后，AGENTS.md、topics/ 和 ARCHIVE.md 马上生效；CEO.md 的改动先交总监对照原文核对，通过后才生效。',
+    {
+      summary: z.string().min(1).max(200).describe('这次改了什么，一句话'),
+      outdated: z
+        .array(z.object({ question: z.number().int(), reason: z.string().min(5).max(200) }))
+        .max(5)
+        .default([])
+        .describe('只在全局整理时用：上次发布被考题挡下，而那道题的答案已经过时、是有意删掉的，写题号和理由'),
+    },
+    async ({ summary, outdated }) => {
+      const org = loadOrg(project);
+      const review = await openReview(db, project);
+      const gate = await publishGate(db, org, review);
+      let quiz: Checked | null = null;
+      if (review) {
+        const draft = await readDraft(project, gate);
+        if ('error' in draft) return fail(draft.error);
+        quiz = await checkReview(project, review.rev, draft, outdated, ask);
+        if ('refused' in quiz) {
+          await logEvent(db, project, agent.id, 'memory.quiz', { level: review.level, missed: quiz.missed });
+          return fail(`没有发布，你的改动都还在。${quiz.refused}`);
+        }
+        if ('failed' in quiz) {
+          await logEvent(db, project, agent.id, 'memory.quiz', { level: review.level, failed: quiz.failed });
+          if (review.level === 'T4') return fail(`没有发布：考题这次没跑成（${quiz.failed}），全局压缩不能不检查就生效。你的改动都还在，直接结束本轮，协调器过一会儿会再叫你。`);
+          gate!.mayShrink = false; // unchecked: the limit of an ordinary publish holds
+        }
+      }
+      const r = await publishMemory(project, summary, gate);
+      if ('error' in r) return fail(r.error);
+      const size = await occupancy(db, org);
+      await logEvent(db, project, agent.id, 'memory.published', {
+        rev: r.rev, share: size?.share, tokens: size?.tokens, budget: size?.budget, whole: review !== null,
+        ...(review && { level: review.level, decision: review.decision, quiz }),
+      });
+      const passed = quiz && 'asked' in quiz ? `${quiz.asked} 道考题都答得上来${quiz.outdated ? `（另有 ${quiz.outdated} 道你标了过时）` : ''}` : '';
+      if (review?.level === 'T4' && size) {
+        const director = await getDirector(db, project);
+        await sendMessage(db, {
+          projectId: project,
+          from: null,
+          to: director.id,
+          kind: 'system',
+          priority: 'info',
+          body: `决策卡 #${review.decision} 批准的全局压缩（T4）已生效：核心记忆现在占预算的 ${percent(size.share)}，${passed}。细节搬进了主题文件，原文在存档里。请在下次汇报里告诉 CEO。`,
+        });
+      }
+      if (r.rules === 'sent') {
+        const director = await getDirector(db, project);
+        await sendMessage(db, {
+          projectId: project,
+          from: agent.id,
+          to: director.id,
+          kind: 'report',
+          body: '我改了 CEO.md 里的规则，等你核对后才生效：用 read_ceo_rules_draft 看每条改动和它引用的原文，再用 review_ceo_rules 给结论。',
+        });
+      }
+      const rules = {
+        unchanged: '',
+        sent: '\nCEO.md 的改动已交总监核对，通过后生效；这期间大家读到的还是旧规则。',
+        waiting: '\nCEO.md 的改动还在等总监核对。',
+        rejected: '\nCEO.md 还是总监退回的那一版，没有再送审：按退回意见改好后再发布。',
+      }[r.rules];
+      const open = r.uncovered.length ? `\n还没整理进 CEO.md 的决定：${r.uncovered.map((c) => `#${c}`).join('、')}。` : '';
+      return ok(`已发布共同记忆 ${r.rev}，其他 Agent 下次被唤醒时会读到。${size ? `\n${occupancyLine(size)}。` : ''}${passed && `\n${passed}。`}${rules}${open}`);
+    },
+  );
+}
+
+// ---- one-shot workers (leads) ------------------------------------------------------
+
+function registerWorkerTools(db: Db, agent: Agent, tool: ToolFn): void {
+  const project = agent.project_id;
+  const p = paths(project);
+  const branch = leadBranch(agent.name);
+  const worktree = p.worktree(agent.name);
+  const mine = async (id: number) => {
+    const w = await getWorker(db, id);
+    return w && w.lead_id === agent.id ? w : undefined;
+  };
+
+  tool(
+    'spawn_worker',
+    '派一个一次性 Worker（可以是 Claude 或 Codex），它跑完就消失。省 token 的关键：' +
+      '① context 里只放它需要的文件和行范围、共同记忆的主题（memory）、你已经知道的要点（snippets），别让它自己满仓库找；' +
+      '② return 里只问你真正需要知道的问题，摘要字数给小一点。结果会发到你的收件箱，你可以先结束本轮。',
+    spawnShape,
+    async (args) => {
+      const org = loadOrg(project);
+      const cfg = org.leads.find((l) => l.name === agent.name);
+      if (args.runtime && !(RUNTIME_IDS as string[]).includes(args.runtime)) return fail(`没有 ${args.runtime} 这种运行环境，可选：${RUNTIME_IDS.join('、')}`);
+      const runtime = accountFor(org, args.runtime ?? cfg?.worker.runtime ?? 'claude', 'work', agent.runtime);
+      const vendor = vendorOf(runtime);
+      const use = runtimeUse(org, runtime);
+      if (use !== 'full') {
+        const others = RUNTIME_IDS.filter((r) => runtimeUse(org, accountFor(org, r)) === 'full');
+        return fail(`${vendor} ${use === 'off' ? '目前停用了' : '只留给部署前的交叉审查'}（CEO 的设置），${others.length ? `请用 ${others.join(' 或 ')}` : '先不要派 Worker'}`);
+      }
+      if (args.base && !args.write) return fail('base 只用于 write: true。只读 Worker 在你的工作目录里工作：要看别的提交，在 brief 里写清用 git show / git diff 看哪个提交');
+      const from = args.base ? await git(worktree, 'rev-parse', '--verify', '--quiet', `${args.base}^{commit}`).catch(() => '') : '';
+      if (args.base && !from) return fail(`找不到提交 ${args.base}`);
+      const topics = args.context.memory.length ? ((await loadMemory(project))?.topics ?? []) : [];
+      const pack = await buildContextPack(worktree, args.context, org.denied_paths, topics, from ? (path) => fileAt(worktree, from, path) : undefined);
+      if ('error' in pack) return fail(from ? `${pack.error}（在提交 ${from.slice(0, 8)} 里）` : pack.error);
+      const dirty = (await git(worktree, 'status', '--porcelain').catch(() => '')).trim();
+      const workspaceNote = args.write
+        ? `你在一个独立的工作区里，分支从${from ? `提交 ${from.slice(0, 8)}` : `上级的 ${branch} 当前提交`}开出，要改的代码都在里面，不用再从别处搬。改完用 git add + git commit 提交（提交信息按项目规则），不要 push。`
+        : '只读任务：不要修改任何文件。';
+      if (args.context.memory.length) await logEvent(db, project, agent.id, 'memory.read', { names: args.context.memory, for: 'worker' });
+      const sameVendor = cfg !== undefined && vendorOf(cfg.worker.runtime) === vendor;
+      const id = await createWorker(db, {
+        projectId: project,
+        leadId: agent.id,
+        purpose: 'task',
+        runtime,
+        // the lead's worker defaults only apply to the vendor they were written for
+        model: args.model ?? (sameVendor ? cfg?.worker.model : undefined) ?? (vendor === 'claude' ? (cfg?.model ?? null) : null),
+        effort: args.effort ?? (sameVendor ? cfg?.worker.effort : undefined) ?? null,
+        title: args.title,
+        // what its changes are compared with, too
+        spec: { ...args, base_branch: from || branch, prompt: renderWorkerPrompt(args, pack.text, workspaceNote) },
+        taskId: args.task_id,
+      });
+      if (args.write) await updateWorker(db, id, { branch: workerBranch(agent.name, id) });
+      const warn = args.write && !from && dirty ? '\n注意：你的工作区有未提交的改动，Worker 看不到它们（它从你最后一次提交开始）。' : '';
+      return ok(`已派出 Worker #${id}（${vendor}，上下文 ${pack.text.length} 字${from ? `，从 ${from.slice(0, 8)} 开始` : ''}），排队中。结果会发到你的收件箱。${warn}`);
+    },
+  );
+
+  tool(
+    'worker_detail',
+    '按需取某个 Worker 的细节（只在摘要不够时用）：final_message = 它的最后一条消息；log_tail = 过程日志的结尾；diff = 它分支上的改动。',
+    {
+      worker_id: z.number().int(),
+      part: z.enum(['final_message', 'log_tail', 'diff']),
+      max_chars: z.number().int().min(200).max(8000).default(2000),
+    },
+    async ({ worker_id, part, max_chars }) => {
+      const w = await mine(worker_id);
+      if (!w) return fail('没有这个 Worker（或者不是你派的）');
+      let text = '';
+      if (part === 'final_message') {
+        const file = join(p.runs, `w-${w.id}.final.txt`);
+        text = existsSync(file) ? readFileSync(file, 'utf8') : '（还没有最后一条消息）';
+      } else if (part === 'log_tail') {
+        text = condenseLog(w.log_path).join('\n');
+        text = text.slice(-max_chars);
+      } else {
+        if (!w.branch) return fail('这是只读 Worker，没有改动');
+        text = await git(p.repo, 'diff', `${w.spec.base_branch}...${w.branch}`);
+      }
+      return ok(text.length > max_chars ? `${text.slice(0, max_chars)}\n…（还有 ${text.length - max_chars} 字，需要就调大 max_chars）` : text || '（空）');
+    },
+  );
+
+  tool(
+    'merge_worker',
+    '把一个已完成的写代码 Worker 的分支合并进你的分支，并清理它的工作区。合并前先看它的结果，必要时用 worker_detail 看 diff。',
+    { worker_id: z.number().int() },
+    async ({ worker_id }) => {
+      const w = await mine(worker_id);
+      if (!w || !w.branch) return fail('没有这个写代码的 Worker（或者不是你派的）');
+      if (w.status !== 'done') return fail(`Worker #${w.id} 还没完成（${w.status}）`);
+      if (w.result?.uncommitted?.length) return fail('它还有未提交的改动，没法合并：用 discard_worker 丢掉，或者重新派一个');
+      const dirty = (await git(worktree, 'status', '--porcelain')).trim();
+      if (dirty) return fail('你的工作区有未提交的改动：先提交或收好再合并');
+      // Started from a commit this branch does not have: merging would drag that commit's history in.
+      const from = w.spec.base ? w.spec.base_branch! : null;
+      if (from && !(await git(worktree, 'merge-base', '--is-ancestor', from, 'HEAD').then(() => true, () => false))) {
+        const extra = (await git(worktree, 'log', '--format=%h', `HEAD..${from}`)).split('\n').length;
+        return fail(
+          `Worker #${w.id} 是从 ${from.slice(0, 8)} 开始的，你的分支里还没有它：现在合并会把它之前的 ${extra} 个提交也带进来。` +
+            `先用 git rebase ${from.slice(0, 8)} 把你的分支接到它后面，再合并。`,
+        );
+      }
+      try {
+        await git(worktree, 'merge', '--no-edit', w.branch);
+      } catch (e: any) {
+        await git(worktree, 'merge', '--abort').catch(() => undefined);
+        return fail(`合并冲突，已放弃合并：${String(e?.message ?? e).slice(0, 500)}`);
+      }
+      await removeWorktree(p.repo, w.worktree, w.branch);
+      await updateWorker(db, w.id, { result: { ...w.result, merged: true } });
+      return ok(`已合并 Worker #${w.id} 到 ${branch}，它的工作区已清理。`);
+    },
+  );
+
+  tool(
+    'discard_worker',
+    '丢掉一个 Worker 的分支和工作区（不要它的改动时用）。正在跑的不能丢。',
+    { worker_id: z.number().int() },
+    async ({ worker_id }) => {
+      const w = await mine(worker_id);
+      if (!w) return fail('没有这个 Worker（或者不是你派的）');
+      if (w.status === 'running') return fail('它还在跑，等它结束');
+      if (w.status === 'queued') await updateWorker(db, w.id, { status: 'killed', finished_at: new Date() });
+      if (w.branch) await removeWorktree(p.repo, w.worktree, w.branch);
+      return ok(`已丢弃 Worker #${w.id}。`);
+    },
+  );
+
+  tool('list_workers', '列出你最近派出的 Worker 和状态。', {}, async () => {
+    const all = (await listWorkers(db, project, 50)).filter((w) => w.lead_id === agent.id).slice(0, 15);
+    return ok(all.length ? all.map((w) => ({ id: w.id, title: w.title, runtime: w.runtime, status: w.status, result: w.result_status, branch: w.branch })) : '还没有派过 Worker。');
+  });
+}
+
+// Before a deploy card reaches the CEO, another vendor's agent reviews the exact commit.
+async function requestCrossReview(db: Db, agent: Agent, decisionId: number, sha: string, adrPath?: string): Promise<string> {
+  const org = loadOrg(agent.project_id);
+  if (!org.review.enabled) return '';
+  const words = wordsFor(org.language);
+  const runtime = accountFor(org, org.review.runtime, 'review');
+  if (runtimeUse(org, runtime) === 'off') {
+    return words(`\n\n**Review by another vendor:** none this time (${nameOf(runtime)} is switched off).`, `\n\n**交叉审查**：这次没有做（${nameOf(runtime)} 目前停用了）。`);
+  }
+  if (!mayStart(org, runtime, await getQuota(db, runtime), 'review')) {
+    return words(`\n\n**Review by another vendor:** none this time (not enough quota left at ${nameOf(runtime)}).`, `\n\n**交叉审查**：这次没有做（${nameOf(runtime)} 的额度不够了）。`);
+  }
+  const p = paths(agent.project_id);
+  let diff = await git(p.repo, 'diff', `origin/main...${sha}`).catch(() => '');
+  if (diff.length > MAX_CONTEXT_CHARS - 5000) diff = `${diff.slice(0, MAX_CONTEXT_CHARS - 5000)}\n…（diff 太长，后面截断了；需要时自己用 git diff 看）`;
+  const spec = {
+    title: `审查部署卡 #${decisionId}`,
+    brief:
+      `你是交叉审查员，来自和作者不同的厂商。审查下面这次将要部署到生产的改动（工作区就是这个提交 ${sha.slice(0, 8)}）。` +
+      `重点找：bug、安全问题、违反项目铁律（见 CLAUDE.md）、缺少测试的改动。只读，不要改文件。${adrPath ? ` 对应的 ADR：${adrPath}` : ''}`,
+    acceptance: '给出结论（可以部署 / 有问题），以及最多 5 条具体问题（文件和行号）。',
+    context: { files: [], memory: [], snippets: [] },
+    return: { questions: ['可以部署吗？'], summary_chars: 400, include_changed_files: false },
+    write: false,
+  };
+  const prompt = renderWorkerPrompt(spec as WorkerSpec, `### 改动（git diff origin/main...${sha.slice(0, 8)}）\n\`\`\`diff\n${diff}\n\`\`\``, '只读：工作区是被审查的那个提交。');
+  await createWorker(db, {
+    projectId: agent.project_id,
+    leadId: null,
+    purpose: 'review',
+    runtime,
+    model: org.review.model ?? null,
+    effort: org.review.effort ?? null,
+    title: spec.title,
+    spec: { ...spec, base_sha: sha, prompt },
+    decisionId,
+  });
+  return reviewUnderWay(words, nameOf(runtime));
+}
