@@ -113,7 +113,7 @@ const EN = {
   '{name} 的 5 小时额度已到 {at}，剩下的留给你用。{time} 重置。': '{name} has used {at} of its 5-hour quota: the rest is yours. Resets {time}.',
   '{name} 停用中，{who}都停着。在“设置”里可以打开。': '{name} is switched off, so these are resting: {who}. Switch it on in Settings.',
   // settings
-  '看板': 'Dashboard', '语言': 'Language', '只换这台设备上看板的文字。团队写的内容（汇报、任务、决策卡）目前还是中文。': 'Changes the dashboard’s own text, on this device. What the team writes (reports, tasks, decision cards) is still in Chinese.',
+  '看板': 'Dashboard', '语言': 'Language', '只换这台设备上看板的文字。团队写的内容（汇报、任务、决策卡）用建项目时选的语言。': 'Changes the dashboard’s own text, on this device. What the team writes (reports, tasks, decision cards) is in the language chosen for the project.',
   '订阅': 'Subscriptions', '每个订阅给团队用多少，由你定。改了马上生效，正在跑的那一轮会先做完。': 'You decide how much of each subscription the team may use. Changes apply at once; turns that are running finish first.',
   '正常使用': 'On', '只做审查': 'Reviews only', '停用': 'Off', '怎么用': 'Use',
   '正在查看连接情况…': 'Checking the connection…', '查不到连接情况': 'Connection unknown', '已登录': 'Signed in', '{plan} 套餐': '{plan} plan',
