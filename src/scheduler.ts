@@ -152,7 +152,7 @@ export class Scheduler {
   private readonly running = new Map<number, { projectId: string; abort: AbortController; done: Promise<void> }>();
   private readonly workerRuns = new Map<number, { projectId: string; leadId: number | null; abort: AbortController; done: Promise<void> }>();
   private timer: NodeJS.Timeout | undefined;
-  private ticking = false;
+  private ticking: Promise<void> | undefined;
   private stopped = false;
   private readonly requeueOnAbort = new Set<number>(); // workers interrupted by a pause or restart
   private draining = false;
@@ -177,6 +177,7 @@ export class Scheduler {
     this.stopped = true;
     bus.off('change', this.onChange);
     clearInterval(this.timer);
+    await this.ticking; // it may be about to start somebody
     const interrupted = [...this.running.keys()];
     for (const id of this.workerRuns.keys()) this.requeueOnAbort.add(id);
     for (const r of [...this.running.values(), ...this.workerRuns.values()]) r.abort.abort();
@@ -220,7 +221,11 @@ export class Scheduler {
 
   async tick(): Promise<void> {
     if (this.ticking || this.stopped) return;
-    this.ticking = true;
+    this.ticking = this.lookRound();
+    await this.ticking;
+  }
+
+  private async lookRound(): Promise<void> {
     try {
       for (const d of await overdueDefaultDecisions(this.db)) {
         await answerDecision(this.db, d, defaultAnswer(d), 'ceo', true);
@@ -240,6 +245,7 @@ export class Scheduler {
         if (!quota.has(agent.runtime)) quota.set(agent.runtime, await getQuota(this.db, agent.runtime));
         // Switched off, out of quota, or above the share kept for the CEO: the agent stays queued.
         if (!mayStart(org, agent.runtime, quota.get(agent.runtime))) continue;
+        if (this.stopped) return;
         const claimed = await claimAgentForRun(this.db, agent.id);
         if (!claimed) continue;
         const abort = new AbortController();
@@ -249,11 +255,11 @@ export class Scheduler {
         });
         this.running.set(agent.id, { projectId: agent.project_id, abort, done });
       }
-      if (!this.draining) await this.startWorkers();
+      if (!this.draining && !this.stopped) await this.startWorkers();
     } catch (e) {
       console.error('[scheduler] tick failed:', e);
     } finally {
-      this.ticking = false;
+      this.ticking = undefined;
     }
   }
 

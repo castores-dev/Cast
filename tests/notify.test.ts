@@ -122,3 +122,22 @@ test('an agent that keeps failing raises one alert', async () => {
     await s.stop();
   }
 });
+
+test('nobody is started any more once the coordinator stops, not even by the look round under way', async () => {
+  let runs = 0;
+  const counting = { run: async () => (runs++, { sessionId: null, resultText: 'ok', isError: false }), probe: async () => ({ ok: true }) };
+  const web = (await store.getAgentByName(db, 'demo', 'web'))!;
+  for (let i = 0; i < 5; i++) {
+    await store.requestWake(db, web.id, 'just before the stop');
+    await db.query(`UPDATE agents SET wake_requested_at = now() WHERE id = $1`, [web.id]);
+    const s = new Scheduler(db, () => counting as any, { mcpUrl: 'http://127.0.0.1:1/mcp', tickMs: 1e9 });
+    const looking = s.tick();
+    await s.stop();
+    await looking;
+  }
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(runs, 0);
+  const now = (await store.getAgent(db, web.id))!;
+  assert.equal(now.status, 'idle');
+  assert.ok(now.wake_requested_at, 'it is still queued for the next start');
+});

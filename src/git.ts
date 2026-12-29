@@ -26,6 +26,13 @@ export async function ensureClone(repoUrl: string, repoDir: string): Promise<voi
   } else {
     await git(repoDir, 'fetch', 'origin', '--prune');
   }
+  // Where Git does not know its user, every commit, merge and rebase fails. The clone, and with it the agents'
+  // worktrees, then gets a name of its own; the user's Git settings stay as they are.
+  const known = await git(repoDir, 'var', 'GIT_COMMITTER_IDENT').catch(() => '');
+  if (!known) {
+    await git(repoDir, 'config', 'user.name', 'Castores');
+    await git(repoDir, 'config', 'user.email', 'coordinator@localhost');
+  }
 }
 
 export function leadBranch(leadName: string): string {

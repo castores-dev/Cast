@@ -27,6 +27,28 @@ test('new-project: the file it writes loads, in both languages and with every te
   assert.throws(() => projectFile({ id: 'x', repo: 'x', team: 'huge', language: 'en' }, []), /huge \(solo, standard, layered\)/);
 });
 
+test('the team can commit on a computer where Git does not know its user, and otherwise commits as the user', async () => {
+  const { ensureClone, git } = await import('../src/git.ts');
+  const remote = makeRemote(join(dir, 'ident'));
+  const author = async (name: string, env: Record<string, string>) => {
+    const before = { ...process.env };
+    Object.assign(process.env, { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'user.useConfigOnly', GIT_CONFIG_VALUE_0: 'true', ...env });
+    try {
+      const clone = join(dir, 'ident', name);
+      await ensureClone(remote, clone);
+      await git(clone, 'commit', '--allow-empty', '-qm', 'x');
+      return await git(clone, 'log', '-1', '--format=%an <%ae>');
+    } finally {
+      for (const key of Object.keys(process.env)) if (!(key in before)) delete process.env[key];
+      Object.assign(process.env, before);
+    }
+  };
+  assert.equal(await author('unknown', {}), 'Castores <coordinator@localhost>');
+  const mine = join(dir, 'ident', 'gitconfig');
+  writeFileSync(mine, '[user]\n\tname = Ada\n\temail = ada@example.org\n');
+  assert.equal(await author('known', { GIT_CONFIG_GLOBAL: mine }), 'Ada <ada@example.org>');
+});
+
 test('new-project: it clones the repository, sees what it is made of, and cleans up when it cannot go on', async () => {
   const remote = makeRemote(dir);
   const seed = join(dir, 'seed');

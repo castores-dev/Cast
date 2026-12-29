@@ -209,7 +209,9 @@ test('an idea waits for the CEO only while a card with its question is open, and
 
   let told = '';
   fake.script('director', async (t) => {
-    told = (await t.call('get_inbox')).text;
+    const inbox = (await t.call('get_inbox')).text;
+    if (!inbox.includes('在等这张卡')) return; // still a turn about something from before
+    told = inbox;
     await t.call('triage_idea', { idea_id: id, status: 'answered', note: '用 CSV' });
   });
   await post(`/decisions/${card}/answer`, { answers: { Q1: { option: 'A' } } });
