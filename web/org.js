@@ -2,6 +2,7 @@
 
 // ---- changing the organisation: a draft of the whole team, and what it would mean, before anything happens ----
 // `team` is { rev, director, archivist, leads, was: the same as it is now, templates, maxLevels }; null = not being edited.
+// With `fresh` it is the team of a project that is only being set up (new-project.js), and `language` is what it will speak.
 let team = null;
 
 const headOf = (name) => ({ director: team.director, archivist: team.archivist })[name];
@@ -22,13 +23,14 @@ const orgPath = (rest = '') => `/projects/${encodeURIComponent(project)}/org${re
 const proposal = (heirs = {}) => ({ rev: team.rev, director: team.director, archivist: team.archivist, leads: team.leads, heirs });
 // people who are not in the team yet have no picture of their own
 const portrait = (name) => {
-  const agent = state.agents.find((a) => a.name === name);
+  const agent = !team.fresh && state.agents.find((a) => a.name === name);
   if (agent) return face(agent, 'ready');
-  const all = [...new Set([...state.leadsEver, ...team.leads.map((l) => l.name)])];
-  return Figures.avatar(Figures.defaultFor({ role: 'lead' }, all.indexOf(name)), 'ready');
+  const all = [...new Set([...(team.fresh ? [] : state.leadsEver), ...team.leads.map((l) => l.name)])];
+  return Figures.avatar(Figures.defaultFor({ role: headOf(name) ? name : 'lead' }, all.indexOf(name)), 'ready');
 };
 
 function showOrg() {
+  if (team?.fresh) return;
   $('#org-edit').hidden = Boolean(team) || !state?.bosses; // an older coordinator process cannot do it yet
   for (const id of ['#office', '#org', '#usage-box']) $(id).hidden = Boolean(team);
   $('.org-head > p').textContent = team ? t('点一个人就能改；点加号，在他下面加人。最后一步之前，什么都不会变。') : t('点一下就能看详情、改设置、换形象。');
@@ -37,9 +39,15 @@ function showOrg() {
 }
 
 function renderTree() {
+  if (team.fresh) return void setHtml($('#new-team'), teamHtml());
+  const n = changedOf().length;
+  setHtml($('#org-editor'), `${teamHtml()}
+    <div class="org-save g"><span>${n ? t('改了 {n} 个人', { n }) : t('还没有改动')}</span><button type="button" class="btn" data-org="drop">${n ? t('放弃') : t('退出')}</button><button type="button" class="btn primary" data-org="plan"${n ? '' : ' disabled'}>${t('看看会发生什么')}</button></div>`);
+}
+function teamHtml() {
   const row = (name, depth, up = '') => {
     const [p, was] = [memberOf(name), beforeOf(name)];
-    const tag = !was ? `<span class="tag">${t('新来的')}</span>` : same(p, was) ? '' : `<span class="tag">${t('改过')}</span>`;
+    const tag = team.fresh ? '' : !was ? `<span class="tag">${t('新来的')}</span>` : same(p, was) ? '' : `<span class="tag">${t('改过')}</span>`;
     const more = name !== 'archivist' && depth + 1 < team.maxLevels;
     const what = name === 'director' ? t('把你的话变成任务，向你汇报') : name === 'archivist' ? t('管共同记忆，服务所有人') : (p.intro ? word(p.intro) : (p.duties.length ? p.duties : p.owns).map(word).join(COMMA));
     return `<div class="node" style="--depth:${depth}${up}"><button type="button" class="node-main" data-member="${esc(name)}">${portrait(name)}<span><b>${esc(word(p.title))}</b>${tag}<span class="s">${esc(what)}</span></span></button>
@@ -57,15 +65,13 @@ function renderTree() {
     }).join('');
   };
   const gone = goneOf().map((l) => `<div class="node gone" style="--depth:0">${`<span class="node-main">${portrait(l.name)}<span><b>${esc(word(l.title))}</b></span></span>`}<button type="button" class="btn small" data-back="${esc(l.name)}">${t('不撤了')}</button></div>`).join('');
-  const n = changedOf().length;
-  setHtml($('#org-editor'), `
+  return `
     <div class="g gl tree">${walk('director', 0)}</div>
     <div class="g gl tree">${row('archivist', 0)}</div>
     ${gone ? `<h2>${t('要撤掉的')}</h2><div class="g gl tree">${gone}</div>` : ''}
     <details class="history g"><summary>${t('换成现成的团队')}</summary>
       <div class="gl">${team.templates.map((x) => `<div class="set"><div><h3>${esc(LANG === 'en' ? x.en.name : x.name)}</h3><p class="s">${esc(LANG === 'en' ? x.en.about : x.about)}</p></div><button type="button" class="btn small" data-template="${esc(x.id)}">${t('用这个')}</button></div>`).join('')}</div>
-    </details>
-    <div class="org-save g"><span>${n ? t('改了 {n} 个人', { n }) : t('还没有改动')}</span><button type="button" class="btn" data-org="drop">${n ? t('放弃') : t('退出')}</button><button type="button" class="btn primary" data-org="plan"${n ? '' : ' disabled'}>${t('看看会发生什么')}</button></div>`);
+    </details>`;
 }
 
 $('#org-edit').addEventListener('click', async () => {
@@ -79,7 +85,9 @@ $('#org-edit').addEventListener('click', async () => {
 });
 $('#org-editor').addEventListener('click', (e) => {
   const b = e.target.closest('button');
-  if (!b) return;
+  if (b) pressedInTeam(b);
+});
+function pressedInTeam(b) {
   const { member, add, back, template, org } = b.dataset;
   if (member) editMember(member);
   else if (add) editMember(null, add);
@@ -87,7 +95,7 @@ $('#org-editor').addEventListener('click', (e) => {
   else if (template) takeTemplate(team.templates.find((x) => x.id === template));
   else if (org === 'plan') showPlan();
   else if (org === 'drop' && (!changedOf().length || confirm(t('放弃这些改动？')))) leaveEditor();
-});
+}
 function leaveEditor() {
   team = null;
   closeOverlays();
@@ -108,11 +116,11 @@ function takeOut(name) {
   for (const l of reportsTo(name)) l.reports_to = reports_to;
   team.leads = team.leads.filter((l) => l.name !== name);
 }
-// In an English dashboard the team gets its English texts for good.
-const localized = ({ en, ...p }) => (LANG === 'en' ? { ...p, ...en } : { ...p, en });
+// An English team gets its English texts for good; for a team that exists, the dashboard's language decides.
+const inLanguage = ({ en, ...p }, language) => (language === 'en' ? { ...p, ...en } : { ...p, en });
 function takeTemplate(x) {
   const free = accountChoices().find((c) => (c.vendor ?? 'claude') === 'claude' && (c.use ?? 'work') === 'work')?.id ?? 'claude';
-  team.leads = x.leads.map((l) => beforeOf(l.name) ? { ...structuredClone(beforeOf(l.name)), reports_to: l.reports_to } : { ...localized(structuredClone(l)), runtime: free });
+  team.leads = x.leads.map((l) => beforeOf(l.name) ? { ...structuredClone(beforeOf(l.name)), reports_to: l.reports_to } : { ...inLanguage(structuredClone(l), team.language ?? LANG), runtime: team.fresh ? team.director.runtime : free });
   renderTree();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }

@@ -6,6 +6,7 @@ import { initProject, loadOrg } from './project.ts';
 import { git } from './git.ts';
 import { ClaudeCodeRuntime } from './runtimes/claude.ts';
 import { CodexRuntime } from './runtimes/codex.ts';
+import { clearDrafts } from './new-project.ts';
 import { mcpUrl, Scheduler } from './scheduler.ts';
 import { notifierFromEnv } from './notify.ts';
 import { serveOnTailscale } from './remote.ts';
@@ -17,6 +18,7 @@ const db = createPool(config.databaseUrl);
 await waitForDb(db);
 await migrate(db);
 await recoverStaleRuns(db);
+clearDrafts();
 // Bring every project up to date with its org file (new agents such as the archivist, memory repo, worktrees).
 for (const { id } of (await db.query('SELECT id FROM projects')).rows) {
   await initProject(db, loadOrg(id)).catch((e) => console.error(`[startup] could not refresh project ${id}:`, e?.message ?? e));

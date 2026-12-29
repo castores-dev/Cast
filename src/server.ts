@@ -5,11 +5,12 @@ import { applyCeoAnswer } from './actions.ts';
 import { avatarImage, drawAvatar, listAvatars, MAX_WISH, saveAvatar } from './avatars.ts';
 import { attachmentsFor, checkUploads, getAttachment, saveAttachments, type Upload } from './attachments.ts';
 import { bus, emitChange, type Change } from './bus.ts';
-import { ROOT } from './config.ts';
+import { config, ROOT } from './config.ts';
 import type { Db } from './db/pool.ts';
 import { answerSchema, checkAnswer, formatIssues, type Answer } from './decisions.ts';
-import { applyOrg, orgDraft, OrgChanged, planOrg, type Plan } from './org-edit.ts';
-import { agentSettings, agentsOn, listOrgIds, loadOrg, mayStart, pauseLimits, roles, roleWords, runtimeUse, saveAgentSettings, saveSubscription } from './project.ts';
+import { applyOrg, orgDraft, orgTemplates, OrgChanged, planOrg, type Plan } from './org-edit.ts';
+import { MAX_LEVELS } from './org-tree.ts';
+import { agentSettings, agentsOn, listOrgIds, loadOrg, mayStart, pauseLimits, roles, roleWords, runtimeUse, saveAgentSettings, saveSubscription, type Org } from './project.ts';
 import { notifierFromEnv, push } from './notify.ts';
 import { onlyOwnPages } from './origin.ts';
 import { occupancy } from './memory-budget.ts';
@@ -18,6 +19,10 @@ import { getQuota, heldBy, listQuota } from './quota.ts';
 import { usageReport } from './usage.ts';
 import { condenseLog } from './runlog.ts';
 import { listWorkers } from './workers.ts';
+import { create, draftForPage, draftOf, dropDraft, foldersIn, headsFor, languages, lookAt, orgLike, shortPath, type Kind } from './new-project.ts';
+import { Trouble } from './language.ts';
+import { KITS } from './scan.ts';
+import { MAX_ANSWER, readyMade, suggest, type Pace } from './suggest.ts';
 import { RUNTIMES } from './runtimes/catalog.ts';
 import { addSubscription, listSubscriptions, loginCommand, nameOf, removeSubscription, renameSubscription, vendorOf } from './subscriptions.ts';
 import type { Scheduler } from './scheduler.ts';
@@ -55,6 +60,16 @@ export type SystemControl = {
   diskCommit: () => Promise<string>; // code version on disk now
   restart: (force: boolean) => void;
 };
+
+const LOOK_FOR_MS = 20_000;
+
+// The subscriptions of this machine, and what this project may use of each.
+const subscriptionsFor = (org: Org) =>
+  listSubscriptions().map(({ id, vendor, name, named, home }) => {
+    const limits = pauseLimits(org, id);
+    const reviews = vendor === vendorOf(org.review.runtime);
+    return { id, vendor, name, named, extra: home !== null, login: loginCommand(id), reviews, use: runtimeUse(org, id), agents: agentsOn(org, id), pauseAt: { five_hour: limits.pause_at_utilization, seven_day: limits.pause_at_weekly_utilization } };
+  });
 
 // `remote`: the instance other devices reach (Tailscale). It serves the dashboard only;
 // the agents' MCP endpoint stays on 127.0.0.1.
@@ -163,11 +178,7 @@ export function createApp(
       quota: (await listQuota(db)).filter((q) => accounts.some((s) => s.id === q.runtime)).map((q) => ({ ...q, held: heldBy(q, pauseLimits(org, q.runtime)), long_days: Math.round((q.raw?.longMinutes ?? 7 * 1440) / 1440) })),
       workers: await listWorkers(db, id, 30),
       runtimes: RUNTIMES,
-      subscriptions: accounts.map(({ id, vendor, name, named, home }) => {
-        const limits = pauseLimits(org, id);
-        const reviews = vendor === vendorOf(org.review.runtime);
-        return { id, vendor, name, named, extra: home !== null, login: loginCommand(id), reviews, use: runtimeUse(org, id), agents: agentsOn(org, id), pauseAt: { five_hour: limits.pause_at_utilization, seven_day: limits.pause_at_weekly_utilization } };
-      }),
+      subscriptions: subscriptionsFor(org),
       roles: roles(org),
       bosses: Object.fromEntries(org.leads.map((l) => [l.name, l.reports_to])),
       words: roleWords(org),
@@ -316,6 +327,51 @@ export function createApp(
   };
   api.post('/projects/:id/org/plan', orgChange((project, draft) => planOrg(db, project, draft)));
   api.post('/projects/:id/org', orgChange((project, draft) => applyOrg(db, project, draft, (agent) => scheduler?.dismiss(agent) ?? Promise.resolve())));
+
+  // ---- a new project, step by step (new-project.ts): where it is, a look at it, a team, and off ----
+  // `like`: the project the CEO is coming from, whose rules for the subscriptions the new one starts with.
+  const step = (what: (req: Request) => Promise<object | void> | object | void) => async (req: Request, res: Response) => {
+    try {
+      res.json((await what(req)) ?? { ok: true });
+    } catch (e: any) {
+      res.status(400).json({ error: String(e?.stderr?.trim() || e?.message || e), ...(e instanceof Trouble && { en: e.en }) });
+    }
+  };
+  api.get('/new-project', step(() => ({ kits: KITS.map(({ id, label, commands }) => ({ id, label, commands })), folder: shortPath(config.newProjectsDir), runtimes: RUNTIMES, subscriptions: subscriptionsFor(orgLike(undefined)) })));
+  api.get('/folders', step((req) => foldersIn(String(req.query.at ?? ''))));
+  api.post('/new-project', step(async (req) => draftForPage(await lookAt((['repo', 'new'].includes(req.body?.kind) ? req.body.kind : 'folder') as Kind, String(req.body?.where ?? '')))));
+  // Copying a big project takes minutes; the page asks again until it is done.
+  api.get('/new-project/:id', step(async (req) => {
+    const d = draftOf(String(req.params.id));
+    await Promise.race([d.ready, new Promise((r) => setTimeout(r, LOOK_FOR_MS).unref())]);
+    if (d.trouble) throw d.trouble;
+    return draftForPage(d);
+  }));
+  api.post('/new-project/:id/drop', step((req) => dropDraft(String(req.params.id))));
+  api.post('/new-project/:id/team', step(async (req) => {
+    const d = draftOf(String(req.params.id));
+    await d.ready;
+    if (d.trouble) throw d.trouble;
+    const { goal, careful, pace, like } = req.body ?? {};
+    const language = languages.find((l) => l === req.body?.language) ?? 'en';
+    const heads = headsFor(language, like);
+    const { runtime } = heads.director;
+    const wishes = { goal: String(goal ?? '').slice(0, MAX_ANSWER), careful: String(careful ?? '').slice(0, MAX_ANSWER), pace: (['save', 'fast'].includes(pace) ? pace : 'normal') as Pace, language };
+    const ask = scheduler?.askOn(runtime);
+    const free = ask && mayStart(orgLike(like), runtime, await getQuota(db, runtime));
+    d.asked ??= Promise.resolve();
+    // one at a time, so that impatient clicks do not cost a question each
+    const answer = d.asked.then(() => (free ? suggest(ask, d.scan, wishes) : readyMade('quota')));
+    d.asked = answer.then(() => undefined, () => undefined);
+    const s = await answer;
+    await logEvent(db, null, null, 'team.suggested', { by: s.by, because: s.because, costUsd: s.costUsd, people: s.leads.length });
+    return { ...s, ...heads, leads: s.leads.map((l) => ({ ...l, runtime, model: wishes.pace === 'save' ? 'sonnet' : l.model })), templates: orgTemplates(), maxLevels: MAX_LEVELS };
+  }));
+  api.post('/new-project/:id/create', step(async (req) => {
+    const org = await create(db, String(req.params.id), req.body ?? {}, req.body?.like);
+    void scheduler?.tick();
+    return { id: org.id, name: org.name };
+  }));
 
   // Changes an agent's runtime / model / effort in the org file; the next run uses it.
   api.post('/projects/:id/agents/:name/settings', async (req, res) => {

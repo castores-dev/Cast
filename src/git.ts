@@ -26,13 +26,25 @@ export async function ensureClone(repoUrl: string, repoDir: string): Promise<voi
   } else {
     await git(repoDir, 'fetch', 'origin', '--prune');
   }
-  // Where Git does not know its user, every commit, merge and rebase fails. The clone, and with it the agents'
-  // worktrees, then gets a name of its own; the user's Git settings stay as they are.
+  await ensureName(repoDir);
+}
+
+// Where Git does not know its user, every commit, merge and rebase fails. The clone, and with it the agents'
+// worktrees, then gets a name of its own; the user's Git settings stay as they are.
+export async function ensureName(repoDir: string): Promise<void> {
   const known = await git(repoDir, 'var', 'GIT_COMMITTER_IDENT').catch(() => '');
-  if (!known) {
-    await git(repoDir, 'config', 'user.name', 'Castores');
-    await git(repoDir, 'config', 'user.email', 'coordinator@localhost');
-  }
+  if (known) return;
+  await git(repoDir, 'config', 'user.name', 'Castores');
+  await git(repoDir, 'config', 'user.email', 'coordinator@localhost');
+}
+
+// A project that lives in a folder on this computer: Git takes a push to the branch that is open there only
+// if told to, and then moves the files along. With anything uncommitted in the folder it still refuses, so
+// nothing of the user's is written over. Said for this one push; the folder's own Git settings stay as they are.
+const INTO_FOLDER = '--receive-pack=git -c receive.denyCurrentBranch=updateInstead receive-pack';
+async function pushOptions(repoDir: string): Promise<string[]> {
+  const to = await git(repoDir, 'remote', 'get-url', '--push', 'origin');
+  return existsSync(to) ? [INTO_FOLDER] : [];
 }
 
 export function leadBranch(leadName: string): string {
@@ -84,9 +96,12 @@ export async function deployCommit(repoDir: string, sha: string): Promise<string
   await git(repoDir, 'merge-base', '--is-ancestor', 'origin/main', sha).catch(() => {
     throw new Error('main 在审批之后有了新提交，不能快进；需要主任先 rebase 再重新申请部署');
   });
-  const { stdout, stderr } = await exec('git', ['push', 'origin', `${sha}:refs/heads/main`], {
+  const { stdout, stderr } = await exec('git', ['push', ...(await pushOptions(repoDir)), 'origin', `${sha}:refs/heads/main`], {
     cwd: repoDir,
     windowsHide: true,
+  }).catch((e) => {
+    if (/working directory has (un)?staged changes|could not update working tree/i.test(e.stderr ?? '')) throw new Error('项目的文件夹里有还没提交的改动，git 没有覆盖它们。先提交或移走，再重新申请上线');
+    throw e;
   });
   return (stdout + stderr).trim();
 }

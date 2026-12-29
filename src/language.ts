@@ -11,3 +11,12 @@ export const reviewUnderWay = (words: ReturnType<typeof wordsFor>, reviewer: str
 const locale = process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || Intl.DateTimeFormat().resolvedOptions().locale;
 export const TERMINAL: Language = /^zh/i.test(locale) ? 'zh' : 'en';
 export const say = wordsFor(TERMINAL);
+
+// What went wrong, for whoever asked: the dashboard shows the one in its language, the terminal the one in its own.
+export class Trouble extends Error {
+  readonly en: string;
+  constructor(en: string, zh: string) {
+    super(zh);
+    this.en = en;
+  }
+}

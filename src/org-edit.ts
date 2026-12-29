@@ -168,6 +168,15 @@ function problemsOf(now: Org, target: Org): string[] {
   return [...new Set(out)];
 }
 
+// The team of a project that is only being set up; `now` is that project with any team.
+export function firstTeam(now: Org, input: object): Org {
+  const nobody = { ...now, leads: [] };
+  const target = targetOf(nobody, readDraft({ ...input, rev: '' }));
+  const problems = problemsOf(nobody, target);
+  if (problems.length) throw new Error(problems[0]);
+  return target;
+}
+
 type Facts = { agents: Agent[]; tasks: Awaited<ReturnType<typeof listTasks>>; cards: Awaited<ReturnType<typeof listDecisions>>; workers: Map<number, number> };
 async function factsOf(db: Db, projectId: string): Promise<Facts> {
   const [agents, tasks, cards, { rows }] = await Promise.all([
@@ -264,6 +273,16 @@ const misplaced = (org: Org, cards: Facts['cards']) =>
 
 // ---- doing it ------------------------------------------------------------------------------
 
+// A lead as it stands in the org file: what is as usual is left out.
+export const entryOf = (l: LeadConfig): object =>
+  Object.fromEntries(
+    Object.entries({
+      name: l.name, title: l.title, ...(l.reports_to !== DIRECTOR && { reports_to: l.reports_to }), intro: l.intro, duties: l.duties, en: l.en,
+      runtime: l.runtime, model: l.model, effort: l.effort, allow_network: l.allow_network || undefined, max_workers: l.max_workers === 2 ? undefined : l.max_workers,
+      worker: l.worker, owns: l.owns, notes: l.notes,
+    }).filter(([, v]) => v !== undefined && v !== '' && !(Array.isArray(v) && !v.length)),
+  );
+
 // Writes the team into the org file, touching only what is different.
 function writeTeam(doc: Document, now: Org, target: Org): void {
   const put = (path: (string | number)[], key: string, was: unknown, is: unknown, empty: unknown) => {
@@ -302,12 +321,7 @@ function writeTeam(doc: Document, now: Org, target: Org): void {
   for (let i = now.leads.length - 1; i >= 0; i--) if (!target.leads.some((t) => t.name === now.leads[i].name)) doc.deleteIn(['leads', i]);
   for (const l of target.leads) {
     if (now.leads.some((o) => o.name === l.name)) continue;
-    const given = Object.entries({
-      name: l.name, title: l.title, ...(l.reports_to !== DIRECTOR && { reports_to: l.reports_to }), intro: l.intro, duties: l.duties, en: l.en,
-      runtime: l.runtime, model: l.model, effort: l.effort, allow_network: l.allow_network || undefined, max_workers: l.max_workers === 2 ? undefined : l.max_workers,
-      worker: l.worker, owns: l.owns, notes: l.notes,
-    }).filter(([, v]) => v !== undefined && v !== '' && !(Array.isArray(v) && !v.length));
-    const node: any = doc.createNode(Object.fromEntries(given));
+    const node: any = doc.createNode(entryOf(l));
     for (const key of ['duties', 'worker']) if (node.get(key, true)) node.get(key, true).flow = true;
     if (node.getIn(['en', 'duties'], true)) node.getIn(['en', 'duties'], true).flow = true;
     node.spaceBefore = true;

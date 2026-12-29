@@ -314,8 +314,11 @@ export class Scheduler {
   // for if that is a Claude one, else on the first that is on.
   askFor(agent: Agent): { ask: Ask | undefined; runtime: string } {
     const runtime = accountFor(currentOrg(agent.project_id), 'claude', 'work', agent.runtime);
-    const claude = this.runtimes(runtime);
-    return { ask: claude.ask && ((req) => claude.ask!(req)), runtime };
+    return { ask: this.askOn(runtime), runtime };
+  }
+  askOn(runtime: string): Ask | undefined {
+    const it = this.runtimes(runtime);
+    return it.ask && ((req) => it.ask!(req));
   }
 
   // The questions for a whole review are written while the archivist works, so that publishing need not wait.

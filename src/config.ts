@@ -49,6 +49,8 @@ export const config = {
   projectsDir: process.env.PROJECTS_DIR ?? join(ROOT, 'projects'),
   // further accounts at a vendor sign in here (subscriptions.ts); the second name is from before the rename
   accountsDir: process.env.ACCOUNTS_DIR ?? [join(homedir(), '.castores'), join(homedir(), '.node-coordinator')].find(existsSync) ?? join(homedir(), '.castores'),
+  // projects that start from nothing get an ordinary folder here
+  newProjectsDir: process.env.NEW_PROJECTS_DIR ?? join(homedir(), 'Castores'),
   promptsDir: join(ROOT, 'templates', 'prompts'),
   orgTemplatesDir: join(ROOT, 'templates', 'orgs'),
 };

@@ -33,25 +33,27 @@ cd castores && npm install
 npm run setup
 ```
 
-启动数据库，再给你的项目建一支团队：
+先启动数据库，再启动 Castores：
 
 ```bash
 npm run db:up
 ```
 
 ```bash
-npm run new-project -- my-app https://github.com/you/my-app.git
-```
-
-启动，然后打开它显示的地址（一般是 http://127.0.0.1:7788）：
-
-```bash
 npm start
 ```
 
-总监会先读一遍项目，写出第一份汇报。在你说想要什么之前，它什么都不会改。
+打开它显示的地址（一般是 http://127.0.0.1:7788），页面会问你第一个项目：
 
-`new-project` 默认只有一位主任。想多几个人，就在命令最后加 `standard`（三位主任）或 `layered`（两位主任，各带两位组长），也可以以后在看板上改。Agent 用你终端的语言写东西，中文或英文；加上 `zh` 或 `en` 可以指定。项目里有 `CLAUDE.md` 或 `AGENTS.md` 的话，Agent 会遵守。
+1. **项目在哪**：GitHub 或别处的网址、这台电脑上的文件夹，或者从零开始。
+2. **三个问题**，都可以跳过：想让团队做什么、哪些部分绝对不能出错、更想省额度还是更想快。
+3. **团队**。Castores 只看文件夹的名字、大小和改动次数，不看文件内容，由 Claude 推荐一个小团队。可以直接用，也可以当场改。
+
+总监会先读一遍项目，写出第一份汇报。在你说想要什么之前，它什么都不会改。项目里有 `CLAUDE.md` 或 `AGENTS.md` 的话，Agent 会遵守。想再加项目，点左上角的项目名字。
+
+项目的主分支目前必须叫 `main`。
+
+也可以在终端里用现成的团队（`solo`、`standard` 或 `layered`）：`npm run new-project -- my-app https://github.com/you/my-app.git standard`
 
 ## 日常使用
 
@@ -114,7 +116,7 @@ Castores 是独立的项目，和 Anthropic、OpenAI 没有关系，也没有得
 
 - 总监、主任和档案员只能用 Claude Code。Codex 可以给他们当 Worker，也可以审查上线的改动。
 - 还不会按各个订阅剩下的额度来分活，只会在你设的上限处停下。
-- 上线总是移动 `main`，“改为开一个合并请求”还在计划中。
+- 上线总是移动 `main`，主分支叫别的名字的项目还不能用。“改为开一个合并请求”还在计划中。
 - 没有安装包，需要会用终端和 Docker。
 - Linux 只有自动测试覆盖。Windows 有脚本（`npm run autostart:install`），但目前没有人在测。
 

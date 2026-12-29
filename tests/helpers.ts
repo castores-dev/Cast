@@ -9,6 +9,7 @@ export function setupEnv(): string {
   process.env.WORKSPACES_DIR = join(dir, 'workspaces');
   process.env.PROJECTS_DIR = join(dir, 'projects');
   process.env.ACCOUNTS_DIR = join(dir, 'accounts');
+  process.env.NEW_PROJECTS_DIR = join(dir, 'new');
   process.env.NORMAL_WAKE_DELAY_MINUTES = '0'; // tests do not wait for batching
   mkdirSync(process.env.PROJECTS_DIR, { recursive: true });
   return dir;

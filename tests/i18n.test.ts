@@ -16,7 +16,7 @@ const page = (lang: string | null, browser = 'zh-CN') =>
 const en = page('en');
 
 test('every text of the dashboard has an English version', () => {
-  const app = ['web/app.js', 'web/org.js'].map(read).join('\n').replace(/^\s*\/\/.*$/gm, '').replace(/ \/\/ [^'"`]*$/gm, '');
+  const app = ['web/app.js', 'web/org.js', 'web/new-project.js'].map(read).join('\n').replace(/^\s*\/\/.*$/gm, '').replace(/ \/\/ [^'"`]*$/gm, '');
   // what t() is called with: a text, or one of two
   const calls = [...app.matchAll(/\bt\((?:[^()'`][^()`\n]*?\? )?'((?:[^'\\]|\\.)*)'(?: : '((?:[^'\\]|\\.)*)')?/g)].flatMap((m) => [m[1], m[2]]).filter((s): s is string => !!s && HAN.test(s));
   assert.ok(calls.length > 150, `found only ${calls.length}`);

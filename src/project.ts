@@ -131,9 +131,8 @@ const orgSchema = z.object({
 export type Org = z.infer<typeof orgSchema>;
 export type LeadConfig = z.infer<typeof leadSchema>;
 
-export function loadOrg(projectId: string): Org {
-  return orgSchema.parse(parse(readFileSync(orgFile(projectId), 'utf8')));
-}
+export const parseOrg = (text: string): Org => orgSchema.parse(parse(text));
+export const loadOrg = (projectId: string): Org => parseOrg(readFileSync(orgFile(projectId), 'utf8'));
 
 // The org as agents at work see it: while the file is being edited and does not load, the last one that did.
 const lastGood = new Map<string, Org>();
@@ -282,7 +281,7 @@ export function editOrgFile(projectId: string, edit: (doc: Document) => void): v
   const doc = parseDocument(before);
   edit(doc);
   const text = keepLayout(before, doc.toString({ lineWidth: 0 }));
-  orgSchema.parse(parse(text)); // never write a file that would not load
+  parseOrg(text); // never write a file that would not load
   writeFileSync(file, text, 'utf8');
 }
 

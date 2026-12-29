@@ -78,6 +78,10 @@ const ICONS = {
   up: '<path d="M12 18V6.5M7 11l5-5 5 5" stroke-width="2.3"/>',
   close: '<path d="M7 7l10 10M17 7L7 17" stroke-width="2.2"/>',
   plus: '<path d="M12 6v12M6 12h12" stroke-width="2.2"/>',
+  left: '<path d="M14 7.5L9.5 12l4.5 4.5"/>',
+  globe: '<circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c3.2 3 3.2 13 0 16M12 4c-3.2 3-3.2 13 0 16"/>',
+  folder: '<path d="M4 8a2 2 0 0 1 2-2h3.6l2 2.3H18a2 2 0 0 1 2 2V16a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/>',
+  sprout: '<path d="M12 20v-8M12 12.2c0-4 2.4-6.4 7-6.4 0 4.4-2.4 6.4-7 6.4zM12 15c0-3-2-4.8-6-4.8 0 3.2 2 4.8 6 4.8z"/>',
 };
 const ic = (name) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
 document.querySelectorAll('i[data-ic]').forEach((el) => (el.innerHTML = ic(el.dataset.ic)));
@@ -107,11 +111,12 @@ function setHtml(el, html) {
 }
 
 // ---- drop-down lists: the choices open below the button, so they never cover the current one ----
+// With `value: null` nothing is chosen, and the button shows the label.
 function menu(el, { label, items, value, pick }) {
   el.pick = pick;
-  const current = items.find((i) => i.value === value) ?? items[0];
-  setHtml(el, `<button type="button" class="menu-button" aria-haspopup="menu" aria-expanded="false" aria-label="${label}: ${esc(current?.label)}"><span>${esc(current?.label)}</span>${ic('down')}</button>
-    <div class="menu-list" role="menu" aria-label="${label}" hidden>${items.map((i) => `<button type="button" role="menuitemradio" aria-checked="${i === current}" data-value="${esc(i.value)}"><span>${esc(i.label)}</span>${ic('check')}</button>`).join('')}</div>`);
+  const current = value === null ? null : (items.find((i) => i.value === value) ?? items[0]);
+  setHtml(el, `<button type="button" class="menu-button" aria-haspopup="menu" aria-expanded="false" aria-label="${label}${current ? `: ${esc(current.label)}` : ''}"><span>${current ? esc(current.label) : label}</span>${ic('down')}</button>
+    <div class="menu-list" role="menu" aria-label="${label}" hidden>${items.map((i) => `<button type="button" ${i.icon ? 'role="menuitem" class="apart"' : `role="menuitemradio" aria-checked="${i === current}"`} data-value="${esc(i.value)}">${i.icon ? ic(i.icon) : ''}<span>${esc(i.label)}</span>${i.icon ? '' : ic('check')}</button>`).join('')}</div>`);
 }
 function toggleMenu(el, open) {
   const list = el.querySelector('.menu-list');
@@ -196,14 +201,14 @@ async function api(path, body) {
     body: JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(serverText(data.error, word) || res.statusText);
+  if (!res.ok) throw new Error((LANG === 'en' && data.en) || serverText(data.error, word) || res.statusText);
   return data;
 }
 
 // ---- state ----
 let project = localStorageGet('project');
 let state = null;
-let decisionsKey = '';
+let decisionsKey = null; // which cards are drawn; null = draw them again, '' = there are none
 const picks = {}; // decisionId -> { answers: {qid: {option, other}}, rework: string|null, text: string }
 
 function localStorageGet(k) {
@@ -215,25 +220,38 @@ function localStorageSet(k, v) {
 
 async function loadProjects() {
   const projects = await api('/projects');
-  if (!projects.length) {
-    $('#briefing').innerHTML = `<p class="empty">${t('还没有项目。先在终端运行：')}<br><code>npm run new-project -- &lt;name&gt; &lt;repository&gt;</code></p>`;
-    return;
-  }
+  if (!projects.length) return firstProject();
+  if (document.body.classList.contains('first')) return location.reload(); // set up somewhere else meanwhile
   if (!projects.some((p) => p.id === project)) project = projects[0].id;
-  const show = () => document.querySelectorAll('.project').forEach((el) =>
+  document.querySelectorAll('.project').forEach((el) =>
     menu(el, {
       label: t('项目'),
-      items: projects.map((p) => ({ value: p.id, label: p.name })),
+      items: [...projects.map((p) => ({ value: p.id, label: p.name })), { value: NEW, label: t('新建或导入项目'), icon: 'plus' }],
       value: project,
-      pick: async (id) => {
-        project = id;
-        localStorageSet('project', project);
-        show();
-        decisionsKey = '';
-        await refresh();
+      pick: (id) => {
+        if (team && !team.fresh && changedOf().length && !confirm(t('放弃这些改动？'))) return;
+        if (team && !team.fresh) leaveEditor();
+        return id === NEW ? setView('new') : openProject(id);
       },
     }));
-  show();
+}
+const NEW = ' new'; // no project's name starts with a space
+async function openProject(id) {
+  project = id;
+  localStorageSet('project', project);
+  decisionsKey = null;
+  await loadProjects();
+  if ($('#main').dataset.view === 'new') setView(localStorageGet(viewKey()) ?? 'today');
+  await refresh();
+  window.scrollTo({ top: 0 });
+}
+// Nothing here yet: the page is there to set up the first project, and nothing else of it is of use.
+async function firstProject() {
+  document.body.classList.add('first');
+  const { runtimes, subscriptions } = await api('/new-project').catch(() => ({ runtimes: {}, subscriptions: [] }));
+  const none = Object.fromEntries(['quota', 'workers', 'decisions', 'answered', 'ideas', 'agents', 'tasks', 'leadsEver'].map((key) => [key, []]));
+  state = { ...none, project: { id: '', name: '', paused: false }, runtimes, subscriptions, roles: {}, bosses: {}, words: {}, settings: {}, avatars: {}, usage: { runs: 0 }, briefing: null };
+  setView('new');
 }
 
 // ---- version and graceful restart ----
@@ -297,7 +315,10 @@ async function restart(force) {
 
 async function refresh() {
   if (!project) return;
-  state = await api(`/projects/${encodeURIComponent(project)}/state`);
+  const asked = project;
+  const now = await api(`/projects/${encodeURIComponent(asked)}/state`);
+  if (asked !== project) return; // another project was picked meanwhile
+  state = now;
   // an older coordinator process may not send every field yet
   state.quota ??= [];
   state.runtimes ??= { claude: { label: 'Claude Code', models: [], efforts: [] } };
@@ -355,13 +376,14 @@ function nod(id) {
 }
 
 // ---- pages: `today` shows most of it at once on wide screens, phones show one thing at a time ----
-const PAGES = { today: t('今天'), decisions: t('待你决定'), briefing: t('总监汇报'), tasks: t('任务'), ideas: t('想法箱'), org: t('组织'), memory: t('共同记忆'), settings: t('设置') };
+const PAGES = { today: t('今天'), decisions: t('待你决定'), briefing: t('总监汇报'), tasks: t('任务'), ideas: t('想法箱'), org: t('组织'), memory: t('共同记忆'), settings: t('设置'), new: t('新项目') };
 const phone = matchMedia('(max-width: 700px)');
 const viewKey = () => (phone.matches ? 'tab' : 'view');
 function setView(name) {
   if (phone.matches) name = name === 'today' ? 'decisions' : name;
   else if (name === 'briefing') name = 'today';
   if (!PAGES[name]) name = 'today';
+  if (name !== 'new' && $('#main').dataset.view === 'new') leaveNew(); // new-project.js
   $('#main').dataset.view = name;
   $('#title').textContent = PAGES[name];
   document.querySelectorAll('#main [data-in]').forEach((s) => (s.hidden = !s.dataset.in.split(' ').includes(name)));
@@ -370,6 +392,10 @@ function setView(name) {
   document.querySelectorAll('#tabbar button').forEach((b) => b.classList.toggle('active', b.dataset.view === (name === 'tasks' ? 'briefing' : name)));
   if (state) renderTasks();
   if (name === 'settings') loadAccounts();
+  if (name === 'new') {
+    window.scrollTo({ top: 0 });
+    showNew();
+  }
 }
 function goTo(name) {
   localStorageSet(viewKey(), name);
@@ -1264,6 +1290,7 @@ const events = new EventSource('/api/events');
 events.onmessage = (e) => {
   const c = JSON.parse(e.data);
   if (c.type === 'system') refreshSystem();
+  if (c.type === 'project') loadProjects();
   if (c.projectId === project || c.projectId === '*') scheduleRefresh();
 };
 

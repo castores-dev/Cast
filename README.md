@@ -33,25 +33,27 @@ Check the computer. This also writes a `.env` with a random database password, a
 npm run setup
 ```
 
-Start the database, then set up a team for your project:
+Start the database, then Castores itself:
 
 ```bash
 npm run db:up
 ```
 
 ```bash
-npm run new-project -- my-app https://github.com/you/my-app.git
-```
-
-Start it, and open the address it prints (usually http://127.0.0.1:7788):
-
-```bash
 npm start
 ```
 
-The director now reads the project and writes a first report. It changes nothing until you say what you want.
+Open the address it prints (usually http://127.0.0.1:7788). The page asks for your first project:
 
-`new-project` starts with one lead. For more, add `standard` (three) or `layered` (two leads with two group leaders each) at the end, or change the team later on the dashboard. The agents write in the language of your terminal, English or Chinese; add `en` or `zh` to choose. If your project has a `CLAUDE.md` or `AGENTS.md`, the agents keep to it.
+1. **Where it is**: an address on GitHub or elsewhere, a folder on this computer, or nothing yet.
+2. **Three questions** that you can skip: what the team should do, what must never go wrong, and whether to save quota or be fast.
+3. **The team.** Castores looks at the names and sizes of your folders and at how often they change, never at what is in the files, and Claude suggests a small team from that. Use it as it is, or change it right there.
+
+The director then reads the project and writes a first report. It changes nothing until you say what you want. If your project has a `CLAUDE.md` or `AGENTS.md`, the agents keep to it. More projects: the menu with the project's name, at the top left.
+
+The main branch of a project has to be called `main` for now.
+
+The same from a terminal, with a ready-made team (`solo`, `standard` or `layered`): `npm run new-project -- my-app https://github.com/you/my-app.git standard`
 
 ## Every day
 
@@ -115,7 +117,7 @@ Castores is an independent project. It is not made, endorsed or supported by Ant
 - The role instructions and the tools' answers are in Chinese. Agents still write in English when the project says so, but the headings in the shared memory are Chinese.
 - Director, leads and archivist run on Claude Code. Codex works for them and reviews releases.
 - Work is not yet spread by how much of each subscription is left; the team only stops at the limits you set.
-- A release always moves `main`. Opening a pull request instead is planned.
+- A release always moves `main`, and only projects whose main branch has that name work. Opening a pull request instead is planned.
 - No installer: you need a terminal and Docker.
 - Linux is only covered by the automatic tests. Windows has scripts (`npm run autostart:install`) but nobody tests it at the moment.
 
