@@ -16,7 +16,7 @@
 <h2 align="center">You make the calls, the beavers build.</h2>
 
 <p align="center">
-  One AI team that plugs into all your AI subscriptions, maxes them out, and brings you decisions, not diffs.<br />
+  Max out your weekly AI quota with a team of coding agents that work together, within one vendor or across several. You handle the decisions, not the details.<br />
   Open source. Runs on your computer. No cloud, no account.
 </p>
 
