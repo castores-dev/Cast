@@ -5,7 +5,6 @@
 <p align="center"><sub>全名 Castores</sub></p>
 
 <p align="center">
-  <a href="https://github.com/castores-dev/castores/actions/workflows/test.yml"><img src="https://github.com/castores-dev/castores/actions/workflows/test.yml/badge.svg" alt="测试" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="许可证：MIT" /></a>
   <img src="https://img.shields.io/badge/node-24%2B-339933?logo=nodedotjs&logoColor=white" alt="Node 24+" />
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey" alt="平台：macOS、Linux" />
