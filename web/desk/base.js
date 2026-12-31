@@ -58,6 +58,13 @@ const ICONS = {
   clip: '<path d="M18.5 11.5l-6.4 6.4a4 4 0 0 1-5.7-5.7l6.8-6.7a2.7 2.7 0 0 1 3.8 3.8l-6.7 6.7a1.3 1.3 0 0 1-1.9-1.9l6-5.9"/>',
   list: '<path d="M5 7h14M5 12h14M5 17h14"/>',
   grip: '<path d="M9 6v.01M15 6v.01M9 12v.01M15 12v.01M9 18v.01M15 18v.01"/>',
+  plus: '<path d="M12 6v12M6 12h12"/>',
+  // the kinds of work
+  code: '<path d="M8.5 7L4 12l4.5 5M15.5 7L20 12l-4.5 5"/>',
+  review: '<path d="M3 12s3.2-6 9-6 9 6 9 6-3.2 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.6"/>',
+  research: '<circle cx="11" cy="11" r="6"/><path d="M15.5 15.5L20 20"/>',
+  search: '<circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c2.4 2.2 3.6 4.9 3.6 8s-1.2 5.8-3.6 8c-2.4-2.2-3.6-4.9-3.6-8S9.6 6.2 12 4z"/>',
+  image: '<rect x="4" y="5" width="16" height="14" rx="1.5"/><circle cx="9" cy="10" r="1.4"/><path d="M4.5 17l5-4.5 3 2.5 3.5-4 4 4"/>',
 };
 const ic = (name) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
 document.querySelectorAll('i[data-ic]').forEach((i) => (i.innerHTML = ic(i.dataset.ic)));
@@ -69,7 +76,7 @@ function dayName(at) {
   const off = Math.round((dayOf(at) - dayOf(Date.now())) / 86400e3);
   if (off >= -1 && off <= 1) return [t('昨天'), t('今天'), t('明天')][off + 1];
   const d = new Date(at);
-  return d.toLocaleDateString(LOCALE, { month: 'long', day: 'numeric', ...(d.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) });
+  return d.toLocaleDateString(LOCALE, { month: 'long', day: 'numeric', ...(Math.abs(off) > 180 && d.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) });
 }
 const isToday = (at) => dayOf(at) === dayOf(Date.now());
 const when = (at) => (!at ? '' : isToday(at) ? hm(at) : `${dayName(at)} ${hm(at)}`);

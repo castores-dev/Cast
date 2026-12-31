@@ -43,16 +43,15 @@ function rowsHtml() {
     const p = memberOf(name);
     const was = beforeOf(name);
     const tag = all.fresh ? '' : !was ? `<i>${t('新增')}</i>` : same(p, was) ? '' : `<i>${t('已修改')}</i>`;
-    const about = name === 'director' ? t('主 agent：拆分需求，分配任务，汇总结果') : name === 'archivist' ? t('审核提交，维护共享上下文') : (p.intro ? word(p.intro) : (p.duties.length ? p.duties : p.owns).map(word).join(COMMA));
     const agent = !all.fresh && agentByName(name);
     const more = name !== 'archivist' && depth + 1 < all.maxLevels;
-    return `<div class="s-line who" style="--d:${depth}"><button type="button" data-do="member" data-v="${esc(name)}">${pictureOf(name)}<span class="t"><b>${esc(nameIn(name))}${tag}</b><small>${esc(about)}</small></span><span>${esc(runsOn(p))}</span>${all.fresh ? '' : `<time>${!agent ? '' : agent.status === 'running' ? t('运行中') : esc(restOf(agent)) || t('空闲')}</time>`}</button>${more ? btn('add-member', t('添加'), name, 'quiet') : `<span class="btn quiet gap" aria-hidden="true">${t('添加')}</span>`}</div>`;
+    return `<div class="s-line who" style="--d:${depth}"><button type="button" data-do="member" data-v="${esc(name)}"${p.intro ? ` title="${esc(word(p.intro))}"` : ''}>${pictureOf(name)}<span class="t"><b>${esc(nameIn(name))}${tag}</b><small>${esc(runsOn(p))}</small></span>${all.fresh ? '' : `<time>${!agent ? '' : agent.status === 'running' ? t('运行中') : esc(restOf(agent)) || t('空闲')}</time>`}</button>${more ? `<button type="button" class="plus" data-do="add-member" data-v="${esc(name)}" title="${t('添加下级')}" aria-label="${esc(`${nameIn(name)}: ${t('添加下级')}`)}">${ic('plus')}</button>` : '<span class="plus"></span>'}</div>`;
   };
   const walk = (name, depth) => row(name, depth) + reportsTo(name).map((l) => walk(l.name, depth + 1)).join('');
   const gone = goneOf().map((l) => `<div class="s-line gone">${pictureOf(l.name)}<span class="t"><b>${esc(word(l.title))}</b><small>${t('将被移除')}</small></span>${btn('bring-back', t('恢复'), l.name)}</div>`).join('');
   return walk('director', 0) + row('archivist', 0) + gone;
 }
-const templatesHtml = () => `<h2>${t('团队模板')}</h2>${team().templates.map((x) => setting(esc(LANG === 'en' ? x.en.name : x.name), btn('template', t('使用'), x.id), t('{n} 名成员：{who}', { n: x.leads.length, who: esc(x.leads.map((l) => (LANG === 'en' && l.en?.title) || l.title).join(COMMA)) }))).join('')}`;
+const templatesHtml = () => `<h2>${t('团队模板')}</h2>${team().templates.map((x) => setting(esc(LANG === 'en' ? x.en.name : x.name), btn('template', t('使用'), x.id), esc(x.leads.map((l) => (LANG === 'en' && l.en?.title) || l.title).join(COMMA)))).join('')}`;
 function saveHtml() {
   const n = changesIn(team()).length;
   return n ? `<div class="s-save"><span>${t('{n} 名成员有未应用的修改', { n })}</span>${btn('drop-team', t('放弃'))}${btn('plan', t('预览影响'), '', 'main')}</div>` : '';
@@ -98,18 +97,18 @@ function memberHtml(name) {
   return `<button type="button" class="back" data-do="member" data-v="">‹ ${team().fresh ? t('团队') : t('成员')}</button>`
     + heading(esc(nameIn(name)), lead ? btn('remove-member', t('移除成员'), name) : '')
     + (name === 'director' ? '' : agent ? portraitHtml(agent) : pictureOf(name, 'big'))
-    + `<h2>${t('运行')}</h2>${setting(t('订阅'), menu('m-runtime', standing(p.runtime).map((s) => [s.id, s.name]), p.runtime, t('订阅')), team().fresh || agent ? t('更换订阅后开启新会话，并交接未完成的工作。') : '')}
+    + `<h2>${t('运行')}</h2>${setting(t('订阅'), menu('m-runtime', standing(p.runtime).map((s) => [s.id, s.name]), p.runtime, t('订阅')))}
       ${setting(t('模型'), menu('m-model', models, p.model ?? '', t('模型'), t('其他模型名称')))}
       ${setting(t('思考强度'), pickOne('m-effort', [usual, ...rt.efforts.map((x) => [x, x])], p.effort ?? '', t('思考强度')))}`
     + (!lead ? '' : `
       ${setting(t('上级'), menu('m-boss', bosses.map((n) => [n, nameIn(n)]), p.reports_to, t('上级')))}
-      ${setting(t('访问网络'), pickOne('m-network', [['', t('不允许')], ['yes', t('允许')]], p.allow_network ? 'yes' : '', t('访问网络')), t('网页可能包含误导 agent 的指令。'))}
-      ${setting(t('临时 agent'), pickOne('m-workers', [0, 1, 2, 3, 4, 5].map((n) => [n, n]), p.max_workers, t('临时 agent')), t('可同时运行的数量'))}
-      <h2>${t('职责')}</h2><div class="s-form">
+      ${setting(t('访问网络'), pickOne('m-network', [['', t('不允许')], ['yes', t('允许')]], p.allow_network ? 'yes' : '', t('访问网络')), p.allow_network ? t('网页可能包含误导 agent 的指令。') : '')}
+      ${setting(t('同时运行的临时 agent'), pickOne('m-workers', [0, 1, 2, 3, 4, 5].map((n) => [n, n]), p.max_workers, t('同时运行的临时 agent')))}
+      <h2>${t('分工')}</h2><div class="s-form">
         ${field('title', t('名称'), (b, v) => input(b, v, t('例如：测试'), t('名称'), 'maxlength="40"'))}
         ${field('intro', t('简介'), (b, v) => input(b, v, '', t('简介'), 'maxlength="300"'))}
-        ${field('duties', t('职责，每行一条'), (b, v) => area(b, v, 4, '', t('职责')))}
-        ${field('owns', t('负责的文件，每行一条'), (b, v) => area(b, v, 3, t('例如：src/web/**'), t('负责的文件')))}
+        ${field('duties', t('职责'), (b, v) => area(b, v, 4, t('每行一条'), t('职责')))}
+        ${field('owns', t('负责的文件'), (b, v) => area(b, v, 3, 'src/web/**', t('负责的文件')))}
         ${field('notes', t('补充要求'), (b, v) => area(b, v, 4, '', t('补充要求')))}</div>`)
     + (agent ? historyHtml(agent) : '') + (team().fresh ? '' : saveHtml());
 }
@@ -120,8 +119,7 @@ function portraitHtml(agent) {
   return `<div class="s-face">${drawn && !busy ? face({ src: drawn.preview, bg: drawn.spec.bg, drawn: true }, 'big') : pictureOf(agent.name, 'big')}<div>
     <div class="faces">${FACES.map((id, i) => `<button type="button" data-do="face" data-v="${id}" ${pressed(id === now)} aria-label="${t('头像 {n}', { n: i + 1 })}"><img src="${faceFile(id)}" alt=""></button>`).join('')}</div>
     ${drawn && !busy ? `<div class="s-mix">${btn('use-drawn', t('使用'), '', 'main')}${btn('draw', t('重新生成'))}${btn('drop-drawn', t('取消'), '', 'quiet')}</div>`
-      : `<div class="s-mix">${input('wish', wish, t('描述要生成的头像'), t('描述要生成的头像'), 'maxlength="300" data-enter="draw"')}<button type="button" class="btn" data-do="draw" data-v=""${busy ? ' disabled' : ''}>${busy ? t('正在生成…') : t('生成')}</button><label class="btn">${t('上传图片')}<input type="file" accept="image/*" data-file="portrait" aria-label="${t('上传图片')}"></label></div>`}
-    <p class="s-note" style="padding-top:6px">${t('生成约需 10 秒，计入订阅用量。')}</p></div></div>`;
+      : `<div class="s-mix">${input('wish', wish, t('描述要生成的头像'), t('描述要生成的头像'), 'maxlength="300" data-enter="draw"')}<button type="button" class="btn" data-do="draw" data-v="" title="${t('约需 10 秒，计入订阅用量')}"${busy ? ' disabled' : ''}>${busy ? t('正在生成…') : t('生成')}</button><label class="btn">${t('上传图片')}<input type="file" accept="image/*" data-file="portrait" aria-label="${t('上传图片')}"></label></div>`}</div></div>`;
 }
 const RUN = { running: () => t('运行中'), ok: () => t('已完成'), error: () => t('出错'), killed: () => t('已中断') };
 function historyHtml(agent) {
@@ -129,8 +127,7 @@ function historyHtml(agent) {
   const run = (r) => folded(`run-${r.id}`, `<span class="t"><b>${esc((r.reasons ?? []).join('; ') || t('运行'))}</b></span><span${r.status === 'error' ? ' class="s-bad"' : ''}>${(RUN[r.status] ?? (() => esc(r.status)))()}</span>${r.cost_usd == null ? '' : `<code style="width:56px">$${Number(r.cost_usd).toFixed(2)}</code>`}<time>${when(r.started_at)}</time>`, () => `${r.error ? `<p class="bad">${esc(r.error)}</p>` : ''}${logs.html(`run-${r.id}`)}`);
   const who = (n) => (n ? titleOf(agentByName(n)) || n : t('系统'));
   const mail = (m) => folded(`mail-${m.id}`, `<span class="t"><b>${esc(m.body)}</b></span><span>${esc(who(m.from_name))} → ${esc(who(m.to_name))}</span><time>${when(m.created_at)}</time>`, () => `<div class="md">${md(m.body)}</div>`);
-  return `<h2>${t('立即运行')}</h2><div class="s-mix">${input('wake-reason', wakeReason, t('运行原因，可留空'), t('运行原因'), 'data-enter="wake"')}${btn('wake', t('运行'))}</div>
-    <h2>${t('运行记录')}</h2>${!info ? none(t('正在读取…')) : info.runs.map(run).join('') || none(t('暂无运行记录'))}
+  return `<h2>${t('运行记录')}</h2><div class="s-mix">${input('wake-reason', wakeReason, t('运行原因，可留空'), t('运行原因'), 'data-enter="wake"')}${btn('wake', t('立即运行'))}</div>${!info ? none(t('正在读取…')) : info.runs.map(run).join('') || none(t('暂无运行记录'))}
     <h2>${t('消息')}</h2>${!info ? none(t('正在读取…')) : info.messages.map(mail).join('') || none(t('暂无消息'))}`;
 }
 async function loadAgent() {
@@ -298,8 +295,7 @@ function planHtml() {
   const back = `<button type="button" class="back" data-do="unplan" data-v="">‹ ${t('成员')}</button>`;
   if (plan.problems.length) return back + heading(t('需要修改后才能应用')) + `<ul class="s-list">${plan.problems.map((p) => line([serverText(p, word)], true)).join('')}</ul><div class="s-end">${btn('unplan', t('返回修改'), '', 'main')}</div>`;
   const ready = plan.leaving.every((l) => !l.asks || plan.heirs[l.name]);
-  return back + heading(t('预览影响')) + `<ul class="s-list">${plan.leaving.map(leaves).join('')}${plan.effects.map((e) => line(EFFECTS[e.kind]?.(e) ?? [e.kind], isWarning(e))).join('')}</ul>
-    <p class="s-note" style="padding-top:10px">${t('应用后立即生效，其他成员的工作不受影响。')}</p><div class="s-end">${btn('unplan', t('返回修改'))}<button type="button" class="btn main" data-do="apply" data-v=""${ready ? '' : ' disabled'}>${t('应用')}</button></div>`;
+  return back + heading(t('预览影响')) + `<ul class="s-list">${plan.leaving.map(leaves).join('')}${plan.effects.map((e) => line(EFFECTS[e.kind]?.(e) ?? [e.kind], isWarning(e))).join('')}</ul><div class="s-end">${btn('unplan', t('返回修改'))}<button type="button" class="btn main" data-do="apply" data-v=""${ready ? '' : ' disabled'}>${t('应用')}</button></div>`;
 }
 DO.apply = async () => {
   const heirs = Object.fromEntries(Object.entries(plan.heirs).map(([k, v]) => [k, v === DROP ? null : v]));

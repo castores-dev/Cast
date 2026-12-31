@@ -25,6 +25,7 @@ const btn = (act, label, v = '', kind = '') => `<button type="button" class="btn
 const setting = (name, control, note = '') => `<div class="s-row"><div><h3>${name}</h3>${note ? `<p>${note}</p>` : ''}</div>${control}</div>`;
 const heading = (title, right = '') => `<header><h1>${title}</h1>${right}</header>`;
 const none = (text) => `<p class="none">${text}</p>`;
+const part = (title, rows) => (rows.length ? `<h2>${title}</h2>${rows.join('')}` : ''); // nothing of it: no heading either
 const bar = (share) => `<span class="pc"><i style="width:${Math.min(100, Math.round(share * 100))}%"></i></span>`;
 // a line that opens to more
 const opened = new Set();
@@ -198,7 +199,6 @@ PAGES.tasks = {
     const helper = (w) => folded(`worker-${w.id}`, `<span class="t"><b>${esc(w.title)}</b><small>${esc([subName(w.runtime), w.model, w.lead && titleOf(agentByName(w.lead))].filter(Boolean).join(' · '))}</small></span><span>${WORKER[w.status] ?? esc(w.status)}</span><time>${when(w.started_at ?? w.created_at)}</time>`, () => `${w.route ? `<p class="s-note">${esc(routeText(w))}</p>` : ''}${logs.html(`worker-${w.id}`)}`);
     return heading(t('任务'), pickOne('status', shown.map((st) => [st, `<span lang="en">${st}</span> <i>${count(st)}</i>`]), statusShown, t('状态')))
       + (list.map(row).join('') || none(t('暂无任务')))
-      + (state.tasks.some(isOver) ? `<p class="s-note" style="padding-top:8px">${t('已结束的任务保留显示 2 天')}</p>` : '')
       + (state.workers.length ? `<h2>${t('临时 agent')}</h2>${state.workers.map(helper).join('')}` : '');
   },
 };
@@ -220,19 +220,16 @@ PAGES.ctx = {
     const { size, lastReview, files: all, pending, recent } = memory;
     const VERDICT = { accepted: t('已采纳'), merged: t('已并入'), rejected: t('未采纳') };
     const file = all.find((f) => f.name === memoryFile) ?? all[0];
-    const used = size ? `<p class="s-note">${t('已用 {n} / {all} token', { n: size.tokens.toLocaleString(), all: size.budget.toLocaleString() })}${bar(size.share)}</p>` : '';
-    const facts = [
-      size?.adjust ? `${t(size.adjust > 0 ? '容量已增加 {n}%：' : '容量已减少 {n}%：', { n: Math.abs(size.adjust) })}${size.adjustReason}` : '',
-      lastReview ? t(lastReview.level === 'T4' ? '上次全面压缩：{time}' : '上次全面整理：{time}', { time: when(lastReview.at) }) : '',
-    ].filter(Boolean).map(esc).join(' · ');
+    const used = size ? `<p class="s-note"${size.adjust ? ` title="${esc(size.adjustReason)}"` : ''}>${size.tokens.toLocaleString()} / ${size.budget.toLocaleString()} token${size.adjust ? ` (${size.adjust > 0 ? '+' : '−'}${Math.abs(size.adjust)}%)` : ''}${bar(size.share)}</p>` : '';
     return heading(t('上下文'), used)
-      + (all.length ? `${pickOne('memory-file', all.map((f) => [f.name, esc(MEMORY[f.name]?.() ?? f.label)]), file.name, t('文件'))}<div class="md" style="padding-top:12px">${md(file.text)}</div>` : none(t('暂无共享上下文')))
-      + (facts ? `<p class="s-note" style="padding-top:12px">${facts}</p>` : '')
-      + `<h2>${t('待审核')}</h2>${pending.map((p) => folded(`note-${p.id}`, `<span class="t"><b>${esc(p.text)}</b></span><span>${esc(titleOf(agentByName(p.agent)) || p.agent)}</span>`, () => `<p>${esc(p.submit_reason || t('未填写原因'))}</p>`)).join('') || none(t('没有待审核的提交'))}`
-      + `<h2>${t('审核记录')}</h2>${recent.map((r) => folded(`note-${r.id}`, `<span class="t"><b>${esc(r.text)}</b></span><span>${esc(titleOf(agentByName(r.agent)) || r.agent)}</span><time>${VERDICT[r.review_status] ?? esc(r.review_status)}</time>`, () => `<p>${esc(r.review_note || t('未填写原因'))}</p>`)).join('') || none(t('暂无审核记录'))}`
+      + (all.length ? `${pickOne('memory-file', all.map((f) => [f.name, esc(MEMORY[f.name]?.() ?? f.label)]), file.name, t('文件'))}<div class="md" style="padding-top:12px">${md(contentOf(file.text))}</div>` : none(t('暂无共享上下文')))
+      + part(t('待审核'), pending.map((p) => folded(`note-${p.id}`, `<span class="t"><b>${esc(p.text)}</b></span><span>${esc(titleOf(agentByName(p.agent)) || p.agent)}</span>`, () => `<p>${esc(p.submit_reason || t('未填写原因'))}</p>`)))
+      + part(t('审核记录'), (lastReview ? [`<div class="s-line"><span class="t"><b>${t(lastReview.level === 'T4' ? '全面压缩' : '全面整理')}</b></span><time>${when(lastReview.at)}</time></div>`] : []).concat(recent.map((r) => folded(`note-${r.id}`, `<span class="t"><b>${esc(r.text)}</b></span><span>${esc(titleOf(agentByName(r.agent)) || r.agent)}</span><time>${VERDICT[r.review_status] ?? esc(r.review_status)}</time>`, () => `<p>${esc(r.review_note || t('未填写原因'))}</p>`))))
       + `<h2>${t('修改上下文')}</h2><div class="s-form">${area('instruction', instruction, 2, t('例如：删除关于旧账号表的条目'), t('修改上下文'))}<div>${btn('instruct', t('发送'), '', 'main')}</div></div>`;
   },
 };
+// a file opens with its title and with what agents have to know about it
+const contentOf = (text) => text.replace(/^\s*(?:# [^\n]*(?:\n\s*|$))?(?:>[^\n]*(?:\n\s*|$))*/, '');
 const MEMORY = { core: () => t('核心'), ceo: () => t('你的决策'), decisions: () => t('决策原文'), archive: () => t('存档') };
 DO['memory-file'] = (name) => void (memoryFile = name);
 BIND.instruction = (v) => (instruction = v);
@@ -260,7 +257,6 @@ PAGES.stats = {
     const of = (n, all) => `<code>${n} / ${all}</code>`;
     return heading(t('统计'), `<p class="s-note">${t('近 {n} 天', { n: usage.days })}</p>`)
       + `<div class="scroll" style="overflow-x:auto"><table><thead><tr><th>${t('成员')}</th><th>${t('运行')}</th><th>${t('折算费用')}</th><th>${t('平均上下文')}</th><th>${t('最大上下文')}</th><th>${t('新会话')}</th></tr></thead><tbody>${agents.map((x) => `<tr><th>${esc(titleOf(agentByName(x.name)) || word(x.title))}</th><td>${x.runs}</td><td>${money(x.cost)}</td><td>${k(x.avg_context)}</td><td>${k(x.max_context)}</td><td>${x.fresh_sessions}</td></tr>`).join('')}</tbody></table></div>`
-      + `<p class="s-note">${t('费用按 API 价格折算，订阅内不另收费。')}</p>`
       + (workers.length ? `<h2>${t('临时 agent')}</h2><table><thead><tr><th>${t('模型')}</th><th>${t('运行')}</th><th>${t('折算费用')}</th></tr></thead><tbody>${workers.map((w) => `<tr><th>${esc(subName(w.runtime))} · ${esc(t(w.model))}</th><td>${w.n}</td><td>${money(w.cost)}</td></tr>`).join('')}</tbody></table>` : '')
       + `<h2>${t('准确性')}</h2>${setting(t('退回补充的决策'), of(a.reworked, a.answered))}${setting(t('交叉审查发现问题'), of(a.reviews_with_issues, a.reviews))}`
       + `<h2>${t('消息')}</h2>${[[t('立即唤醒'), m.urgent], [t('合并唤醒'), m.normal], [t('不唤醒'), m.info], [t('拦截的无效消息'), m.refused]].map(([name, n]) => setting(name, `<code>${n}</code>`)).join('')}`;
@@ -272,35 +268,43 @@ const OTHER = 'other'; // a tool that is not on the list, by the command that st
 const newAccount = { vendor: null, name: '', command: '' };
 const names = {}; // what is being typed as the name of a subscription
 const vendorOf = (s) => state.runtimes[s.vendor];
-const usersOf = (s) => s.agents.map((title) => titleOf(state.agents.find((a) => a.title === title)) || word(title)).join(COMMA);
+const usersOf = (s) => s.agents.map((title) => state.agents.find((a) => a.title === title)).filter(Boolean);
+const namesOf = (s) => usersOf(s).map(titleOf).join(COMMA);
 // How to sign in, for an account that is not; nothing while all is well.
 function connection(s) {
   const a = accounts?.[s.id];
-  if (!a || a.loggedIn) return '';
-  const cli = esc(vendorOf(s).label);
-  if (!a.installed) return setting(t('登录'), '', t('{cli} 未安装', { cli }));
-  if (a.trouble) return setting(t('登录'), '', `${t('无法启动')}<br><code>${esc(a.trouble)}</code>`);
-  return setting(t('登录'), btn('copy-login', t('复制命令'), s.id), `${t('在终端运行一次并完成登录：')}<br><code>${esc(s.login)}</code>`);
+  if (!a?.installed || a.loggedIn) return '';
+  return a.trouble ? setting(t('无法启动'), '', `<code>${esc(a.trouble)}</code>`) : setting(t('在终端登录'), btn('copy-login', t('复制'), s.id), `<code>${esc(s.login)}</code>`);
 }
 DO['copy-login'] = async (id) => {
   await navigator.clipboard.writeText(subscription(id).login);
   toast(t('已复制'));
 };
-const limitText = (at) => (at < 1 ? t('上限 {at}', { at: pct(at) }) : t('不设上限'));
-function limitHtml(s, w) {
-  const note = [w.used == null ? t('暂无数据') : t('已用 {used}', { used: pct(w.used) }), w.reset && t('{time} 重置', { time: when(w.reset) }), (w.used ?? 0) >= w.at ? t('已到上限，重置后继续') : w.at < 1 && t('保留 {rest}', { rest: pct(1 - w.at) })].filter(Boolean).join(' · ');
-  return `<div class="s-limit"><h3>${w.name}</h3><output>${limitText(w.at)}</output><input type="range" min="0" max="100" step="5" value="${Math.round(w.at * 100)}" data-limit="${esc(s.id)}:${w.kind}" aria-label="${esc(`${s.name} ${w.name} ${t('用量上限')}`)}" aria-valuetext="${limitText(w.at)}" style="--at:${w.at};--u:${Math.min(w.used ?? 0, 1)}"><p>${note}</p></div>`;
-}
+const limitText = (at) => t('上限 {at}', { at: pct(at) });
+// what is used and where it stops, on one scale; the handle moves the end
+const limitHtml = (s, w) => `<div class="s-limit"><h3>${w.name}</h3><input type="range" min="0" max="100" step="5" value="${Math.round(w.at * 100)}" data-limit="${esc(s.id)}:${w.kind}" aria-label="${esc(`${s.name} ${w.name} ${t('用量上限')}`)}" aria-valuetext="${limitText(w.at)}" style="--at:${w.at};--u:${Math.min(w.used ?? 0, 1)}"><output>${w.used == null ? '–' : pct(w.used)} / <i>${pct(w.at)}</i></output><time>${w.reset ? t('{time} 重置', { time: isToday(w.reset) ? hm(w.reset) : dayName(w.reset) }) : ''}</time></div>`;
 // before the first use nothing is known of the windows: the usual two, so that a limit can be set at once
 const limitsOf = (s) => (windowsOf(s).length ? windowsOf(s) : [['five_hour', t('{n} 小时', { n: 5 })], ['seven_day', t('{n} 天', { n: 7 })]].map(([kind, name]) => ({ kind, name, used: null, reset: null, at: s.pauseAt[kind] })));
 // what each can do: found out by the coordinator, never set here
 const KINDS = { code: () => t('编码'), review: () => t('审查'), research: () => t('调研'), search: () => t('联网搜索'), image: () => t('生图') };
-function canHtml(s) {
-  const of = (yes) => Object.keys(KINDS).filter((k) => s.can?.[k] === yes).map((k) => KINDS[k]()).join(COMMA);
-  const note = [of(false) && t('不支持：{kinds}', { kinds: of(false) }), of(undefined) && t('首次使用时识别：{kinds}', { kinds: of(undefined) })].filter(Boolean).join(' · ');
-  return setting(t('能力'), `<span>${of(true)}</span>`, note);
+// Lit: it can. Dim: not known before the first use. Struck through: it cannot.
+function canHtml(s, words) {
+  const one = (k) => {
+    const yes = s.can?.[k];
+    const name = KINDS[k]();
+    const says = yes === false ? t('不支持：{kinds}', { kinds: name }) : yes ? name : t('首次使用时识别：{kinds}', { kinds: name });
+    const lit = yes && (words || s.use !== 'review' || k === 'review'); // in the list: what it is used for
+    return `<span class="${lit ? 'yes' : yes === false ? 'no' : ''}" title="${esc(says)}">${ic(k)}${words ? name : ''}</span>`;
+  };
+  return `<span class="cans"${words ? '' : ' aria-hidden="true"'}>${Object.keys(KINDS).map(one).join('')}</span>`;
 }
-// why a one-shot agent runs where it does
+const CREW = 4;
+function crewHtml(s) {
+  const all = usersOf(s);
+  const seen = all.length > CREW ? all.slice(0, CREW - 1) : all;
+  return `<span class="crew" title="${esc(namesOf(s))}">${seen.map((a) => (a.role === 'director' ? `<span class="ring">${RING}</span>` : face(lookOf(a)))).join('')}${all.length > seen.length ? `<i>+${all.length - seen.length}</i>` : ''}</span>`;
+}
+// what was passed over before a one-shot agent got the subscription it runs on, and why
 const SKIPPED = {
   off: (name) => t('{name} 已停用', { name }), 'reviews-only': (name) => t('{name} 仅用于审查', { name }), 'signed-out': (name) => t('{name} 未登录', { name }),
   cannot: (name, kind) => t('{name} 不支持{kind}', { name, kind }), limit: (name) => t('{name} 已到上限', { name }), 'same-vendor': (name) => t('{name} 与作者同属一家', { name }),
@@ -311,12 +315,10 @@ function routeText(w) {
   const r = w.route;
   if (!r) return '';
   const kind = KINDS[r.kind]();
-  const name = subName(w.runtime);
-  if (r.asked) return t('{kind} · 按指定使用 {name}', { kind, name });
+  if (r.asked) return `${kind} · ${t('指定的订阅')}`;
   const why = r.skipped.filter((s) => s.id !== w.runtime).slice(0, MANY).map((s) => SKIPPED[s.why](subName(s.id), kind));
   if (r.skipped.length > MANY) why.push(t('另有 {n} 个不可用', { n: r.skipped.length - MANY }));
-  const chosen = r.waits ? t('{kind} · 等待 {name} 的用量重置', { kind, name }) : t('{kind} · 按顺序选用 {name}', { kind, name });
-  return [chosen, why.join(COMMA)].filter(Boolean).join(' · ');
+  return [kind, r.waits && t('等待用量重置'), why.join(COMMA)].filter(Boolean).join(' · ');
 }
 PAGES.subs = {
   title: () => t('订阅'),
@@ -333,27 +335,34 @@ PAGES.subs = {
       const key = `sub-${s.id}`;
       const plan = accounts?.[s.id]?.plan;
       const win = windowsOf(s);
-      const facts = [s.name === vendorOf(s).label ? '' : vendorOf(s).label, plan && plan[0].toUpperCase() + plan.slice(1), restingWhy(s) || (s.use === 'review' ? t('仅用于审查') : ''), win.map((w) => `${w.name} ${pct(w.used)}`).join(' · ') || (restingWhy(s) ? '' : t('未提供用量'))].filter(Boolean).join(' · ');
-      const who = usersOf(s);
+      const rest = restingWhy(s);
+      const facts = [s.name === vendorOf(s).label ? '' : vendorOf(s).label, plan && plan[0].toUpperCase() + plan.slice(1), rest || (s.use === 'review' ? t('仅审查') : ''), win.map((w) => `${w.name} ${pct(w.used)}`.replaceAll(' ', '\u00a0')).join(' · ') || (rest ? '' : t('未提供用量'))].filter(Boolean).join(' · ');
       const uses = [['full', t('正常使用')], ...(s.agents.length ? [] : [['review', t('仅审查')]]), ['off', t('停用')]]; // what agents run on cannot be kept for reviews
+      const limits = s.use === 'off' || (vendorOf(s).command && !win.length) ? [] : limitsOf(s);
       const inside = !opened.has(key) ? '' : `<div class="o-in">
         ${connection(s)}
         ${setting(t('名称'), `<input class="name" data-bind="sub-name:${esc(s.id)}" data-leave="rename" value="${esc(names[s.id] ?? s.name)}" placeholder="${esc(vendorOf(s).label)}" maxlength="24" aria-label="${t('名称')}" autocomplete="off" spellcheck="false">`)}
-        ${canHtml(s)}${vendorOf(s).untried ? setting(t('接入方式'), '', t('通过 ACP 通用协议接入，尚未用真实账号验证')) : ''}
-        ${setting(t('用途'), pickOne(`use:${s.id}`, uses, s.use, t('用途')), who ? t('使用中的成员：{who}', { who: esc(who) }) : t('暂无成员使用，可用于临时 agent 和审查'))}
-        ${s.use === 'off' ? '' : vendorOf(s).command && !win.length ? setting(t('用量'), '', t('此 CLI 不提供用量。到达上限后，任务改由下一个订阅继续')) : limitsOf(s).map((w) => limitHtml(s, w)).join('')}
+        ${setting(t('用途'), pickOne(`use:${s.id}`, uses, s.use, t('用途')))}
+        ${limits.map((w) => limitHtml(s, w)).join('')}
+        ${setting(t('能力'), canHtml(s, true))}
+        ${s.agents.length ? setting(t('成员'), `<span class="many">${esc(namesOf(s))}</span>`) : ''}
         ${s.extra ? `<div class="s-end">${btn('remove-sub', t('移除账号'), s.id)}</div>` : ''}</div>`;
-      return `<section class="o-row${top.includes(s) ? ' top' : ''}${restingWhy(s) ? ' off' : ''}" data-id="${esc(s.id)}"${s.use === 'off' ? '' : ' data-on'}>${all.length > 1 ? `<button type="button" class="grip" data-grip="${esc(s.id)}" aria-label="${esc(t('调整 {name} 的顺序：第 {i} 位，共 {n} 位，按上下键移动', { name: s.name, i: i + 1, n: all.length }))}">${ic('grip')}</button>` : '<span></span>'}<button type="button" data-do="fold" data-v="${esc(key)}" aria-expanded="${opened.has(key)}"><span class="o-dial">${dialSvg(win)}</span><span><b>${esc(s.name)}</b><small>${esc(facts)}</small></span><span>${s.agents.length ? t('{n} 名成员', { n: s.agents.length }) : ''}</span></button>${inside}</section>`;
+      return `<section class="o-row${top.includes(s) ? ' top' : ''}${rest ? ' off' : ''}" data-id="${esc(s.id)}"${s.use === 'off' ? '' : ' data-on'}>${all.length > 1 ? `<button type="button" class="grip" data-grip="${esc(s.id)}" title="${t('拖动排序')}" aria-label="${esc(t('调整 {name} 的顺序：第 {i} 位，共 {n} 位，按上下键移动', { name: s.name, i: i + 1, n: all.length }))}">${ic('grip')}</button>` : '<span></span>'}<button type="button" data-do="fold" data-v="${esc(key)}" aria-expanded="${opened.has(key)}"><span class="o-dial">${dialSvg(win)}</span><span><b>${esc(s.name)}${vendorOf(s).untried ? `<i>${t('实验性')}</i>` : ''}</b><small>${esc(facts)}</small></span>${canHtml(s)}${crewHtml(s)}</button>${inside}</section>`;
     };
-    const tools = Object.entries(state.runtimes).filter(([, r]) => r.offered !== false);
-    const vendors = tools.map(([id, r]) => [id, r.here === false ? t('{cli}（未安装）', { cli: r.label }) : r.label]);
-    if (tools.some(([, r]) => r.command)) vendors.push([OTHER, t('其他 CLI')]);
-    newAccount.vendor ??= vendors[0][0];
-    const other = newAccount.vendor === OTHER;
-    return heading(t('订阅')) + `<p class="s-note up">${t('任务交给最靠前、能完成它的订阅，拖动可调整顺序。用途和上限按项目设置。')}</p>`
-      + `<div id="subs-list">${state.subscriptions.map(row).join('')}</div>`
-      + `<h2>${t('添加账号')}</h2><div class="s-form"><div class="s-mix">${menu('vendor', vendors, newAccount.vendor, t('选择 CLI'))}${input('account-name', newAccount.name, t('名称，例如：公司账号'), t('名称'), 'maxlength="24" data-enter="add-sub"')}${btn('add-sub', t('添加'))}</div>${other ? input('command', newAccount.command, t('启动命令，例如：goose acp'), t('启动命令'), 'data-enter="add-sub"') : ''}${other ? `<p>${t('支持 Agent Client Protocol（ACP）的 CLI 都可以添加，填写它启动 ACP 的命令。')}</p>` : ''}<p>${t('添加后在终端登录一次即可使用。同一 CLI 可添加多个账号。')}</p></div>`;
+    return heading(t('订阅'), btn('adding', adding ? t('取消') : t('添加账号'))) + (adding ? addHtml() : '') + `<div id="subs-list">${state.subscriptions.map(row).join('')}</div>`;
   },
+};
+let adding = false;
+function addHtml() {
+  const tools = Object.entries(state.runtimes).filter(([, r]) => r.offered !== false);
+  const vendors = tools.map(([id, r]) => [id, r.here === false ? t('{cli}（未安装）', { cli: r.label }) : r.label]);
+  if (tools.some(([, r]) => r.command)) vendors.push([OTHER, t('其他 CLI')]);
+  newAccount.vendor ??= vendors[0][0];
+  return `<div class="s-add"><div class="s-mix">${menu('vendor', vendors, newAccount.vendor, t('选择 CLI'))}${newAccount.vendor === OTHER ? input('command', newAccount.command, t('启动命令，例如：goose acp'), t('启动命令'), 'data-enter="add-sub"') : ''}${input('account-name', newAccount.name, t('名称，可留空'), t('名称'), 'maxlength="24" data-enter="add-sub"')}${btn('add-sub', t('添加'), '', 'main')}</div></div>`;
+}
+DO.adding = () => {
+  adding = !adding;
+  if (adding) setTimeout(() => $('#set-body .s-add .menu button')?.focus());
 };
 BIND['sub-name'] = (v, id) => (names[id] = v);
 BIND['account-name'] = (v) => (newAccount.name = v);
@@ -363,7 +372,7 @@ BIND.limit = (slider) => {
   const at = slider.value / 100;
   slider.style.setProperty('--at', at);
   slider.setAttribute('aria-valuetext', limitText(at));
-  slider.previousElementSibling.textContent = limitText(at);
+  $('i', slider.nextElementSibling).textContent = pct(at);
 };
 const saveSub = async (id, body) => {
   await api(inProject(`/subscriptions/${encodeURIComponent(id)}`), body);
@@ -381,7 +390,7 @@ DO.limit = async (at, key) => {
 DO.use = async (use, id) => {
   const s = subscription(id);
   if (s.use === use) return;
-  if (use === 'off' && s.agents.length && !confirm(t('停用 {name}？{who}正在使用，停用后暂停运行，重新启用后继续。', { name: s.name, who: usersOf(s) }))) return;
+  if (use === 'off' && s.agents.length && !confirm(t('停用 {name}？{who}正在使用，停用后暂停运行，重新启用后继续。', { name: s.name, who: namesOf(s) }))) return;
   await saveSub(id, { use });
   toast(t('已保存'));
 };
@@ -404,8 +413,9 @@ DO['add-sub'] = async () => {
   const { id } = await api('/subscriptions', vendor === OTHER ? { command: command || ' ', name } : { vendor, name });
   Object.assign(newAccount, { name: '', command: '' });
   opened.add(`sub-${id}`);
+  adding = false;
   await Promise.all([refresh(), PAGES.subs.load()]);
-  toast(t('已添加，登录后可用'));
+  toast(t('已添加'));
   setTimeout(() => $(`#set-body [data-v="sub-${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' })); // it stands with the others of its kind, not at the end
 };
 
@@ -504,11 +514,11 @@ PAGES.general = {
     const next = s?.diskCommit && s.diskCommit !== s.commit ? s.diskCommit : '';
     const version = !s ? setting(t('版本'), '', t('正在读取…'))
       : s.draining ? setting(`${t('版本')} <code>${esc(s.commit)}</code>`, btn('restart', t('立即重启'), 'now'), t('等待 {n} 个 agent 完成当前步骤', { n: s.running }))
-        : setting(`${t('版本')} <code>${esc(s.commit ?? '')}</code>`, next ? btn('restart', t('更新并重启'), '', 'main') : btn('restart', t('重启')), next ? `${t('可更新到 {version}。', { version: `<code>${esc(next)}</code>` })}${t('等待当前步骤完成后重启，任务自动继续。')}` : t('已是最新版本。等待当前步骤完成后重启，任务自动继续。'));
+        : setting(`${t('版本')} <code>${esc(s.commit ?? '')}${next ? ` → ${esc(next)}` : ''}</code>`, next ? btn('restart', t('更新并重启'), '', 'main') : btn('restart', t('重启')));
     return heading(t('通用'))
       + setting(t('外观'), pickOne('theme', [['auto', t('跟随系统')], ['light', t('浅色')], ['dark', t('深色')]], theme(), t('外观')))
-      + setting(t('语言'), pickOne('language', Object.entries(LANGUAGES), LANG, t('语言')), t('仅影响此设备。团队使用的语言在创建项目时设置。'))
-      + setting(t('手机通知'), btn('test-push', t('发送测试通知')), t('有待确认事项时通知'))
+      + setting(t('语言'), pickOne('language', Object.entries(LANGUAGES), LANG, t('语言')))
+      + setting(t('手机通知'), btn('test-push', t('发送测试通知')))
       + version;
   },
 };

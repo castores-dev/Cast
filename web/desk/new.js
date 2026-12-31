@@ -11,7 +11,7 @@ PAGES.projects = {
   title: () => t('项目'),
   html() {
     if (setup) return setup.team?.member ? memberHtml(setup.team.member) : wizardHtml();
-    return heading(t('项目'), btn('new-project', t('新建或导入'), '', 'main')) + (projects.map((p) => `<div class="s-line who"><button type="button" data-do="open-project" data-v="${esc(p.id)}"><span class="t"><b><code>${esc(p.name)}</code></b></span><span>${projectLine(p)}</span><time>${p.id === project ? t('当前') : ''}</time></button></div>`).join('') || none(t('暂无项目。可以导入 Git 仓库或本机文件夹，也可以新建。')));
+    return heading(t('项目'), btn('new-project', t('新建或导入'), '', 'main')) + (projects.map((p) => `<div class="s-line who"><button type="button" data-do="open-project" data-v="${esc(p.id)}"><span class="t"><b><code>${esc(p.name)}</code></b></span><span>${projectLine(p)}</span><time>${p.id === project ? t('当前') : ''}</time></button></div>`).join('') || none(t('暂无项目')));
   },
 };
 DO['open-project'] = (id) => {
@@ -47,14 +47,9 @@ DO['step-back'] = () => {
 function whereHtml() {
   const { kind, where, error, busy, basics, folders } = setup;
   const hint = { repo: 'https://github.com/…', folder: '~/…', new: t('项目名称') }[kind];
-  const note = {
-    repo: () => t('私有仓库需要本机的 Git 已登录。'),
-    folder: () => t('批准后的改动直接写入此文件夹；有未提交的修改时不会覆盖。'),
-    new: () => t('将在 {folder} 中创建文件夹并初始化 Git。', { folder: `<code>${esc(basics.folder)}</code>` }),
-  }[kind]();
   const list = kind !== 'folder' || !folders ? '' : `<div class="s-dirs scroll">${folders.up ? `<button type="button" data-do="folder" data-v="${esc(folders.up)}"><code>..</code><span>${esc(folders.shown)}</span></button>` : ''}${folders.folders.map((f) => `<button type="button" data-do="${f.git ? 'take-folder' : 'folder'}" data-v="${esc(f.path)}" ${f.git ? pressed(where.folder === f.path) : ''}><code>${esc(f.name)}</code><span>${f.git ? 'Git' : ''}</span></button>`).join('') || (folders.up ? '' : none(t('没有子文件夹')))}</div>`;
-  return `<div class="s-form">${pickOne('source', SOURCES(), kind, t('来源'))}${input('where', where[kind], hint, t('位置'), 'maxlength="400" data-enter="look" autocapitalize="none" spellcheck="false"')}${list}
-    ${error ? `<p class="s-bad" role="alert">${esc(error)}</p>` : ''}<p>${note}</p><div class="s-end"><button type="button" class="btn main" data-do="look" data-v=""${busy ? ' disabled' : ''}>${busy ? t('正在读取…') : t('继续')}</button></div></div>`;
+  return `<div class="s-form">${pickOne('source', SOURCES(), kind, t('来源'))}<div class="s-mix">${kind === 'new' ? `<code>${esc(basics.folder)}/</code>` : ''}${input('where', where[kind], hint, t('位置'), 'maxlength="400" data-enter="look" autocapitalize="none" spellcheck="false"')}</div>${list}
+    ${error ? `<p class="s-bad" role="alert">${esc(error)}</p>` : ''}<div class="s-end"><button type="button" class="btn main" data-do="look" data-v=""${busy ? ' disabled' : ''}>${busy ? t('正在读取…') : t('继续')}</button></div></div>`;
 }
 const readFolders = async (at) => void (setup.folders = await api(`/folders?at=${encodeURIComponent(at)}`));
 DO.source = (kind) => {
@@ -101,15 +96,15 @@ async function waitForLook(mine) {
 function wishesHtml() {
   const { look: d, wishes: w, busy } = setup;
   const u = d.unseen ?? { files: 0, commits: 0 };
-  const seen = !d.done ? [esc(d.name), t('正在读取。大型项目需要几分钟，可以先填写下面的内容。')]
-    : d.isNew ? [esc(d.name), t('将创建 {folder}', { folder: `<code>${esc(d.to)}</code>` })]
+  const seen = !d.done ? [esc(d.name), t('正在读取…')]
+    : d.isNew ? [esc(d.name), `<code>${esc(d.to)}</code>`]
       : [esc(d.name), [t('{n} 个文件', { n: d.seen.files }), d.seen.languages.map(esc).join(COMMA), t('近 90 天 {n} 次提交', { n: d.seen.commits })].filter(Boolean).join(' · ')];
-  const hidden = !d.done ? '' : [u.files && t('{n} 个文件有未提交的改动，团队无法看到。', { n: u.files }), u.commits && t('{n} 个提交尚未推送，团队无法看到。', { n: u.commits })].filter(Boolean).join(' ');
-  return `<div class="s-seen" role="status"><b>${seen[0]}</b><span>${seen[1]}</span>${hidden ? `<p><strong>${hidden}</strong></p>` : ''}</div>
+  const hidden = !d.done ? '' : [u.files && t('{n} 个文件未提交', { n: u.files }), u.commits && t('{n} 个提交未推送', { n: u.commits })].filter(Boolean).join(COMMA);
+  return `<div class="s-seen" role="status"><b>${seen[0]}</b><span>${seen[1]}</span>${hidden ? `<p><strong>${t('团队无法看到：{what}', { what: hidden })}</strong></p>` : ''}</div>
     <div class="s-form"><label>${t('目标')}${area('wish-text:goal', w.goal, 3, t('例如：增加登录页，并适配手机'), t('目标'))}</label><label>${t('不能出错的部分')}${area('wish-text:careful', w.careful, 2, t('例如：付款、用户数据'), t('不能出错的部分'))}</label></div>
-    ${setting(t('速度'), pickOne('pace', PACES(), w.pace, t('速度')), { save: t('同时运行 1 个任务'), normal: t('同时运行最多 2 个任务'), fast: t('同时运行最多 3 个任务') }[w.pace])}
-    ${setting(t('团队使用的语言'), pickOne('speak', Object.entries(LANGUAGES), w.language, t('团队使用的语言')), t('用于汇报、任务和决策'))}
-    <div class="s-end">${busy ? `<p class="s-note" style="align-self:center">${t('正在分析，约需 10 秒，计入订阅用量。')}</p>` : ''}<button type="button" class="btn main" data-do="suggest" data-v=""${busy ? ' disabled' : ''}>${t('推荐团队')}</button></div>`;
+    ${setting(t('速度'), pickOne('pace', PACES(), w.pace, t('速度')))}
+    ${setting(t('团队使用的语言'), pickOne('speak', Object.entries(LANGUAGES), w.language, t('团队使用的语言')))}
+    <div class="s-end"><button type="button" class="btn main" data-do="suggest" data-v="" title="${t('约需 10 秒，计入订阅用量')}"${busy ? ' disabled' : ''}>${busy ? t('正在分析…') : t('推荐团队')}</button></div>`;
 }
 BIND['wish-text'] = (v, key) => (setup.wishes[key] = v);
 DO.pace = (v) => void (setup.wishes.pace = v);
@@ -137,19 +132,19 @@ DO.suggest = async () => {
 // ---- step 3: the team, and what comes with it ----
 function teamHtmlNew() {
   const { s, look: d, name, wishes, kits, basics, protect, team: all, busy } = setup;
-  const why = s.by === 'model' ? s.why : s.because === 'quota' ? t('用量已到上限，未生成推荐，已选择用量最低的团队。可直接使用或修改。') : t('无法生成推荐，请检查 CLI 登录和网络。已选择用量最低的团队，可直接使用或修改。');
+  const why = s.by === 'model' ? s.why : s.because === 'quota' ? t('用量已到上限，未生成推荐') : t('无法生成推荐，请检查 CLI 登录和网络');
   const kit = (id) => basics.kits.find((k) => k.id === id);
   const plain = (commands) => commands.map((c) => c.replace(/:\*$/, '')).join(COMMA);
   const free = basics.kits.filter((k) => !kits.includes(k.id));
-  const target = `<code>${esc(d.to)}</code>`;
+  const target = `<code>${esc(d.to)}${d.folder ? '' : ' main'}</code>`;
   return `<div class="s-form"><label>${t('项目名称')}${input('project-name', name, '', t('项目名称'), 'maxlength="60"')}</label></div>
-    <h2>${t('主 agent')}</h2>${setting(t('使用的订阅'), menu('main-runtime', standing(all.director.runtime).map((x) => [x.id, x.name]), all.director.runtime, t('主 agent 使用的订阅')), t('创建和调用 agent，管理上下文。可随时更换。'))}
-    <h2>${s.by === 'model' ? t('推荐的团队') : t('团队')}</h2><p class="s-note">${esc(why)}${s.grow ? ` ${esc(s.grow)}` : ''}</p>${rowsHtml()}${templatesHtml()}
-    ${wishes.careful.trim() ? `<h2>${t('不能出错的部分')}</h2>${protect.map((p) => setting(`<code>${esc(p)}</code>`, btn('unprotect', t('移除'), p, 'quiet'))).join('')}<p class="s-note" style="padding-top:6px">${protect.length ? t('改动这些文件时，发布确认中会标出。') : t('未识别到具体文件。填写的内容会写入团队规则。')}</p>` : ''}
-    <h2>${t('允许运行的命令')}</h2><p class="s-note">${t('用于检查改动，在本机以你的身份运行。其他命令不允许。')}</p>
-    ${kits.map((id) => setting(esc(kit(id).label), btn('kit-out', t('移除'), id, 'quiet'), `<code>${esc(plain(kit(id).commands))}</code>`)).join('') || none(t('未识别到测试命令。没有命令时，团队无法自行检查改动。'))}
+    ${setting(t('主 agent 使用的订阅'), menu('main-runtime', standing(all.director.runtime).map((x) => [x.id, x.name]), all.director.runtime, t('主 agent 使用的订阅')))}
+    <h2>${s.by === 'model' ? t('推荐的团队') : t('团队')}</h2><p class="s-note">${esc(why)}</p>${rowsHtml()}${templatesHtml()}
+    ${wishes.careful.trim() ? `<h2>${t('不能出错的部分')}</h2>${protect.map((p) => setting(`<code>${esc(p)}</code>`, btn('unprotect', t('移除'), p, 'quiet'))).join('')}${protect.length ? '' : none(t('未识别到具体文件，已写入团队规则'))}` : ''}
+    <h2>${t('允许在本机运行的命令')}</h2>
+    ${kits.map((id) => setting(esc(kit(id).label), btn('kit-out', t('移除'), id, 'quiet'), `<code>${esc(plain(kit(id).commands))}</code>`)).join('') || none(t('未识别到测试命令'))}
     ${free.length ? setting(t('添加命令'), menu('kit-in', free.map((k) => [k.id, k.label]), t('选择'), t('添加命令'))) : ''}
-    <h2>${t('发布')}</h2><p class="s-note">${d.folder ? t('写入 {folder}，每次都需要确认。', { folder: target }) : t('推送到 {repo} 的 main 分支，每次都需要确认。', { repo: target })}</p>
+    <h2>${t('发布')}</h2>${setting(t('每次确认后写入'), target)}
     <div class="s-end"><button type="button" class="btn main" data-do="create" data-v=""${busy ? ' disabled' : ''}>${busy ? t('正在创建…') : t('创建项目')}</button></div>`;
 }
 BIND['project-name'] = (v) => (setup.name = v);
