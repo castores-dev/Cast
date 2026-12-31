@@ -186,7 +186,7 @@ test('what nobody has read for a month is asked about once; the answer decides',
   assert.match(card.context, /40 天没有 agent 读过它/);
   await applyCeoAnswer(db, card, { answers: { Q1: { option: 'B' } } } as never);
   assert.equal((await caredFor(db))[0].why, null, 'kept');
-  await db.query(`UPDATE skills SET kept_at = now() - interval '31 days'; UPDATE decisions SET created_at = now() - interval '31 days'`);
+  await db.query(`UPDATE skills SET kept_at = now() - interval '31 days'; UPDATE decisions SET created_at = now() - interval '32 days'`);
   await askAboutSkills(db);
   const again = (await cards()).at(-1);
   assert.notEqual(again.id, card.id);
