@@ -563,7 +563,8 @@ header > .back { flex: 0 0 100%; margin-bottom: -6px; text-align: left; }
 .cans { display: flex; gap: 10px; color: var(--wire); }
 .cans .ic { width: 17px; height: 17px; }
 .cans .yes { color: var(--ink); }
-.s-row:has(.cans) > div:first-child { flex: 1 0 auto; }
+.s-row:has(.cans, .many) > div:first-child { flex: 1 0 auto; }
+.s-row > .many { flex: 0 1 auto; }
 .s-row .cans { flex: 0 1 auto; flex-wrap: wrap; gap: 6px 18px; color: var(--dim); }
 .s-row .cans span { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .s-row .cans .no { text-decoration: line-through; }
