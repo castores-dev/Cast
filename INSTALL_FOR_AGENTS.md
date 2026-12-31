@@ -1,0 +1,165 @@
+# Installing Castores: instructions for AI agents
+
+For a coding agent (Claude Code, Codex or any other) whose user asked it to install Castores. People can follow it too.
+
+Castores is a local coordinator for coding agents. It runs on the user's computer as one Node process with a PostgreSQL database in Docker, starts the official CLIs under the user's own subscriptions, and serves a dashboard on `127.0.0.1`. Source: https://github.com/castores-dev/castores (MIT).
+
+Talk to the user in their language. Say in one sentence what each step does. Run the commands yourself and hand over only the steps marked **user**.
+
+## Rules
+
+Ask the user before you:
+
+- install or start anything outside the Castores folder (Node, Git, Docker, Claude Code);
+- connect a project: the first report uses their subscription;
+- set up start at login, remote access or push notifications;
+- delete anything, above all the Docker volume.
+
+Leave to the user:
+
+- signing in to a vendor, and every key, password or token. Never ask for one in the chat;
+- answering decision cards and approving releases. Never call the API for either.
+
+Do not print `.env`: it holds the database password. Read single lines from it, for example `grep '^PORT=' .env`.
+
+Tell the user before you install: agents run under their user account with a list of allowed commands, not in a sandbox. Castores is for projects they trust.
+
+## 1. Check the computer
+
+macOS or Linux. Windows is untested.
+
+```bash
+node --version      # 24 or newer
+git --version
+docker info         # must succeed: installed and running
+claude --version    # Claude Code, required
+```
+
+| Missing | Fix |
+|---|---|
+| Node 24+ | https://nodejs.org, or the version manager that is there already (`nvm install 24`, `fnm install 24`, `brew install node`) |
+| Docker | macOS: Docker Desktop, https://docker.com. Linux: Docker Engine with the Compose plugin. **User:** open Docker Desktop once and accept its terms |
+| Claude Code | `npm install -g @anthropic-ai/claude-code` |
+
+## 2. Install
+
+Choose a folder with the user, for example their home or code folder. Do not install into another repository.
+
+```bash
+git clone https://github.com/castores-dev/castores.git
+cd castores
+npm install
+npm run setup
+```
+
+`npm run setup` writes `.env` with a random password and free ports, then checks the requirements. It is safe to repeat. Exit code 0: go on. Exit code 1: fix every line marked `✗`, then run it again.
+
+**User:** if `Signed in to Claude Code` is marked `✗`, ask them to run `claude auth login` in a terminal and finish the sign-in in the browser. A paid plan is needed.
+
+Codex is optional. It takes on work and reviews releases as a second vendor. If the user has a plan: `npm install -g @openai/codex`, then **user:** `codex login`.
+
+## 3. Start
+
+```bash
+npm run db:up
+mkdir -p logs
+```
+
+```bash
+nohup node src/supervisor.ts > logs/coordinator.log 2>&1 & echo $! > logs/coordinator.pid
+```
+
+The first `db:up` downloads the PostgreSQL image. The second block is `npm start` in the background, with its process id kept for stopping it. Run it as a line of its own: joined to another command with `&&`, the process id is the wrong one. Do not run `npm start` as a command that you wait for: it keeps running.
+
+Check that it answers:
+
+```bash
+PORT=$(grep '^PORT=' .env | cut -d= -f2)
+curl -s --retry 30 --retry-delay 1 --retry-connrefused "http://127.0.0.1:$PORT/api/system"
+```
+
+Ready when it returns JSON with `"supervised":true`. The dashboard is at `http://127.0.0.1:<PORT>/desk/`. Give the user this address, or open it for them (`open` on macOS, `xdg-open` on Linux).
+
+**Start at login** (macOS, ask first). Stop the copy in the background, then install the launch agent, which starts Castores at once:
+
+```bash
+kill "$(cat logs/coordinator.pid)" && sleep 5
+npm run autostart:mac:install
+```
+
+Linux has no script for this. Agents only run while the computer is awake.
+
+## 4. Connect a project
+
+Ask the user which project, and confirm that the first report may use their subscription. Requirements: a Git repository with at least one commit, main branch named `main`.
+
+On the dashboard: **Add project**, choose a Git address, a folder or a new project, check the proposed team, create it.
+
+Or in the terminal:
+
+```bash
+npm run new-project -- <name> <git-address-or-folder> [solo|standard|layered] [en|zh]
+```
+
+- `<name>`: letters, digits, `-` and `_`.
+- Team: `solo` has one member below the main agent and uses the least quota, `standard` three, `layered` six. It can be changed later under **Settings → Members**. Recommend `solo` for small projects.
+- Language: what the agents write in.
+- The output lists the commands that agents may run. If no test command was recognised, add it under `allowed_bash` in `projects/<name>.yaml`.
+- The output ends with `npm start`. Castores is running already: nothing to do, no restart.
+
+The main agent starts by itself within a minute, reads the project and writes a first report, which appears on the dashboard. While it works, `"running"` in `/api/system` is 1. It changes no code before the user makes a request.
+
+## 5. Hand over
+
+Tell the user, in a few lines:
+
+- the dashboard address;
+- how it works: type a request to the main agent, watch the tree, answer the decision cards;
+- that nothing reaches `main` without their approval;
+- that new projects stop at 80% of the 5-hour and 7-day limits, adjustable under **Settings → Subscriptions**;
+- where it is installed, and whether it starts at login.
+
+## Operating
+
+Run these in the Castores folder, with `PORT` set as in step 3.
+
+| Task | Command |
+|---|---|
+| Status | `curl -s http://127.0.0.1:$PORT/api/system` |
+| Log | `tail -n 50 logs/coordinator.log` |
+| Stop | `kill "$(cat logs/coordinator.pid)"`. With start at login: `npm run autostart:mac:remove` |
+| Start again | The command from step 3 |
+| Restart, waiting for running steps | `curl -s -X POST -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:$PORT/api/system/restart` |
+| Update | `git pull && npm install`, then restart |
+| Pause a project | `curl -s -X POST http://127.0.0.1:$PORT/api/projects/<name>/pause` |
+| Resume a project | `curl -s -X POST http://127.0.0.1:$PORT/api/projects/<name>/resume` |
+| Another account of a vendor | Dashboard: **Settings → Subscriptions → Add an account**. **User:** sign in with the command shown there |
+| Dashboard on the phone | Tailscale on both devices, `REMOTE_ACCESS=tailscale` in `.env`, restart. The dashboard has no login: every device in that Tailscale network can approve releases |
+| Push notifications | `NOTIFY` in `.env`, see `.env.example`. **User:** enters keys and tokens |
+
+A change in `.env` counts after a full stop and start.
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| `docker info` fails | Docker is not running. macOS: `open -a Docker`, wait up to a minute |
+| `set POSTGRES_PASSWORD in .env` | `.env` is missing: `npm run setup` |
+| Port in use | Another program took it after setup. Change `PORT`, or `DB_PORT` and the port in both database addresses, in `.env` |
+| `password authentication failed` | The Docker volume is from an earlier installation with another password. Use the old `.env`, or, only after the user agrees to lose that data, `docker compose down -v` |
+| `The main branch is called …` | Rename it with the user's consent: `git branch -m <old> main` |
+| `This repository does not open` | Git on this computer has no access. **User:** `gh auth login`, or set up an SSH key |
+| Agents do not start | `Signed in to Claude Code` in `npm run setup`, the limits under **Settings → Subscriptions**, and the log |
+
+## Uninstall
+
+Ask first, and name what is lost: tasks, decisions, shared memory and unmerged branches. The user's own repositories stay as they are.
+
+```bash
+npm run autostart:mac:remove      # if it starts at login; otherwise stop it as above
+docker compose down -v            # -v deletes the database; leave it out to keep the data
+```
+
+Then delete the `castores` folder. Additional accounts are signed in under `~/.castores`.
+
+More detail: [docs/guide.md](docs/guide.md).

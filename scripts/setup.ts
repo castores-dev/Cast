@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'cross-spawn';
 import { ROOT } from '../src/config.ts';
 import { say } from '../src/language.ts';
+import { agentEnv } from '../src/runtimes/env.ts';
 
 const free = (port: number) =>
   new Promise<boolean>((resolve) => {
@@ -31,7 +32,8 @@ if (existsSync(envFile)) {
   console.log(say(`Wrote .env (dashboard on port ${port}, database on port ${dbPort}).`, `已写好 .env（看板用 ${port} 端口，数据库用 ${dbPort} 端口）。`));
 }
 
-const works = (bin: string, ...args: string[]) => spawnSync(bin, args, { stdio: 'ignore', timeout: 30_000 }).status === 0;
+// asked the way the coordinator will: an agent that runs this has a sign-in of its own, which does not count
+const works = (bin: string, ...args: string[]) => spawnSync(bin, args, { stdio: 'ignore', timeout: 30_000, env: agentEnv() }).status === 0;
 const claude = process.env.CLAUDE_BIN ?? 'claude';
 const needed: [string, boolean, string][] = [
   ['Node 24+', Number(process.versions.node.split('.')[0]) >= 24, say('install it from https://nodejs.org', '到 https://nodejs.org 安装')],

@@ -32,7 +32,7 @@ Object.assign(EN, {
   '登录': 'Sign-in', '{cli} 未安装': '{cli} is not installed', '在终端运行一次并完成登录：': 'Run this once in a terminal and sign in:', '复制命令': 'Copy command', '已复制': 'Copied',
   '上限 {at}': 'Limit {at}', '不设上限': 'No limit', '已到上限，重置后继续': 'limit reached, continues after the reset', '保留 {rest}': '{rest} kept free', '用量上限': 'usage limit',
   '仅用于审查': 'Reviews only', '仅审查': 'Reviews only', '名称': 'Name', '用途': 'Use', '使用中的成员：{who}': 'Used by {who}', '暂无成员使用，可用于临时 agent 和审查': 'Used by no member. Available to one-off agents and reviews', '移除账号': 'Remove account', '{n} 名成员': 'Members: {n}',
-  '前两个启用的订阅显示在侧边栏。所有项目共用这些账号，用途和上限按项目设置。': 'The first two that are on show in the sidebar. All projects share these accounts; use and limits are set for each project.',
+  '前两个启用的订阅显示在侧边栏。所有项目共用这些账号，用途和上限按项目设置。': 'The first two subscriptions in use have a dial in the sidebar. All projects share these accounts; use and limits are set per project.',
   '添加账号': 'Add an account', '选择 CLI': 'Choose a CLI', '名称，例如：公司账号': 'Name, for example: Work', '添加后在终端登录一次即可使用。同一 CLI 可添加多个账号。': 'Sign in once in a terminal after adding it. One CLI can have several accounts.', '已添加，登录后可用': 'Added. Sign in to use it',
   '停用 {name}？{who}正在使用，停用后暂停运行，重新启用后继续。': 'Turn off {name}? These run on it and pause until it is on again: {who}.', '移除 {name}？登录信息仍保留在本机，但不再使用。': 'Remove {name}? Its sign-in stays on this computer but is no longer used.',
   // general

@@ -66,6 +66,7 @@ const Settings = (() => {
     body.shown = null;
     draw(true);
     body.scrollTop = 0;
+    $('[aria-current]', nav)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); // on a phone the pages are one long row
     $('[aria-expanded="true"][data-do="fold"]', body)?.scrollIntoView({ block: 'nearest' });
     body.focus({ preventScroll: true });
     load();

@@ -20,107 +20,29 @@
   Open source. Runs on your computer. No cloud, no account.
 </p>
 
-<h3 align="center"><a href="#install"><ins>Install Castores</ins></a></h3>
-
 <p align="center">
-  <img src="docs/images/team.jpg" width="880" alt="Castores dashboard with a director, three leads and an archivist" />
+  <img src="docs/images/desk.jpg" width="880" alt="Castores: the team with its progress on the left, the conversation with a decision in the middle, past decisions on the right" />
 </p>
-
-## Features
-
-<table>
-<tr>
-<td width="50%" valign="middle">
-
-### Agent Team
-
-A director turns requests into tasks. Leads plan and review. Workers write the code on their own branches. You talk to the director.
-
-[Architecture →](#architecture)
-
-</td>
-<td width="50%">
-<img src="docs/images/organization.jpg" alt="Team tree with a director, two leads and four group leads" />
-</td>
-</tr>
-<tr>
-<td width="50%" valign="middle">
-
-### Decision Cards
-
-Options, pros and cons, effort and a recommendation on one card. Pick an option, write your own answer, or send the card back for more detail.
-
-</td>
-<td width="50%">
-<img src="docs/images/decision.jpg" alt="Decision card with two options and a recommendation" />
-</td>
-</tr>
-<tr>
-<td width="50%" valign="middle">
-
-### Reviewed Releases
-
-Commits, changed files, test results and rollback plan on one card. With Codex connected, a second vendor reviews the code. Approve the card to move `main` to that exact commit.
-
-[Security →](#security)
-
-</td>
-<td width="50%">
-<img src="docs/images/release.jpg" alt="Release card with test results, commits and a review by Codex" />
-</td>
-</tr>
-<tr>
-<td width="50%" valign="middle">
-
-### Multiple Subscriptions
-
-Connect Claude Code and Codex, with several accounts per vendor. Cap usage per 5-hour and 7-day window, or reserve a plan for reviews.
-
-[Subscriptions →](#subscriptions)
-
-</td>
-<td width="50%">
-<img src="docs/images/subscriptions.jpg" alt="Subscription settings with usage limits" />
-</td>
-</tr>
-<tr>
-<td width="50%" valign="middle">
-
-### Project Import
-
-Add a Git URL, a local folder or an empty project. Claude proposes a team based on folder names, sizes and commit history. Edit it before you start.
-
-[Install →](#install)
-
-</td>
-<td width="50%">
-<img src="docs/images/new-project.jpg" alt="Proposed team for an imported project" />
-</td>
-</tr>
-</table>
-
-**Also included:**
-
-- **Ideas box:** Send requests with text, images or PDFs. The director answers, creates tasks or asks a question.
-- **Org editor:** Add, remove and reassign agents, up to four levels deep. Preview the effects before you apply them.
-- **Per-agent settings:** Choose subscription, model, effort and web access for each lead.
-- **Shared memory:** Project knowledge in a Git repository, curated by an archivist and kept within a token budget.
-- **Phone access:** Open the dashboard from your phone over [Tailscale](#remote-access).
-- **Push notifications:** Bark, ntfy or Telegram.
-- **Usage report:** Turns, cost at API prices and context size per agent over the last 7 days.
-- **Pause:** Stop the whole team after the current turns.
-- **English and Chinese:** For the dashboard and for the team.
-
-## Supported Agents
-
-| Agent | Director, leads, archivist | Workers | Release review |
-|---|:---:|:---:|:---:|
-| [Claude Code](https://code.claude.com) (required) | ✓ | ✓ | |
-| [Codex](https://developers.openai.com/codex) (optional) | | ✓ | ✓ |
 
 ## Install
 
-**Requirements:** macOS or Linux, [Node](https://nodejs.org) 24+, [Git](https://git-scm.com), [Docker](https://docker.com), and Claude Code signed in with a paid plan. The main branch of your project must be named `main`.
+Paste this into Claude Code, Codex or any other coding agent:
+
+```text
+Install Castores for me: https://github.com/castores-dev/castores
+Follow INSTALL_FOR_AGENTS.md in that repository.
+```
+
+It checks your computer, installs, starts the dashboard and connects your project.
+
+**AI agents:** read [INSTALL_FOR_AGENTS.md](INSTALL_FOR_AGENTS.md).
+
+<details>
+<summary>Install by hand</summary>
+
+<br />
+
+Requires macOS or Linux, [Node](https://nodejs.org) 24+, [Git](https://git-scm.com), [Docker](https://docker.com), and [Claude Code](https://code.claude.com) signed in with a paid plan.
 
 ```bash
 git clone https://github.com/castores-dev/castores.git
@@ -131,106 +53,104 @@ npm run db:up    # starts PostgreSQL in Docker
 npm start
 ```
 
-Open the printed address (default: http://127.0.0.1:7788) and add your first project. The director reads the repository and publishes a first report. No code changes until you make a request.
+Open http://127.0.0.1:7788/desk/ and add your first project.
 
-Agents follow the `CLAUDE.md` or `AGENTS.md` in your repository.
+</details>
 
-### Command line
+## Highlights
 
-Create a project with a ready-made team (`solo`, `standard` or `layered`):
+<table>
+<tr>
+<td width="50%" valign="middle">
 
-```bash
-npm run new-project -- my-app https://github.com/you/my-app.git standard
-```
+### One Conversation
 
-### Start at login (macOS)
+Send requests to the main agent, with text, images or PDFs. It splits the work and assigns the agents. The tree shows what each one is doing and how far it is.
 
-The computer must stay awake for agents to run.
+</td>
+<td width="50%">
+<img src="docs/images/team.jpg" alt="Tree of agents with portraits, current task and progress in per cent" />
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
 
-```bash
-npm run autostart:mac:install
-npm run autostart:mac:remove
-```
+### Shared Context Across Vendors
 
-### Update
+Agents of different vendors work on one project from the same curated memory. Each task carries its own acceptance criteria and context. Only the result comes back.
 
-```bash
-git pull
-npm install
-```
+[Architecture →](docs/guide.md#architecture)
 
-Then select **New version · restart gracefully** on the dashboard.
+</td>
+<td width="50%">
+<img src="docs/images/release.jpg" alt="Release with test results, commits and a review by Codex" />
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
 
-### Remote access
+### Decisions, Not Diffs
 
-Install [Tailscale](https://tailscale.com) on both devices and set `REMOTE_ACCESS=tailscale` in `.env`. The dashboard address is printed at startup.
+Options, trade-offs, effort and a recommendation in one place. Nothing reaches `main` without your approval. Every past decision stays searchable.
 
-> [!WARNING]
-> The dashboard has no login. Anyone in your Tailscale network can open it and approve releases.
+</td>
+<td width="50%">
+<img src="docs/images/decisions.jpg" alt="Past decisions in the conversation and in the searchable index" />
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
 
-For push notifications, set `NOTIFY` to `bark`, `ntfy` or `telegram`. See [.env.example](.env.example).
+### All Your Subscriptions
 
-## Security
+Several vendors, several accounts each, with the official CLIs and your own sign-in. Live usage, and a limit for each 5-hour and 7-day window.
 
-> [!WARNING]
-> Agents run under your user account with a command allowlist, without a sandbox. An allowed test command can execute any code in the project. Use Castores only with projects you trust.
+[Subscriptions →](docs/guide.md#subscriptions)
 
-- **Isolation:** Agents work in separate clones under `workspaces/`. Your checkout changes only if you connect a local folder and approve a release.
-- **Releases:** `git push` is denied for agents. The coordinator pushes `main` after your approval.
-- **Secrets:** Reading `.env` files is denied, and the coordinator's own variables are not passed to agents. Keep secrets out of the repository and `projects/*.yaml`.
-- **Commands:** The allowlist is `allowed_bash` in `projects/<name>.yaml`.
-- **Suggested teams:** The proposal uses file and folder names, sizes and commit counts. File contents are not read.
+</td>
+<td width="50%">
+<img src="docs/images/subscriptions.jpg" alt="Three subscriptions with usage and limits" />
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
 
-Report vulnerabilities through [SECURITY.md](SECURITY.md).
+### From Your Phone
 
-## Subscriptions
+The same page on your phone, over your own Tailscale network. Send a request, check the progress, answer a decision. Push notifications through Bark, ntfy or Telegram.
 
-- Castores runs the official, unmodified CLIs. You sign in with each vendor directly.
-- Castores does not read, store or forward credentials. Additional accounts use separate sign-in folders under `~/.castores`.
-- New projects stop at 80% of the 5-hour and 7-day limits. Change this in **Settings**.
-- Check the terms of your plan before you run agents around the clock. Do not connect plans that prohibit automated use.
+[Remote access →](docs/guide.md#remote-access)
 
-Castores is not affiliated with, endorsed by or supported by Anthropic or OpenAI.
+</td>
+<td width="50%" align="center">
+<img src="docs/images/phone.jpg" width="240" alt="A decision with three options on a phone" />
+</td>
+</tr>
+</table>
 
-## Architecture
+**Also included:**
 
-- **Coordinator:** A single Node process with its state in PostgreSQL. It serves the dashboard at `/` and agent tools over MCP at `/mcp`, local only.
-- **Turns:** Agents start when there is a message for them and exit after the turn. Long sessions restart from a handoff note.
-- **Work packages:** Each task goes down with acceptance criteria, selected context and open questions. Only the result comes back. Agents from different vendors can share a team.
-- **Branches:** One branch and worktree per lead, temporary branches for workers. Each level reviews before merging upward.
-- **Memory:** Decisions are stored verbatim. The archivist reviews submissions and compresses the rest.
+- **Team proposal:** A team that fits the project, based on its folders, sizes and commit history.
+- **Shared memory:** Project knowledge in a Git repository, reviewed by an archivist and kept within a token budget.
+- **Per-agent settings:** Subscription, model, effort and web access.
+- **Usage report:** Turns, cost at API prices and context size per agent.
+- **English and Chinese:** For the dashboard and for the team.
 
-| Path | Contents |
-|---|---|
-| `src/` | Coordinator |
-| `web/` | Dashboard |
-| `templates/` | Role prompts and ready-made teams |
-| `projects/<name>.yaml` | Team, rules, limits and allowed commands of a project |
-| `workspaces/<name>/` | Clones, worktrees, shared memory and logs |
+## Supported Agents
 
-## Limitations
+| Agent | Main agent and team | One-off tasks | Release review |
+|---|:---:|:---:|:---:|
+| [Claude Code](https://code.claude.com) (required) | ✓ | ✓ | |
+| [Codex](https://developers.openai.com/codex) (optional) | | ✓ | ✓ |
+| More CLIs | planned | planned | planned |
 
-Castores 0.1 is an early release, used daily on macOS with one production project.
+## Before You Start
 
-- Releases push to `main`. Pull requests are planned.
-- Codex is limited to workers and release reviews.
-- Work is not distributed by remaining quota.
-- Role prompts and tool responses are in Chinese. Agents write in the project language.
-- Linux is covered by automated tests only. Windows is untested.
-- No installer or desktop app.
+- Agents run under your user account with a command allowlist, without a sandbox. Use Castores with projects you trust. [Security →](docs/guide.md#security)
+- The dashboard has no login and listens on your computer only, unless you turn on remote access.
+- Castores 0.1 is an early release. [Limitations →](docs/guide.md#limitations)
+- Not affiliated with, endorsed by or supported by Anthropic or OpenAI.
 
-## Developing
+## More
 
-```bash
-npm run db:up
-npm test
-npm run typecheck
-```
-
-Tests use a mock agent runtime with real Git, PostgreSQL and MCP. They consume no quota. Dashboard strings are written in Chinese and translated in `web/i18n.js`.
-
-[Issues](https://github.com/castores-dev/castores/issues) and pull requests are welcome.
-
-## License
-
-Castores is free and open source under the [MIT License](LICENSE).
+[Guide](docs/guide.md) · [Security policy](SECURITY.md) · [Issues](https://github.com/castores-dev/castores/issues) · [Developing](docs/guide.md#developing) · [MIT License](LICENSE)

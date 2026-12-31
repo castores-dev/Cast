@@ -1,0 +1,118 @@
+# Castores 使用指南
+
+[README](../README.zh-CN.md) · [给 AI Agent 的安装说明](../INSTALL_FOR_AGENTS.md) · [English](guide.md)
+
+- [项目](#项目)
+- [运行](#运行)
+- [远程访问](#远程访问)
+- [安全](#安全)
+- [订阅](#订阅)
+- [架构](#架构)
+- [当前限制](#当前限制)
+- [开发](#开发)
+
+## 项目
+
+在看板中添加 Git 地址、本地文件夹或空项目。Claude 根据目录名称、大小和提交历史推荐团队，启动前可以修改。项目主分支须命名为 `main`。
+
+主 Agent 会阅读仓库并发布首份汇报。提交需求之前，不会改动代码。Agent 遵循仓库中的 `CLAUDE.md` 或 `AGENTS.md`。
+
+也可以在命令行中使用预设团队（`solo`、`standard` 或 `layered`）创建项目：
+
+```bash
+npm run new-project -- my-app https://github.com/you/my-app.git standard
+```
+
+团队、规则、额度和命令白名单保存在 `projects/<name>.yaml` 中，大部分可在**设置**中修改。
+
+## 运行
+
+看板地址为 http://127.0.0.1:7788/desk/ ，端口由 `.env` 中的 `PORT` 决定。旧版看板保留在 `/`。
+
+### 登录时启动（macOS）
+
+Agent 运行期间，电脑需保持唤醒。
+
+```bash
+npm run autostart:mac:install
+npm run autostart:mac:remove
+```
+
+### 更新
+
+```bash
+git pull
+npm install
+```
+
+然后选择**设置 → 通用 → 更新并重启**。运行中的 Agent 会先完成当前步骤。
+
+## 远程访问
+
+在两台设备上安装 [Tailscale](https://tailscale.com)，并在 `.env` 中设置 `REMOTE_ACCESS=tailscale`。启动时会输出地址，在末尾加上 `/desk/` 打开。
+
+> [!WARNING]
+> 看板没有登录验证。Tailscale 网络中的任何人都可以打开看板并批准上线。
+
+如需推送通知，将 `NOTIFY` 设为 `bark`、`ntfy` 或 `telegram`，详见 [.env.example](../.env.example)。
+
+## 安全
+
+> [!WARNING]
+> Agent 以你的系统用户身份运行，受命令白名单限制，没有沙箱隔离。获准的测试命令可以执行项目中的任意代码。请仅用于可信项目。
+
+- **隔离：** Agent 在 `workspaces/` 下的独立克隆中工作。只有接入本地文件夹并批准上线时，才会更新你的工作目录。
+- **上线：** 禁止 Agent 执行 `git push`。`main` 由协调器在批准后推送。
+- **密钥：** 禁止读取 `.env` 文件，协调器自身的环境变量不会传给 Agent。请勿将密钥写入仓库或 `projects/*.yaml`。
+- **命令：** 白名单为 `projects/<name>.yaml` 中的 `allowed_bash`。
+- **团队推荐：** 仅使用文件和目录名称、大小及提交次数，不读取文件内容。
+
+漏洞报告方式见 [SECURITY.md](../SECURITY.md)。
+
+## 订阅
+
+- Castores 调用各厂商未经修改的官方 CLI，由你直接向厂商登录。
+- 不读取、不存储、不转发登录凭据。附加账号使用 `~/.castores` 下的独立登录目录。
+- 新项目默认在 5 小时和 7 天额度达到 80% 时停止，可在**设置 → 订阅**中调整。
+- 全天候运行前，请查阅套餐条款。请勿接入禁止自动化使用的套餐。
+
+Castores 与 Anthropic、OpenAI 无隶属关系，也未获其认可或支持。
+
+## 架构
+
+- **协调器：** 单个 Node 进程，状态存储在 PostgreSQL 中。它提供看板，并通过 `/mcp` 以 MCP 提供 Agent 工具，后者仅限本机访问。
+- **轮次：** Agent 收到消息时启动，完成一轮后退出。会话过长时，从交接记录重新开始。
+- **任务包：** 任务连同验收标准、筛选过的上下文和待答问题一起下发，只回传结果。同一团队可以混用不同厂商的 Agent。
+- **分支：** 每位团队成员拥有独立的分支和 worktree，临时 Agent 使用临时分支。逐级审核后向上合并。
+- **记忆：** 决策原文保存。其余内容由档案员审核并压缩。
+
+| 路径 | 内容 |
+|---|---|
+| `src/` | 协调器 |
+| `web/desk/` | 看板 |
+| `web/` | 旧版看板 |
+| `templates/` | 角色提示词和预设团队 |
+| `projects/<name>.yaml` | 项目的团队、规则、额度和命令白名单 |
+| `workspaces/<name>/` | 克隆、worktree、共同记忆和日志 |
+
+## 当前限制
+
+Castores 0.1 是早期版本，目前在 macOS 上用于一个生产项目的日常开发。
+
+- 上线直接推送 `main`，计划支持 Pull Request。
+- Codex 仅用于临时任务和上线审查，更多 CLI 在计划中。
+- 暂不支持按剩余额度分配任务。
+- Linux 仅通过自动化测试验证，Windows 未经测试。
+- 暂无安装包和桌面应用。
+
+## 开发
+
+```bash
+npm run db:up
+npm test
+npm run typecheck
+```
+
+测试使用模拟 Agent，搭配真实的 Git、PostgreSQL 和 MCP，不消耗额度。看板文案以中文编写，英文翻译位于 `web/desk/words.js` 和 `web/i18n.js`。
+
+欢迎提交 [Issue](https://github.com/castores-dev/castores/issues) 和 Pull Request。
