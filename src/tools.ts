@@ -40,7 +40,6 @@ import {
   renderWorkerPrompt,
   spawnShape,
   updateWorker,
-  workerBranch,
   type WorkerSpec,
 } from './workers.ts';
 import { borrowed, ownWork, syncBranch, takeOver, trunkOf } from './org-code.ts';
@@ -984,8 +983,8 @@ function registerWorkerTools(db: Db, agent: Agent, tool: ToolFn): void {
         // base_branch: what its changes are compared with, too
         spec: { ...args, kind, write: kind === 'code', save_as: saveAs, route: way, ...(kind === 'review' && { author: agent.runtime }), base_branch: from || branch, prompt: renderWorkerPrompt(args, pack.text, workspaceNote) },
         taskId: args.task_id,
+        ...(branches && { branchOf: agent.name }),
       });
-      if (branches) await updateWorker(db, id, { branch: workerBranch(agent.name, id) });
       const warn = branches && !from && dirty ? '\n注意：你的工作区有未提交的改动，Worker 看不到它们（它从你最后一次提交开始）。' : '';
       const why = way.skipped.length ? `；${whyNot(way.skipped)}` : '';
       return ok(`已派出 Worker #${id}（${vendorOf(runtime)}，${KIND[kind]}，上下文 ${pack.text.length} 字${from ? `，从 ${from.slice(0, 8)} 开始` : ''}${why}），${way.waits ? '等额度恢复后开始' : '排队中'}。结果会发到你的收件箱。${warn}`);

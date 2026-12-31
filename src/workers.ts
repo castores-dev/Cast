@@ -263,6 +263,8 @@ export function resultMessage(w: Worker, r: WorkerResult): string {
 
 // ---- persistence ------------------------------------------------------------------
 
+// The scheduler may take a worker the moment its row is there, so the row has to say at once where it works: one
+// without a branch works in the lead's worktree. `branchOf` = the lead it gets a branch of its own from.
 export async function createWorker(
   db: Db,
   w: {
@@ -276,15 +278,17 @@ export async function createWorker(
     spec: object;
     taskId?: number | null;
     decisionId?: number | null;
+    branchOf?: string;
   },
 ): Promise<number> {
-  const { rows } = await db.query(
-    `INSERT INTO workers (project_id, lead_id, purpose, runtime, model, effort, title, spec, task_id, decision_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
-    [w.projectId, w.leadId, w.purpose, w.runtime, w.model, w.effort, w.title, w.spec, w.taskId ?? null, w.decisionId ?? null],
+  const id = Number((await db.query(`SELECT nextval(pg_get_serial_sequence('workers', 'id')) AS id`)).rows[0].id);
+  await db.query(
+    `INSERT INTO workers (id, project_id, lead_id, purpose, runtime, model, effort, title, spec, task_id, decision_id, branch)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+    [id, w.projectId, w.leadId, w.purpose, w.runtime, w.model, w.effort, w.title, w.spec, w.taskId ?? null, w.decisionId ?? null, w.branchOf ? workerBranch(w.branchOf, id) : null],
   );
   emitChange({ projectId: w.projectId, type: 'worker' });
-  return rows[0].id;
+  return id;
 }
 
 export async function getWorker(db: Db, id: number): Promise<Worker | undefined> {

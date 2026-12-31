@@ -576,6 +576,11 @@ test('a lead hands a worker a chosen context, gets back only what it asked for, 
   sh(p.worktree('web'), 'add', '.');
   sh(p.worktree('web'), ...gitIdentity, 'commit', '-m', 'web: big file');
 
+  // the scheduler may take a worker the moment its row is there: keep what the row said right then
+  await db.query(`CREATE TABLE born (id bigint, branch text);
+    CREATE FUNCTION note_born() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN INSERT INTO born VALUES (NEW.id, NEW.branch); RETURN NEW; END';
+    CREATE TRIGGER born AFTER INSERT ON workers FOR EACH ROW EXECUTE FUNCTION note_born()`);
+
   // 1. the lead spawns a writing worker with two exact lines of context and one question
   let spawned = '';
   fake.script('web', async (t) => {
@@ -619,6 +624,7 @@ test('a lead hands a worker a chosen context, gets back only what it asked for, 
     assert.doesNotMatch(workerPrompt, /x100 = 100/, 'nothing else of the file');
     assert.match(workerPrompt, /只改这一行/);
     assert.notEqual(workerCwd, p.worktree('web'), 'writes happen in the worker’s own worktree');
+    assert.deepEqual((await db.query('SELECT branch FROM born WHERE id = $1', [id])).rows, [{ branch: `coord/web-w${id}` }], 'it has its branch from the start');
 
     // the lead's message is compact: clipped summary, the answer, the files, no process
     assert.match(inbox, /答：没有/);
@@ -642,6 +648,7 @@ test('a lead hands a worker a chosen context, gets back only what it asked for, 
     assert.ok(!existsSync(workerCwd), 'the worker’s worktree is gone');
   } finally {
     await s.stop();
+    await db.query('DROP TRIGGER born ON workers; DROP FUNCTION note_born; DROP TABLE born');
   }
 });
 
