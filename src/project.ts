@@ -110,7 +110,8 @@ const orgSchema = z.object({
   // Subscriptions kept for the review before a deploy (e.g. a plan with little quota): no workers.
   review_only_runtimes: z.array(subscriptionId).default([]),
   // How the agents' context is looked after. task_files: every task has a file that Cast keeps (task-file.ts).
-  context: z.object({ task_files: z.boolean().default(true) }).default({ task_files: true }),
+  // tidy_logs: old logs are compressed and, once the CEO has said yes to it, deleted (old-logs.ts).
+  context: z.object({ task_files: z.boolean().default(true), tidy_logs: z.boolean().default(true) }).default({ task_files: true, tidy_logs: true }),
   protected_paths: z.array(z.string()).default([]),
   denied_paths: z.array(z.string()).default(['**/.env', '**/.env.*']),
   allowed_bash: z.array(z.string()).default([]),

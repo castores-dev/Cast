@@ -93,6 +93,8 @@ export type OpenCard = z.infer<typeof openCard>;
 
 // The action of a card that asks for a full compression of the memory (full-compression.ts).
 export const COMPRESS = 'compress-memory';
+// The one that asks whether old logs may be deleted (old-logs.ts).
+export const CLEAR_LOGS = 'clear-logs';
 
 // What the CEO (or the director) sends back.
 export const answerSchema = z.object({
@@ -237,8 +239,8 @@ export async function answerDecision(
   const ideas = await ideasWaitingOn(db, d.id);
   const follow = `\n想法 ${ideas.map((i) => `#${i}`).join('、')} 在等这张卡：定下怎么做后，用 triage_idea 更新它的状态。`;
   for (const to of recipients) {
-    // a compression card starts its own work: whoever raised it has nothing to do with a plain answer
-    const settled = d.action?.type === COMPRESS && a.answers?.Q1?.option !== undefined;
+    // such a card starts its own work: whoever raised it has nothing to do with a plain answer
+    const settled = [COMPRESS, CLEAR_LOGS].includes(d.action?.type) && a.answers?.Q1?.option !== undefined;
     const priority = to === raiser!.id && !settled ? 'urgent' : 'info';
     await sendMessage(db, { projectId: d.project_id, from: null, to, kind: 'answer', taskId: d.task_id, body: body + (ideas.length && agents.some((x) => x.id === to && x.role === 'director') ? follow : ''), priority });
   }

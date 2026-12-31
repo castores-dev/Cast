@@ -16,6 +16,7 @@ import { tendFullCompression } from './full-compression.ts';
 import { occupancy, occupancyLine, openReview, wholeReviewDue } from './memory-budget.ts';
 import { quizFor } from './memory-quiz.ts';
 import { push, remindOverdueDecisions, sentRecently, type Notifier } from './notify.ts';
+import { tidyLogs } from './old-logs.ts';
 import { accountFor, currentOrg, loadOrg, mayStart, paths, runtimeUse, type Org } from './project.ts';
 import { commitPicture } from './pictures.ts';
 import { portraitAfter, Portraits } from './portrait.ts';
@@ -137,6 +138,7 @@ export function workerPermissions(w: Worker, lead: Agent | null, org: Org): { al
 type Options = { tickMs?: number; checkMs?: number; mcpUrl: string; notifier?: Notifier | null };
 
 const REMINDER_CHECK_MS = 60_000;
+const TIDY_EVERY_MS = 24 * 3600_000;
 const ACCOUNTS_FOR_MS = 5000;
 const ACCOUNTS_AGAIN_MS = 10 * 60_000;
 // The API keeps a cached system prompt for an hour after its last use; some of that goes by before the first call.
@@ -171,6 +173,8 @@ export class Scheduler {
   private readonly probing = new Set<string>();
   private lastReminderCheck = 0;
   private naming = false;
+  private lastTidy = 0;
+  private tidying: Promise<void> | undefined;
   private readonly opts: Options;
   private readonly running = new Map<number, { projectId: string; main: boolean; abort: AbortController; done: Promise<void> }>();
   private readonly workerRuns = new Map<number, { projectId: string; leadId: number | null; reads: string | null; abort: AbortController; done: Promise<void> }>(); // reads: in whose worktree, if not its own
@@ -206,6 +210,7 @@ export class Scheduler {
     clearInterval(this.timer);
     this.portraits.dropAll();
     await this.ticking; // it may be about to start somebody
+    await this.tidying;
     const interrupted = [...this.running.keys()];
     for (const id of this.workerRuns.keys()) this.requeueOnAbort.add(id);
     for (const r of [...this.running.values(), ...this.workerRuns.values()]) r.abort.abort();
@@ -293,6 +298,10 @@ export class Scheduler {
         await this.remind();
         await this.wakeArchivists();
         void this.nameWork();
+        if (Date.now() - this.lastTidy > TIDY_EVERY_MS) {
+          this.lastTidy = Date.now();
+          this.tidying = this.tidy();
+        }
         // somebody may have signed in or out, or changed the plan: that decides who gets the work
         if (this.asked && Date.now() - this.asked.at > ACCOUNTS_AGAIN_MS) void this.accounts();
       }
@@ -358,6 +367,18 @@ export class Scheduler {
       console.error('[scheduler] no short names yet:', e?.message ?? e); // the page shows the beginning of the title
     } finally {
       this.naming = false;
+    }
+  }
+
+  // Old logs are compressed and, if the CEO has agreed, deleted.
+  private async tidy(): Promise<void> {
+    for (const p of await activeProjects(this.db).catch(() => [])) {
+      try {
+        const org = currentOrg(p.id);
+        if (org.context.tidy_logs) await tidyLogs(this.db, org, () => this.stopped || this.draining);
+      } catch (e) {
+        console.error(`[logs] could not tidy the logs of ${p.id}:`, e);
+      }
     }
   }
 

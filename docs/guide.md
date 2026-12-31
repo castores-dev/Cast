@@ -101,6 +101,7 @@ Cast is not affiliated with, endorsed by or supported by any of these vendors.
 - **Turns:** Agents start when there is a message for them and exit after the turn. Long sessions restart from a handoff note.
 - **Work packages:** Each task goes down with acceptance criteria, selected context and open questions. Only the result comes back. Agents from different vendors can share a team.
 - **Task files:** Every task has a file with its goal, where it stands and what the agent makes of it. Cast fills in commits, changed files, test results and what sub agents reported from Git and the logs; the agent writes only what cannot be found there. Turn it off with `context: { task_files: false }` in `projects/<name>.yaml`.
+- **Old logs:** The log of a turn is compressed 30 days after its tasks were finished and can still be read. After 180 days it is deleted, but not before you have agreed on a card that lists what goes; commits, test results and task files stay. Turn it off with `context: { tidy_logs: false }`.
 - **Branches:** One branch and worktree per team member, temporary branches for one-off agents. Each level reviews before merging upward.
 - **Memory:** Decisions are stored verbatim. The archivist reviews submissions and compresses the rest.
 
