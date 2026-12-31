@@ -396,7 +396,7 @@ td { font: 12.5px var(--mono); }
 .s-limit { display: grid; grid-template-columns: 70px minmax(0, 1fr) 88px 122px; gap: 0 14px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--line); }
 .s-limit output { font: 12.5px var(--mono); text-align: right; white-space: nowrap; }
 .s-limit time { font: 12px var(--text); color: var(--dim); text-align: right; white-space: nowrap; }
-.s-limit input { appearance: none; width: 100%; height: 24px; margin: 0; background: none; cursor: pointer; --to: calc(5px + (100% - 10px) * var(--at)); --is: calc(5px + (100% - 10px) * var(--u)); }
+.s-limit input { appearance: none; width: 100%; height: 24px; margin: 0; background: none; cursor: pointer; --to: calc(5px + (100% - 10px) * var(--at)); --is: min(5px + (100% - 10px) * var(--u), 1000px * var(--u)); /* nothing used: nothing lit */ }
 .s-limit input::-webkit-slider-runnable-track { height: 24px; background: linear-gradient(var(--ink) 0 0) 0 50% / var(--is) 4px no-repeat, linear-gradient(var(--wire) 0 0) 0 50% / var(--to) 4px no-repeat, linear-gradient(var(--line) 0 0) 0 50% / 100% 2px no-repeat; }
 .s-limit input::-webkit-slider-thumb { appearance: none; width: 10px; height: 20px; border-radius: 2px; background: var(--ink); border: 2px solid var(--bg); box-sizing: content-box; }
 .s-limit input::-moz-range-track { height: 4px; background: var(--wire); }

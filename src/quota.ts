@@ -54,6 +54,17 @@ export async function listQuota(db: Db): Promise<QuotaRow[]> {
   return (await db.query('SELECT * FROM runtime_quota ORDER BY runtime')).rows;
 }
 
+// What to show of a subscription's windows. The numbers only move while something runs, so one whose reset has
+// passed belongs to a window that is over: the next one starts at nothing. While the vendor still refuses, the
+// last number stands.
+export function sinceReset<Q extends QuotaRow>(q: Q, now = new Date()): Q {
+  const over = (resets: Date | null) => resets !== null && resets <= now;
+  const next = { ...q };
+  if (over(q.five_hour_resets_at)) Object.assign(next, { five_hour_util: q.limited ? q.five_hour_util : 0, five_hour_resets_at: null });
+  if (over(q.seven_day_resets_at)) Object.assign(next, { seven_day_util: q.limited ? q.seven_day_util : 0, seven_day_resets_at: null });
+  return next;
+}
+
 // Stores the latest usage numbers. A 'rejected' status marks the runtime as limited.
 export async function recordRateLimit(db: Db, runtime: string, info: RateLimitInfo): Promise<void> {
   const rejected = info.status === 'rejected';

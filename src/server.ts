@@ -15,7 +15,7 @@ import { notifierFromEnv, push } from './notify.ts';
 import { onlyOwnPages } from './origin.ts';
 import { occupancy } from './memory-budget.ts';
 import { loadMemory } from './memory.ts';
-import { getQuota, heldBy, listQuota } from './quota.ts';
+import { getQuota, heldBy, listQuota, sinceReset } from './quota.ts';
 import { usageReport } from './usage.ts';
 import { runningNow } from './progress.ts';
 import { condenseLog } from './runlog.ts';
@@ -182,7 +182,7 @@ export function createApp(
     for (const i of ideas) i.attachments = (files.get(i.id) ?? []).map(({ path: _p, ...a }) => a);
     res.json({
       project,
-      quota: (await listQuota(db)).filter((q) => accounts.some((s) => s.id === q.runtime)).map((q) => ({ ...q, held: heldBy(q, pauseLimits(org, q.runtime)), long_days: Math.round((q.raw?.longMinutes ?? 7 * 1440) / 1440) })),
+      quota: (await listQuota(db)).filter((q) => accounts.some((s) => s.id === q.runtime)).map((q) => ({ ...sinceReset(q), held: heldBy(q, pauseLimits(org, q.runtime)), long_days: Math.round((q.raw?.longMinutes ?? 7 * 1440) / 1440) })),
       workers: await listWorkers(db, id, 30),
       runtimes: toolsHere(),
       subscriptions: subscriptionsFor(org),

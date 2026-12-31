@@ -108,6 +108,8 @@ async function refreshSystem() {
   if (next.draining) refreshSystem.timer = setTimeout(refreshSystem, 3000);
   Settings.draw();
   if (back) onChange({ projectId: '*', type: 'task' });
+  // a subscription's window reset while the page was open: nothing else would tell
+  else if (state?.quota.some((q) => [q.five_hour_resets_at, q.seven_day_resets_at].some((at) => at && new Date(at) <= new Date()))) refresh().catch(() => {});
 }
 $('#update').addEventListener('click', () => Settings.show('general'));
 

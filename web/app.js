@@ -288,6 +288,8 @@ async function refreshSystem() {
   const version = `<span title="${t('版本，启动于 {time}', { time: fmtTime(system.startedAt) })}">${esc(system.commit)}</span>`;
   showSystem(update ? `<button type="button" class="btn primary" id="update">${t('有新版本 · 平滑重启')}</button><span>${version} → ${esc(system.diskCommit)}</span>` : version, { busy: update, ready: true });
   if (update) $('#update').onclick = () => restart(false);
+  // a subscription's window reset while the page was open: nothing else would tell
+  if (state?.quota.some((q) => [q.five_hour_resets_at, q.seven_day_resets_at].some((at) => at && new Date(at) <= new Date()))) refresh().catch(() => {});
 }
 $('#restart').addEventListener('click', () => restart(false));
 $('#test-push').addEventListener('click', async () => {
@@ -623,8 +625,8 @@ function renderQuota() {
       const colour = (kind) => (q.limited ? 'var(--red)' : q.held === kind ? 'var(--orange)' : 'var(--blue)');
       const all = []; // in words, for when there is no room to show it
       const gauge = (kind, name, util, reset) => {
-        const when = reset ? t('{time} 重置', { time: reset }) : t('暂无数据');
-        all.push(`${name} ${util == null ? '' : `${pct(util)} · `}${when}`);
+        const when = reset ? t('{time} 重置', { time: reset }) : util == null ? t('暂无数据') : '';
+        all.push(`${name} ${[util != null && pct(util), when].filter(Boolean).join(' · ')}`);
         return `<div class="ringed s ${kind}">${ring(util, colour(kind))}<div><strong>${name}</strong><span class="reset">${when}</span></div></div>`;
       };
       const rings = `

@@ -46,6 +46,20 @@ test('runs stop above the share kept for the CEO and when limited', async () => 
   assert.equal(heldBy(row({ five_hour_util: 0.92 }), limits, now), 'five_hour');
 });
 
+test('a window that has reset since the last run is shown as empty', async () => {
+  const { sinceReset } = await import('../src/quota.ts');
+  const now = new Date('2026-12-21T18:00:00Z');
+  const later = new Date('2026-12-21T20:00:00Z');
+  const earlier = new Date('2026-12-21T17:00:00Z');
+  const row = (o: object) =>
+    ({ limited: false, five_hour_util: 0.5, five_hour_resets_at: later, seven_day_util: 0.94, seven_day_resets_at: later, ...o }) as any;
+  assert.deepEqual(sinceReset(row({}), now), row({}), 'both still run');
+  assert.deepEqual(sinceReset(row({ five_hour_resets_at: earlier }), now), row({ five_hour_util: 0, five_hour_resets_at: null }), 'the week goes on');
+  assert.deepEqual(sinceReset(row({ seven_day_resets_at: now }), now), row({ seven_day_util: 0, seven_day_resets_at: null }), 'a new week');
+  assert.deepEqual(sinceReset(row({ five_hour_resets_at: null }), now), row({ five_hour_resets_at: null }), 'no time given: nothing is known to be over');
+  assert.deepEqual(sinceReset(row({ limited: true, five_hour_util: 1, five_hour_resets_at: earlier }), now), row({ limited: true, five_hour_util: 1, five_hour_resets_at: null }), 'still refused');
+});
+
 test("Claude's rate_limit_info is parsed", async () => {
   const info = parseClaudeRateLimit({
     status: 'allowed', resetsAt: 1797883200, rateLimitType: 'five_hour',
