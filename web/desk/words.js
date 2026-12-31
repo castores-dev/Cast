@@ -6,7 +6,7 @@ Object.assign(EN, {
   // the sidebar
   '全部项目': 'All projects', '已暂停': 'Paused', '{n} 项待确认': '{n} to confirm', '{n} 个 agent 运行中': 'Agents running: {n}', '运行中': 'Running', '待确认': 'To confirm', '{name} 已停用': '{name} is off', '{time} 继续': 'Continues {time}',
   '读取': 'Reading', '修改': 'Editing', '搜索': 'Searching', '查阅': 'Looking up', '与团队同步': 'Syncing with the team', '撰写说明': 'Writing', '使用': 'Use', '运行': 'Run',
-  '未安装': 'Not installed', '未登录': 'Not signed in', '已停用': 'Off', '已到上限': 'Limit reached', '未提供用量': 'No usage reported',
+  '未安装': 'Not installed', '未登录': 'Not signed in', '已停用': 'Off', '已到上限': 'Limit reached', '未提供用量': 'No usage reported', '无法启动': 'Does not start',
   '有新版本': 'New version', '正在重启…': 'Restarting…', '连接已断开，正在重新连接…': 'Connection lost. Reconnecting…',
   // the conversation
   '给 {name} 发送需求、想法、图片或文件': 'Send {name} a request, an idea, pictures or files', '发送需求或想法': 'A request or an idea', '发送': 'Send', '添加附件': 'Attach files',
@@ -32,7 +32,14 @@ Object.assign(EN, {
   '登录': 'Sign-in', '{cli} 未安装': '{cli} is not installed', '在终端运行一次并完成登录：': 'Run this once in a terminal and sign in:', '复制命令': 'Copy command', '已复制': 'Copied',
   '上限 {at}': 'Limit {at}', '不设上限': 'No limit', '已到上限，重置后继续': 'limit reached, continues after the reset', '保留 {rest}': '{rest} kept free', '用量上限': 'usage limit',
   '仅用于审查': 'Reviews only', '仅审查': 'Reviews only', '名称': 'Name', '用途': 'Use', '使用中的成员：{who}': 'Used by {who}', '暂无成员使用，可用于临时 agent 和审查': 'Used by no member. Available to one-off agents and reviews', '移除账号': 'Remove account', '{n} 名成员': 'Members: {n}',
-  '前两个启用的订阅显示在侧边栏。所有项目共用这些账号，用途和上限按项目设置。': 'The first two subscriptions in use have a dial in the sidebar. All projects share these accounts; use and limits are set per project.',
+  '任务交给最靠前、能完成它的订阅，拖动可调整顺序。用途和上限按项目设置。': 'Work goes to the first subscription from the top that can do it. Drag to change the order. Use and limits are set per project.',
+  '用量': 'Usage', '此 CLI 不提供用量。到达上限后，任务改由下一个订阅继续': 'This CLI does not report its usage. When it reaches its limit, the next subscription goes on with the work',
+  '调整 {name} 的顺序：第 {i} 位，共 {n} 位，按上下键移动': 'Move {name}: number {i} of {n}, use the up and down keys', '能力': 'Can do', '编码': 'Code', '审查': 'Reviews', '调研': 'Research', '联网搜索': 'Web search', '生图': 'Pictures',
+  '不支持：{kinds}': 'Not supported: {kinds}', '首次使用时识别：{kinds}': 'Found out on first use: {kinds}', '接入方式': 'Connection', '通过 ACP 通用协议接入，尚未用真实账号验证': 'Through the Agent Client Protocol. Not yet tried with a real account',
+  '{cli}（未安装）': '{cli} (not installed)', '其他 CLI': 'Another CLI', '启动命令': 'Command', '启动命令，例如：goose acp': 'Command, for example: goose acp', '支持 Agent Client Protocol（ACP）的 CLI 都可以添加，填写它启动 ACP 的命令。': 'Any CLI that speaks the Agent Client Protocol (ACP) can be added: enter the command that starts it as an ACP agent.',
+  // why a one-off agent runs where it does
+  '{name} 仅用于审查': '{name} does reviews only', '{name} 未登录': '{name} is not signed in', '{name} 不支持{kind}': '{name} does not support {kind}', '{name} 已到上限': '{name} has reached its limit', '{name} 是否支持{kind}尚未确认': '{name} may not support {kind}', '{name} 与作者同属一家': '{name} is with the author’s vendor',
+  '另有 {n} 个不可用': '{n} more not available', '{kind} · 按指定使用 {name}': '{kind} · {name}, as asked for', '{kind} · 按顺序选用 {name}': '{kind} · {name}, first in the order', '{kind} · 等待 {name} 的用量重置': '{kind} · waits for the reset of {name}',
   '添加账号': 'Add an account', '选择 CLI': 'Choose a CLI', '名称，例如：公司账号': 'Name, for example: Work', '添加后在终端登录一次即可使用。同一 CLI 可添加多个账号。': 'Sign in once in a terminal after adding it. One CLI can have several accounts.', '已添加，登录后可用': 'Added. Sign in to use it',
   '停用 {name}？{who}正在使用，停用后暂停运行，重新启用后继续。': 'Turn off {name}? These run on it and pause until it is on again: {who}.', '移除 {name}？登录信息仍保留在本机，但不再使用。': 'Remove {name}? Its sign-in stays on this computer but is no longer used.',
   // general

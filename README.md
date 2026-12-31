@@ -103,7 +103,7 @@ Options, trade-offs, effort and a recommendation in one place. Nothing reaches `
 
 ### All Your Subscriptions
 
-Several vendors, several accounts each, with the official CLIs and your own sign-in. Live usage, and a limit for each 5-hour and 7-day window.
+Several vendors, several accounts each, with the official CLIs and your own sign-in. Drag them into order: each task goes to the first one that can do it. Live usage, and a limit for each 5-hour and 7-day window.
 
 [Subscriptions →](docs/guide.md#subscriptions)
 

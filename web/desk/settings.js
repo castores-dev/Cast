@@ -47,7 +47,7 @@ const Settings = (() => {
     const focused = nav.contains(active) && active.dataset.page;
     const all = `<h2>${t('全部项目')}</h2>${PAGE_GROUPS[1].filter((id) => state || ALONE.includes(id)).map(navItem).join('')}`;
     if (setHtml(nav, state ? `<h2>${esc(here()?.name)}</h2>${PAGE_GROUPS[0].map(navItem).join('')}${all}` : all) && focused) $(`[data-page="${focused}"]`, nav).focus();
-    const key = inside && ['do', 'bind', 'limit'].filter((k) => active.dataset[k] !== undefined).map((k) => `[data-${k}="${CSS.escape(active.dataset[k])}"]${k === 'do' ? `[data-v="${CSS.escape(active.dataset.v)}"]` : ''}`)[0];
+    const key = inside && ['do', 'bind', 'limit', 'grip'].filter((k) => active.dataset[k] !== undefined).map((k) => `[data-${k}="${CSS.escape(active.dataset[k])}"]${k === 'do' ? `[data-v="${CSS.escape(active.dataset.v)}"]` : ''}`)[0];
     const [from, to] = [active?.selectionStart, active?.selectionEnd];
     if (!setHtml(body, PAGES[cur].html()) || !key) return;
     const again = $(key, body);
@@ -144,7 +144,7 @@ const Settings = (() => {
     if (e.target.dataset.leave) attempt(() => DO[e.target.dataset.leave](e.target.value, e.target.dataset.bind.split(':')[1]).then(() => draw()));
     else if (e.target.dataset.bind) setTimeout(() => body.contains(document.activeElement) || draw(), 150);
   });
-  return { show, close, draw, load, top: () => (body.scrollTop = 0), get open() { return !root.hidden; }, get page() { return cur; } };
+  return { show, close, draw, load, hold: (on) => (held = on), top: () => (body.scrollTop = 0), get open() { return !root.hidden; }, get page() { return cur; } };
 })();
 DO.menu = (name) => {
   openMenu = openMenu === name ? '' : name;
@@ -195,7 +195,7 @@ PAGES.tasks = {
         <dt>${t('说明')}</dt><dd>${esc(x.brief)}</dd><dt>${t('验收标准')}</dt><dd>${esc(x.acceptance)}</dd>${x.last_note ? `<dt>${t('最近进展')}</dt><dd>${esc(x.last_note)}</dd>` : ''}<dt>${t('更新时间')}</dt><dd>${when(x.updated_at)}</dd></dl>`);
     };
     const WORKER = { queued: t('排队中'), running: t('运行中'), done: t('已完成') };
-    const helper = (w) => folded(`worker-${w.id}`, `<span class="t"><b>${esc(w.title)}</b><small>${esc([subName(w.runtime), w.model, w.lead && titleOf(agentByName(w.lead))].filter(Boolean).join(' · '))}</small></span><span>${WORKER[w.status] ?? esc(w.status)}</span><time>${when(w.started_at ?? w.created_at)}</time>`, () => logs.html(`worker-${w.id}`));
+    const helper = (w) => folded(`worker-${w.id}`, `<span class="t"><b>${esc(w.title)}</b><small>${esc([subName(w.runtime), w.model, w.lead && titleOf(agentByName(w.lead))].filter(Boolean).join(' · '))}</small></span><span>${WORKER[w.status] ?? esc(w.status)}</span><time>${when(w.started_at ?? w.created_at)}</time>`, () => `${w.route ? `<p class="s-note">${esc(routeText(w))}</p>` : ''}${logs.html(`worker-${w.id}`)}`);
     return heading(t('任务'), pickOne('status', shown.map((st) => [st, `<span lang="en">${st}</span> <i>${count(st)}</i>`]), statusShown, t('状态')))
       + (list.map(row).join('') || none(t('暂无任务')))
       + (state.tasks.some(isOver) ? `<p class="s-note" style="padding-top:8px">${t('已结束的任务保留显示 2 天')}</p>` : '')
@@ -267,8 +267,9 @@ PAGES.stats = {
   },
 };
 
-// ---- the subscriptions: one list, however long; the first two in use have the dials in the sidebar ----
-const newAccount = { vendor: null, name: '' };
+// ---- the subscriptions: one list, however long, in the order they are used in; the first two have the dials in the sidebar ----
+const OTHER = 'other'; // a tool that is not on the list, by the command that starts it
+const newAccount = { vendor: null, name: '', command: '' };
 const names = {}; // what is being typed as the name of a subscription
 const vendorOf = (s) => state.runtimes[s.vendor];
 const usersOf = (s) => s.agents.map((title) => titleOf(state.agents.find((a) => a.title === title)) || word(title)).join(COMMA);
@@ -278,6 +279,7 @@ function connection(s) {
   if (!a || a.loggedIn) return '';
   const cli = esc(vendorOf(s).label);
   if (!a.installed) return setting(t('登录'), '', t('{cli} 未安装', { cli }));
+  if (a.trouble) return setting(t('登录'), '', `${t('无法启动')}<br><code>${esc(a.trouble)}</code>`);
   return setting(t('登录'), btn('copy-login', t('复制命令'), s.id), `${t('在终端运行一次并完成登录：')}<br><code>${esc(s.login)}</code>`);
 }
 DO['copy-login'] = async (id) => {
@@ -291,6 +293,31 @@ function limitHtml(s, w) {
 }
 // before the first use nothing is known of the windows: the usual two, so that a limit can be set at once
 const limitsOf = (s) => (windowsOf(s).length ? windowsOf(s) : [['five_hour', t('{n} 小时', { n: 5 })], ['seven_day', t('{n} 天', { n: 7 })]].map(([kind, name]) => ({ kind, name, used: null, reset: null, at: s.pauseAt[kind] })));
+// what each can do: found out by the coordinator, never set here
+const KINDS = { code: () => t('编码'), review: () => t('审查'), research: () => t('调研'), search: () => t('联网搜索'), image: () => t('生图') };
+function canHtml(s) {
+  const of = (yes) => Object.keys(KINDS).filter((k) => s.can?.[k] === yes).map((k) => KINDS[k]()).join(COMMA);
+  const note = [of(false) && t('不支持：{kinds}', { kinds: of(false) }), of(undefined) && t('首次使用时识别：{kinds}', { kinds: of(undefined) })].filter(Boolean).join(' · ');
+  return setting(t('能力'), `<span>${of(true)}</span>`, note);
+}
+// why a one-shot agent runs where it does
+const SKIPPED = {
+  off: (name) => t('{name} 已停用', { name }), 'reviews-only': (name) => t('{name} 仅用于审查', { name }), 'signed-out': (name) => t('{name} 未登录', { name }),
+  cannot: (name, kind) => t('{name} 不支持{kind}', { name, kind }), limit: (name) => t('{name} 已到上限', { name }), 'same-vendor': (name) => t('{name} 与作者同属一家', { name }),
+  unsure: (name, kind) => t('{name} 是否支持{kind}尚未确认', { name, kind }),
+};
+const MANY = 3;
+function routeText(w) {
+  const r = w.route;
+  if (!r) return '';
+  const kind = KINDS[r.kind]();
+  const name = subName(w.runtime);
+  if (r.asked) return t('{kind} · 按指定使用 {name}', { kind, name });
+  const why = r.skipped.filter((s) => s.id !== w.runtime).slice(0, MANY).map((s) => SKIPPED[s.why](subName(s.id), kind));
+  if (r.skipped.length > MANY) why.push(t('另有 {n} 个不可用', { n: r.skipped.length - MANY }));
+  const chosen = r.waits ? t('{kind} · 等待 {name} 的用量重置', { kind, name }) : t('{kind} · 按顺序选用 {name}', { kind, name });
+  return [chosen, why.join(COMMA)].filter(Boolean).join(' · ');
+}
 PAGES.subs = {
   title: () => t('订阅'),
   async load() {
@@ -302,30 +329,35 @@ PAGES.subs = {
   },
   html() {
     const top = topSubs();
-    const row = (s) => {
+    const row = (s, i, all) => {
       const key = `sub-${s.id}`;
       const plan = accounts?.[s.id]?.plan;
       const win = windowsOf(s);
-      const facts = [s.name === vendorOf(s).label ? '' : vendorOf(s).label, plan && plan[0].toUpperCase() + plan.slice(1), restingWhy(s) || (s.use === 'review' ? t('仅用于审查') : ''), win.map((w) => `${w.name} ${pct(w.used)}`).join(' · ') || t('未提供用量')].filter(Boolean).join(' · ');
+      const facts = [s.name === vendorOf(s).label ? '' : vendorOf(s).label, plan && plan[0].toUpperCase() + plan.slice(1), restingWhy(s) || (s.use === 'review' ? t('仅用于审查') : ''), win.map((w) => `${w.name} ${pct(w.used)}`).join(' · ') || (restingWhy(s) ? '' : t('未提供用量'))].filter(Boolean).join(' · ');
       const who = usersOf(s);
-      const uses = [['full', t('正常使用')], ...(s.agents.length || !s.reviews ? [] : [['review', t('仅审查')]]), ['off', t('停用')]]; // what agents run on cannot be kept for reviews
+      const uses = [['full', t('正常使用')], ...(s.agents.length ? [] : [['review', t('仅审查')]]), ['off', t('停用')]]; // what agents run on cannot be kept for reviews
       const inside = !opened.has(key) ? '' : `<div class="o-in">
         ${connection(s)}
         ${setting(t('名称'), `<input class="name" data-bind="sub-name:${esc(s.id)}" data-leave="rename" value="${esc(names[s.id] ?? s.name)}" placeholder="${esc(vendorOf(s).label)}" maxlength="24" aria-label="${t('名称')}" autocomplete="off" spellcheck="false">`)}
+        ${canHtml(s)}${vendorOf(s).untried ? setting(t('接入方式'), '', t('通过 ACP 通用协议接入，尚未用真实账号验证')) : ''}
         ${setting(t('用途'), pickOne(`use:${s.id}`, uses, s.use, t('用途')), who ? t('使用中的成员：{who}', { who: esc(who) }) : t('暂无成员使用，可用于临时 agent 和审查'))}
-        ${s.use === 'off' ? '' : limitsOf(s).map((w) => limitHtml(s, w)).join('')}
+        ${s.use === 'off' ? '' : vendorOf(s).command && !win.length ? setting(t('用量'), '', t('此 CLI 不提供用量。到达上限后，任务改由下一个订阅继续')) : limitsOf(s).map((w) => limitHtml(s, w)).join('')}
         ${s.extra ? `<div class="s-end">${btn('remove-sub', t('移除账号'), s.id)}</div>` : ''}</div>`;
-      return `<section class="o-row${top.includes(s) ? ' top' : ''}${restingWhy(s) ? ' off' : ''}"><button type="button" data-do="fold" data-v="${esc(key)}" aria-expanded="${opened.has(key)}"><span class="o-dial">${top.includes(s) ? dialSvg(win) : ''}</span><span><b>${esc(s.name)}</b><small>${esc(facts)}</small></span><span>${s.agents.length ? t('{n} 名成员', { n: s.agents.length }) : ''}</span></button>${inside}</section>`;
+      return `<section class="o-row${top.includes(s) ? ' top' : ''}${restingWhy(s) ? ' off' : ''}" data-id="${esc(s.id)}"${s.use === 'off' ? '' : ' data-on'}>${all.length > 1 ? `<button type="button" class="grip" data-grip="${esc(s.id)}" aria-label="${esc(t('调整 {name} 的顺序：第 {i} 位，共 {n} 位，按上下键移动', { name: s.name, i: i + 1, n: all.length }))}">${ic('grip')}</button>` : '<span></span>'}<button type="button" data-do="fold" data-v="${esc(key)}" aria-expanded="${opened.has(key)}"><span class="o-dial">${dialSvg(win)}</span><span><b>${esc(s.name)}</b><small>${esc(facts)}</small></span><span>${s.agents.length ? t('{n} 名成员', { n: s.agents.length }) : ''}</span></button>${inside}</section>`;
     };
-    const vendors = Object.entries(state.runtimes).map(([id, r]) => [id, r.label]);
+    const tools = Object.entries(state.runtimes).filter(([, r]) => r.offered !== false);
+    const vendors = tools.map(([id, r]) => [id, r.here === false ? t('{cli}（未安装）', { cli: r.label }) : r.label]);
+    if (tools.some(([, r]) => r.command)) vendors.push([OTHER, t('其他 CLI')]);
     newAccount.vendor ??= vendors[0][0];
-    return heading(t('订阅')) + `<p class="s-note up">${t('前两个启用的订阅显示在侧边栏。所有项目共用这些账号，用途和上限按项目设置。')}</p>`
-      + state.subscriptions.map(row).join('')
-      + `<h2>${t('添加账号')}</h2><div class="s-form"><div class="s-mix">${menu('vendor', vendors, newAccount.vendor, t('选择 CLI'))}${input('account-name', newAccount.name, t('名称，例如：公司账号'), t('名称'), 'maxlength="24" data-enter="add-sub"')}${btn('add-sub', t('添加'))}</div><p>${t('添加后在终端登录一次即可使用。同一 CLI 可添加多个账号。')}</p></div>`;
+    const other = newAccount.vendor === OTHER;
+    return heading(t('订阅')) + `<p class="s-note up">${t('任务交给最靠前、能完成它的订阅，拖动可调整顺序。用途和上限按项目设置。')}</p>`
+      + `<div id="subs-list">${state.subscriptions.map(row).join('')}</div>`
+      + `<h2>${t('添加账号')}</h2><div class="s-form"><div class="s-mix">${menu('vendor', vendors, newAccount.vendor, t('选择 CLI'))}${input('account-name', newAccount.name, t('名称，例如：公司账号'), t('名称'), 'maxlength="24" data-enter="add-sub"')}${btn('add-sub', t('添加'))}</div>${other ? input('command', newAccount.command, t('启动命令，例如：goose acp'), t('启动命令'), 'data-enter="add-sub"') : ''}${other ? `<p>${t('支持 Agent Client Protocol（ACP）的 CLI 都可以添加，填写它启动 ACP 的命令。')}</p>` : ''}<p>${t('添加后在终端登录一次即可使用。同一 CLI 可添加多个账号。')}</p></div>`;
   },
 };
 BIND['sub-name'] = (v, id) => (names[id] = v);
 BIND['account-name'] = (v) => (newAccount.name = v);
+BIND.command = (v) => (newAccount.command = v);
 BIND.limit = (slider) => {
   slider.value = Math.max(10, slider.value); // with less hardly anything would start
   const at = slider.value / 100;
@@ -368,13 +400,99 @@ DO['remove-sub'] = async (id) => {
 };
 DO.vendor = (id) => void (newAccount.vendor = id);
 DO['add-sub'] = async () => {
-  const { id } = await api('/subscriptions', { vendor: newAccount.vendor, name: newAccount.name });
-  newAccount.name = '';
+  const { vendor, name, command } = newAccount;
+  const { id } = await api('/subscriptions', vendor === OTHER ? { command: command || ' ', name } : { vendor, name });
+  Object.assign(newAccount, { name: '', command: '' });
   opened.add(`sub-${id}`);
   await Promise.all([refresh(), PAGES.subs.load()]);
   toast(t('已添加，登录后可用'));
   setTimeout(() => $(`#set-body [data-v="sub-${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' })); // it stands with the others of its kind, not at the end
 };
+
+// The order, by dragging a row at its grip or with the arrow keys: the others make way, and the two that then are the
+// first are marked at once. Nothing is drawn anew meanwhile.
+const order = (() => {
+  const body = $('#set-body');
+  const rows = () => [...$('#subs-list').children];
+  const mark = () => {
+    const first = rows().filter((r) => 'on' in r.dataset).slice(0, DIALS);
+    for (const r of rows()) r.classList.toggle('top', first.includes(r));
+  };
+  let saves = 0;
+  async function save() {
+    const ids = rows().map((r) => r.dataset.id);
+    if (ids.join() === state.subscriptions.map((s) => s.id).join()) return;
+    state.subscriptions = ids.map((id) => subscription(id));
+    body.shown = null;
+    Settings.draw(true);
+    renderDials();
+    const turn = ++saves;
+    try {
+      await api('/subscriptions/order', { ids });
+      if (turn === saves) toast(t('已保存'));
+    } finally {
+      if (turn === saves) await refresh(); // a later move is already on its way
+    }
+  }
+  body.addEventListener('pointerdown', (e) => {
+    const grip = e.target.closest('.grip');
+    if (!grip || e.button) return;
+    e.preventDefault();
+    grip.focus({ preventScroll: true });
+    grip.setPointerCapture(e.pointerId);
+    Settings.hold(true);
+    const row = grip.closest('.o-row');
+    row.classList.add('held');
+    let y = e.clientY;
+    let from = e.clientY + body.scrollTop; // where the pointer would be with the row in its place
+    const place = () => {
+      const by = () => y + body.scrollTop - from;
+      for (let next; (next = row.nextElementSibling) && by() > next.offsetHeight / 2; mark()) {
+        from += next.offsetHeight;
+        row.before(next);
+      }
+      for (let prev; (prev = row.previousElementSibling) && -by() > prev.offsetHeight / 2; mark()) {
+        from -= prev.offsetHeight;
+        row.after(prev);
+      }
+      row.style.transform = `translateY(${by()}px)`;
+    };
+    // near an edge the list goes on by itself: it can be long
+    const timer = setInterval(() => {
+      const { top, bottom } = body.getBoundingClientRect();
+      const step = y < top + 50 ? -10 : y > bottom - 50 ? 10 : 0;
+      if (step) {
+        body.scrollTop += step;
+        place();
+      }
+    }, 16);
+    const move = (m) => {
+      y = m.clientY;
+      place();
+    };
+    const end = () => {
+      clearInterval(timer);
+      grip.removeEventListener('pointermove', move);
+      row.classList.remove('held');
+      row.style.transform = '';
+      Settings.hold(false);
+      attempt(save);
+    };
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('lostpointercapture', end, { once: true });
+  });
+  body.addEventListener('keydown', (e) => {
+    const step = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+    const row = step && e.target.closest('.grip')?.closest('.o-row');
+    if (!row) return;
+    e.preventDefault();
+    // the neighbour moves, not the row: a row that is taken out loses the focus
+    if (step < 0) row.previousElementSibling && row.after(row.previousElementSibling);
+    else row.nextElementSibling && row.before(row.nextElementSibling);
+    mark();
+    attempt(save);
+  });
+})();
 
 // ---- general: how it looks, the language, notifications, the version ----
 let system = null;

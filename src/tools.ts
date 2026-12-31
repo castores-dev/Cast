@@ -25,7 +25,8 @@ import { loadMemory, publishMemory, readDraft, resolveRulesDraft, rulesDraft, se
 import { attachmentsFor } from './attachments.ts';
 import { condenseLog } from './runlog.ts';
 import { getQuota } from './quota.ts';
-import { RUNTIME_IDS } from './runtimes/catalog.ts';
+import { PICTURE } from './pictures.ts';
+import { KIND, reviewSettings, route, runSettings, whyNot, type Route } from './routing.ts';
 import type { Ask } from './runtimes/types.ts';
 import {
   buildContextPack,
@@ -33,6 +34,8 @@ import {
   getWorker,
   listWorkers,
   MAX_CONTEXT_CHARS,
+  NO_TOOL,
+  projectPath,
   removeWorktree,
   renderWorkerPrompt,
   spawnShape,
@@ -42,7 +45,7 @@ import {
 } from './workers.ts';
 import { borrowed, ownWork, syncBranch, takeOver, trunkOf } from './org-code.ts';
 import { cardReached, contactsOf, DIRECTOR, isNear, managerOf, reportsOf, titleOf } from './org-tree.ts';
-import { nameOf, vendorOf } from './subscriptions.ts';
+import { canDo, isSignedIn, listSubscriptions, nameOf, vendorOf } from './subscriptions.ts';
 import { accountFor, currentOrg, loadOrg, mayStart, paths, runtimeUse, type Org } from './project.ts';
 import { answersShape, questionsShape, renderPack, renderQuestions, taskPackShape } from './task-pack.ts';
 import {
@@ -915,49 +918,77 @@ function registerWorkerTools(db: Db, agent: Agent, tool: ToolFn): void {
 
   tool(
     'spawn_worker',
-    '派一个一次性 Worker（可以是 Claude 或 Codex），它跑完就消失。省 token 的关键：' +
+    '派一个一次性 Worker，它跑完就消失。用哪个订阅由协调器按任务类型（kind）和 CEO 排的订阅顺序来选。省 token 的关键：' +
       '① context 里只放它需要的文件和行范围、共同记忆的主题（memory）、你已经知道的要点（snippets），别让它自己满仓库找；' +
       '② return 里只问你真正需要知道的问题，摘要字数给小一点。结果会发到你的收件箱，你可以先结束本轮。',
     spawnShape,
     async (args) => {
       const org = loadOrg(project);
       const cfg = org.leads.find((l) => l.name === agent.name);
-      if (args.runtime && !(RUNTIME_IDS as string[]).includes(args.runtime)) return fail(`没有 ${args.runtime} 这种运行环境，可选：${RUNTIME_IDS.join('、')}`);
-      const runtime = accountFor(org, args.runtime ?? cfg?.worker.runtime ?? 'claude', 'work', agent.runtime);
-      const vendor = vendorOf(runtime);
-      const use = runtimeUse(org, runtime);
-      if (use !== 'full') {
-        const others = RUNTIME_IDS.filter((r) => runtimeUse(org, accountFor(org, r)) === 'full');
-        return fail(`${vendor} ${use === 'off' ? '目前停用了' : '只留给部署前的交叉审查'}（CEO 的设置），${others.length ? `请用 ${others.join(' 或 ')}` : '先不要派 Worker'}`);
+      const kind = args.kind ?? (args.write ? 'code' : 'research');
+      const branches = kind === 'code' || kind === 'image'; // what it makes is on a branch of its own
+      if (args.write !== undefined && args.write !== (kind === 'code') && kind !== 'image') return fail(`kind: ${kind} ${kind === 'code' ? '要改代码，write 不能是 false' : '不改代码，write 不能是 true'}`);
+      if (args.base && !branches) return fail('base 只用于 write: true。只读 Worker 在你的工作目录里工作：要看别的提交，在 brief 里写清用 git show / git diff 看哪个提交');
+      if (kind === 'search' && (args.context.files.length || args.context.memory.length)) return fail('联网搜索的 Worker 看不到项目，也不能带项目文件和共同记忆：把它需要知道的写进 brief 或 snippets');
+      if ((kind === 'image') !== (args.save_as !== undefined)) return fail(kind === 'image' ? '生图要写 save_as：图片放在项目里的哪个路径' : 'save_as 只用于 kind: image');
+      let saveAs: string | undefined;
+      if (args.save_as) {
+        const at = projectPath(worktree, args.save_as, org.denied_paths);
+        if ('error' in at) return fail(at.error);
+        if (!PICTURE.test(at.rel) || at.rel.split('/').includes('.git')) return fail('save_as 要以 .png、.jpg 或 .webp 结尾');
+        saveAs = at.rel;
       }
-      if (args.base && !args.write) return fail('base 只用于 write: true。只读 Worker 在你的工作目录里工作：要看别的提交，在 brief 里写清用 git show / git diff 看哪个提交');
+
+      let way: Route;
+      if (args.runtime) {
+        // the CEO has named a vendor
+        const vendors = [...new Set(listSubscriptions().map((s) => s.vendor))];
+        if (!vendors.includes(args.runtime)) return fail(`没有 ${args.runtime} 这种运行环境，可选：${vendors.join('、')}`);
+        const runtime = accountFor(org, args.runtime, 'work', agent.runtime);
+        const why = { off: 'off', review: 'reviews-only', full: null }[runtimeUse(org, runtime)] ?? (canDo(runtime, kind) === false ? 'cannot' : null);
+        if (why === 'cannot') return fail(`${args.runtime} 做不了「${KIND[kind]}」。去掉 runtime，由协调器来选`);
+        if (why) return fail(`${args.runtime} ${why === 'off' ? '目前停用了' : '只留给部署前的交叉审查'}（CEO 的设置）。去掉 runtime，由协调器来选`);
+        way = { kind, runtime, skipped: [], asked: true, ...(canDo(runtime, kind) === undefined && { trial: true }) };
+      } else {
+        way = await route(db, org, kind, kind === 'review' ? { author: agent.runtime } : {});
+      }
+      const { runtime } = way;
+      if (!runtime) {
+        return fail(`现在没有能做「${KIND[kind]}」的订阅：${whyNot(way.skipped)}。不要换别的办法凑合，先做不依赖它的工作，并用 send_message 告诉上级：需要 CEO 在 设置 → 订阅 里添加或启用一个能做这类任务的订阅`);
+      }
+
       const from = args.base ? await git(worktree, 'rev-parse', '--verify', '--quiet', `${args.base}^{commit}`).catch(() => '') : '';
       if (args.base && !from) return fail(`找不到提交 ${args.base}`);
       const topics = args.context.memory.length ? ((await loadMemory(project))?.topics ?? []) : [];
       const pack = await buildContextPack(worktree, args.context, org.denied_paths, topics, from ? (path) => fileAt(worktree, from, path) : undefined);
       if ('error' in pack) return fail(from ? `${pack.error}（在提交 ${from.slice(0, 8)} 里）` : pack.error);
       const dirty = (await git(worktree, 'status', '--porcelain').catch(() => '')).trim();
-      const workspaceNote = args.write
-        ? `你在一个独立的工作区里，分支从${from ? `提交 ${from.slice(0, 8)}` : `上级的 ${branch} 当前提交`}开出，要改的代码都在里面，不用再从别处搬。改完用 git add + git commit 提交（提交信息按项目规则），不要 push。`
-        : '只读任务：不要修改任何文件。';
+      const start = `分支从${from ? `提交 ${from.slice(0, 8)}` : `上级的 ${branch} 当前提交`}开出`;
+      const workspaceNote = {
+        code: `你在一个独立的工作区里，${start}，要改的代码都在里面，不用再从别处搬。改完用 git add + git commit 提交（提交信息按项目规则），不要 push。`,
+        image:
+          `你在一个独立的工作区里，${start}。用你自带的生图工具画出这一张图；要参考项目里的图片就先看它。画完就可以交付：协调器会取走图片、放到 ${saveAs} 并提交，你不用保存、复制或提交，也不要用代码或 SVG 来代替画图。` +
+          `如果你的工具只能把图片写成文件，就写到 $TMPDIR 这个目录里。你没有生图工具时，只回答 ${NO_TOOL}，别的都不要写。`,
+        search: '没有工作区：你只能搜索网页和读网页。',
+        review: '只读任务：不要修改任何文件。',
+        research: '只读任务：不要修改任何文件。',
+      }[kind];
       if (args.context.memory.length) await logEvent(db, project, agent.id, 'memory.read', { names: args.context.memory, for: 'worker' });
-      const sameVendor = cfg !== undefined && vendorOf(cfg.worker.runtime) === vendor;
       const id = await createWorker(db, {
         projectId: project,
         leadId: agent.id,
         purpose: 'task',
         runtime,
-        // the lead's worker defaults only apply to the vendor they were written for
-        model: args.model ?? (sameVendor ? cfg?.worker.model : undefined) ?? (vendor === 'claude' ? (cfg?.model ?? null) : null),
-        effort: args.effort ?? (sameVendor ? cfg?.worker.effort : undefined) ?? null,
+        ...runSettings(runtime, { ...args, asked: way.asked }, cfg),
         title: args.title,
-        // what its changes are compared with, too
-        spec: { ...args, base_branch: from || branch, prompt: renderWorkerPrompt(args, pack.text, workspaceNote) },
+        // base_branch: what its changes are compared with, too
+        spec: { ...args, kind, write: kind === 'code', save_as: saveAs, route: way, ...(kind === 'review' && { author: agent.runtime }), base_branch: from || branch, prompt: renderWorkerPrompt(args, pack.text, workspaceNote) },
         taskId: args.task_id,
       });
-      if (args.write) await updateWorker(db, id, { branch: workerBranch(agent.name, id) });
-      const warn = args.write && !from && dirty ? '\n注意：你的工作区有未提交的改动，Worker 看不到它们（它从你最后一次提交开始）。' : '';
-      return ok(`已派出 Worker #${id}（${vendor}，上下文 ${pack.text.length} 字${from ? `，从 ${from.slice(0, 8)} 开始` : ''}），排队中。结果会发到你的收件箱。${warn}`);
+      if (branches) await updateWorker(db, id, { branch: workerBranch(agent.name, id) });
+      const warn = branches && !from && dirty ? '\n注意：你的工作区有未提交的改动，Worker 看不到它们（它从你最后一次提交开始）。' : '';
+      const why = way.skipped.length ? `；${whyNot(way.skipped)}` : '';
+      return ok(`已派出 Worker #${id}（${vendorOf(runtime)}，${KIND[kind]}，上下文 ${pack.text.length} 字${from ? `，从 ${from.slice(0, 8)} 开始` : ''}${why}），${way.waits ? '等额度恢复后开始' : '排队中'}。结果会发到你的收件箱。${warn}`);
     },
   );
 
@@ -1044,12 +1075,16 @@ async function requestCrossReview(db: Db, agent: Agent, decisionId: number, sha:
   const org = loadOrg(agent.project_id);
   if (!org.review.enabled) return '';
   const words = wordsFor(org.language);
-  const runtime = accountFor(org, org.review.runtime, 'review');
-  if (runtimeUse(org, runtime) === 'off') {
-    return words(`\n\n**Review by another vendor:** none this time (${nameOf(runtime)} is switched off).`, `\n\n**交叉审查**：这次没有做（${nameOf(runtime)} 目前停用了）。`);
-  }
-  if (!mayStart(org, runtime, await getQuota(db, runtime), 'review')) {
-    return words(`\n\n**Review by another vendor:** none this time (not enough quota left at ${nameOf(runtime)}).`, `\n\n**交叉审查**：这次没有做（${nameOf(runtime)} 的额度不够了）。`);
+  // the subscription named in the org file if it can, else the first one that is with another vendor
+  const named = org.review.runtime ? accountFor(org, org.review.runtime, 'review') : null;
+  const way: Route = named && isSignedIn(named) !== false && mayStart(org, named, await getQuota(db, named), 'review')
+    ? { kind: 'review', runtime: named, skipped: [], asked: true }
+    : await route(db, org, 'review', { author: agent.runtime, onlyOthers: true });
+  const { runtime } = way;
+  if (!runtime || way.waits) {
+    const others = way.skipped.filter((s) => vendorOf(s.id) !== vendorOf(agent.runtime));
+    if (!others.length) return words('\n\n**Review by another vendor:** none this time (there is no subscription with another vendor).', '\n\n**交叉审查**：这次没有做（没有另一家的订阅）。');
+    return words(`\n\n**Review by another vendor:** none this time (${whyNot(others, 'en')}).`, `\n\n**交叉审查**：这次没有做（${whyNot(others)}）。`);
   }
   const p = paths(agent.project_id);
   let diff = await git(p.repo, 'diff', `origin/main...${sha}`).catch(() => '');
@@ -1063,17 +1098,17 @@ async function requestCrossReview(db: Db, agent: Agent, decisionId: number, sha:
     context: { files: [], memory: [], snippets: [] },
     return: { questions: ['可以部署吗？'], summary_chars: 400, include_changed_files: false },
     write: false,
-  };
-  const prompt = renderWorkerPrompt(spec as WorkerSpec, `### 改动（git diff origin/main...${sha.slice(0, 8)}）\n\`\`\`diff\n${diff}\n\`\`\``, '只读：工作区是被审查的那个提交。');
+    level: 'normal' as const,
+  } satisfies WorkerSpec;
+  const prompt = renderWorkerPrompt(spec, `### 改动（git diff origin/main...${sha.slice(0, 8)}）\n\`\`\`diff\n${diff}\n\`\`\``, '只读：工作区是被审查的那个提交。');
   await createWorker(db, {
     projectId: agent.project_id,
     leadId: null,
     purpose: 'review',
     runtime,
-    model: org.review.model ?? null,
-    effort: org.review.effort ?? null,
+    ...reviewSettings(org, runtime),
     title: spec.title,
-    spec: { ...spec, base_sha: sha, prompt },
+    spec: { ...spec, kind: 'review', base_sha: sha, prompt, route: way, author: agent.runtime },
     decisionId,
   });
   return reviewUnderWay(words, nameOf(runtime));

@@ -1,13 +1,12 @@
-import { execFile } from 'node:child_process';
-import { createWriteStream, existsSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { resolve as resolvePath } from 'node:path';
+import { createWriteStream, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { promisify } from 'node:util';
 import { spawn, spawnSync } from 'cross-spawn';
 import type { RateLimitInfo } from '../quota.ts';
-import { RUNTIMES } from './catalog.ts';
+import { specOf } from './catalog.ts';
 import { agentEnv, runCli } from './env.ts';
+import { commitPaths, historyOf } from './history.ts';
 import type { Account, ProbeResult, RunOutcome, RunRequest, Runtime } from './types.ts';
 
 // Drives the OpenAI Codex CLI headless (`codex exec --json`) on the user's ChatGPT login.
@@ -36,19 +35,25 @@ export function parseCodexRateLimits(answer: any): RateLimitInfo | null {
   return { status: rejected ? 'rejected' : 'allowed', resetsAt: (full[0] ?? fiveHour ?? sevenDay)?.resetsAt, fiveHour, sevenDay, raw: { plan: rl.planType, primary: rl.primary, secondary: rl.secondary, longMinutes: sevenDay?.minutes } };
 }
 
-// Asks codex for the account's usage windows. No model is called, so this costs nothing.
-export function readCodexLimits(bin: string, signIn: Record<string, string> = {}): Promise<RateLimitInfo | null> {
+const LIMITS = 'account/rateLimits/read'; // the account's usage windows
+const CAPABILITIES = 'modelProvider/capabilities/read'; // whether it offers web search and pictures
+
+// Asks codex's own server; the answers come in the order of `methods`, undefined for one it does not know.
+// No model is called, so this costs nothing.
+function askCodex(bin: string, signIn: Record<string, string>, methods: string[]): Promise<any[]> {
   return new Promise((resolve) => {
     const child = spawn(bin, ['app-server'], { env: agentEnv(signIn), stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
-    const finish = (info: RateLimitInfo | null) => {
+    const answers: any[] = methods.map(() => undefined);
+    const waiting = new Set(methods.keys());
+    const finish = () => {
       clearTimeout(timer);
       child.kill();
-      resolve(info);
+      resolve(answers);
     };
-    const timer = setTimeout(() => finish(null), 15_000);
+    const timer = setTimeout(finish, 15_000);
     const send = (msg: object) => child.stdin!.write(JSON.stringify(msg) + '\n');
-    child.on('error', () => finish(null));
-    child.on('close', () => finish(null));
+    child.on('error', finish);
+    child.on('close', finish);
     child.stdin!.on('error', () => undefined);
     createInterface({ input: child.stdout! }).on('line', (line) => {
       let msg: any;
@@ -59,24 +64,31 @@ export function readCodexLimits(bin: string, signIn: Record<string, string> = {}
       }
       if (msg.id === 1) {
         send({ method: 'initialized' });
-        send({ id: 2, method: 'account/rateLimits/read' });
+        methods.forEach((method, i) => send({ id: i + 2, method, params: {} }));
       }
-      if (msg.id === 2) finish(parseCodexRateLimits(msg.result));
+      if (!waiting.delete(msg.id - 2)) return;
+      answers[msg.id - 2] = msg.result;
+      if (!waiting.size) finish();
     });
     send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'castores', version: '0' } } });
   });
 }
+export const readCodexLimits = async (bin: string, signIn: Record<string, string> = {}): Promise<RateLimitInfo | null> =>
+  parseCodexRateLimits((await askCodex(bin, signIn, [LIMITS]))[0]);
 
 // What a run may touch. Codex's own read-only sandbox stops writing but lets a run read the whole
 // disk, our .env and its own login included (tried 2026-12-29). So: nothing but the system's files,
 // the installed tools, the worktree and the git data behind it; no network.
 const DENIED = ['**/.env', '**/.env.*'];
+// Single files of the clone can be opened for a commit in the macOS sandbox. Elsewhere that is untried, and work that
+// cannot be committed is lost: there codex reviews and answers, and leaves the code to others.
+const COMMITS = process.platform === 'darwin';
 const TOOLS = ['/opt/homebrew', '/usr/local', '/home/linuxbrew/.linuxbrew', '/Library/Developer/CommandLineTools'];
 
-export function codexPermissions(write: boolean, denied: string[], readable: string[]): string[] {
+export function codexPermissions(write: boolean, denied: string[], readable: string[], writable: string[] = [], kept: string[] = []): string[] {
   const toml = (o: Record<string, string>) => `{${Object.entries(o).map(([k, v]) => `${JSON.stringify(k)}=${v.startsWith('{') ? v : JSON.stringify(v)}`).join(',')}}`;
   const inside = Object.fromEntries([['.', write ? 'write' : 'read'], ...denied.map((p) => [p, 'deny'])]);
-  const filesystem = { ':minimal': 'read', ...Object.fromEntries(readable.map((p) => [p, 'read'])), ':workspace_roots': toml(inside) };
+  const filesystem = { ':minimal': 'read', ...Object.fromEntries([...readable.map((p) => [p, 'read']), ...writable.map((p) => [p, 'write']), ...kept.map((p) => [p, 'read'])]), ':workspace_roots': toml(inside) };
   return ['-c', 'default_permissions="coordinator"', '-c', `permissions.coordinator.filesystem=${toml(filesystem)}`];
 }
 
@@ -110,10 +122,11 @@ export class CodexRuntime implements Runtime {
 
   // One-shot and isolated: no saved session, none of the user's own config or connected apps (login
   // still comes from CODEX_HOME), no nested subagents; the final message can be held to a JSON schema.
-  private args(cwd: string, permissions: string[], model: string | null, effort: string | null, outputSchema?: string): string[] {
+  private args(cwd: string, permissions: string[], model: string | null, effort: string | null, outputSchema?: string, online = false): string[] {
     const args = ['exec', '--json', '--ephemeral', '--ignore-user-config', '--no-subagents', '--skip-git-repo-check', '-C', cwd];
     for (const f of ['apps', 'browser_use', 'computer_use']) args.push('--disable', f);
-    args.push('--web-search', 'disabled');
+    args.push('--web-search', online ? 'live' : 'disabled'); // done by the vendor: the commands of a run stay without a network
+    if (online) args.push('--disable', 'shell_tool'); // whoever reads web pages runs nothing
     args.push('-c', 'project_doc_fallback_filenames=["CLAUDE.md"]'); // the project's rules, which Claude Code loads by itself
     args.push(...permissions); // not together with --sandbox, which would win over them
     args.push('-c', 'approval_policy="never"'); // nobody is there to approve: never ask
@@ -127,12 +140,13 @@ export class CodexRuntime implements Runtime {
   async run(req: RunRequest): Promise<RunOutcome> {
     // codex has no "append to system prompt": role instructions lead the prompt
     const prompt = `${readFileSync(req.roleFile, 'utf8')}\n\n---\n\n${req.prompt}`;
-    // a worktree keeps its history in the clone it belongs to
-    const history = await promisify(execFile)('git', ['rev-parse', '--git-common-dir'], { cwd: req.cwd }).then((r) => [resolvePath(req.cwd, r.stdout.trim())], () => []);
-    const readable = [...TOOLS.filter((d) => existsSync(d)), ...history, ...(req.addDirs ?? [])];
-    const permissions = codexPermissions(req.permissionMode === 'acceptEdits', req.deniedPaths ?? DENIED, readable);
+    const write = req.permissionMode === 'acceptEdits';
+    const history = await historyOf(req.cwd);
+    const readable = [...TOOLS.filter((d) => existsSync(d)), ...(history ? [history.common] : []), ...(req.addDirs ?? [])];
+    const commits = write && COMMITS && history ? commitPaths(history) : { write: [], keep: [] };
+    const permissions = codexPermissions(write, req.deniedPaths ?? DENIED, readable, commits.write, commits.keep);
     const log = createWriteStream(req.logPath, { flags: 'a' });
-    const child = spawn(this.bin, this.args(req.cwd, permissions, req.model, req.effort, req.outputSchemaPath), {
+    const child = spawn(this.bin, this.args(req.cwd, permissions, req.model, req.effort, req.outputSchemaPath, req.kind === 'search'), {
       cwd: req.cwd,
       env: { ...agentEnv({ ...req.env, ...this.signIn }), GIT_CONFIG_GLOBAL: '/dev/null' }, // git gives up on a config it may not read
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -191,6 +205,7 @@ export class CodexRuntime implements Runtime {
       });
     });
     await ended;
+    if (req.kind === 'image' && out.sessionId) out.pictures = this.pictures(out.sessionId);
     const limits = await readCodexLimits(this.bin, this.signIn);
     if (limits) req.onRateLimit?.(limits);
     if (out.isError && limits?.status === 'rejected') out.limited = true;
@@ -198,15 +213,25 @@ export class CodexRuntime implements Runtime {
     return out;
   }
 
+  // What the run has drawn. Codex keeps it in its own directory, by the id of the run, out of the run's reach.
+  private pictures(thread: string): string[] {
+    const dir = join(this.signIn[specOf('codex').homeVar] ?? process.env.CODEX_HOME ?? join(homedir(), '.codex'), 'generated_images', thread);
+    if (!/^[\w-]+$/.test(thread) || !existsSync(dir)) return [];
+    const at = (f: string) => statSync(f).mtimeMs;
+    return readdirSync(dir).filter((f) => /\.(png|jpe?g|webp)$/i.test(f)).map((f) => join(dir, f)).sort((a, b) => at(a) - at(b));
+  }
+
   async account(): Promise<Account> {
-    const [login, info] = await Promise.all([runCli(this.bin, ['login', 'status'], this.signIn), readCodexLimits(this.bin, this.signIn)]);
-    return { installed: login.installed, loggedIn: login.ok, plan: (info?.raw as any)?.plan ?? null, info: info ?? undefined };
+    const [login, [limits, offers]] = await Promise.all([runCli(this.bin, ['login', 'status'], this.signIn), askCodex(this.bin, this.signIn, [LIMITS, CAPABILITIES])]);
+    const info = parseCodexRateLimits(limits);
+    const can = { code: COMMITS, review: true, research: true, search: offers?.webSearch, image: offers?.imageGeneration };
+    return { installed: login.installed, loggedIn: login.ok, plan: (info?.raw as any)?.plan ?? null, info: info ?? undefined, can };
   }
 
   async probe(): Promise<ProbeResult> {
     const info = (await readCodexLimits(this.bin, this.signIn)) ?? undefined;
     if (info?.status === 'rejected') return { ok: false, error: 'usage limit reached', info, resetAt: info.resetsAt ?? null };
-    const model = RUNTIMES.codex.probeModel || null;
+    const model = specOf('codex').probeModel || null;
     return new Promise((resolve) => {
       const child = spawn(this.bin, this.args(tmpdir(), codexPermissions(false, DENIED, []), model, null), { env: agentEnv(this.signIn), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
       child.stdin!.end('Reply with the single word ok.');

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { spawn, spawnSync } from 'cross-spawn';
 import type { RateLimitInfo } from '../quota.ts';
-import { RUNTIMES } from './catalog.ts';
+import { specOf } from './catalog.ts';
 import { CLAUDE_LIMIT_TEXT, claudeLimitResetAt, parseClaudeRateLimit } from './claude-limits.ts';
 import { agentEnv, runCli } from './env.ts';
 import type { Account, AskOutcome, AskRequest, ProbeResult, RunOutcome, RunRequest, Runtime } from './types.ts';
@@ -41,6 +41,7 @@ export class ClaudeCodeRuntime implements Runtime {
     for (const dir of req.addDirs ?? []) args.push('--add-dir', dir);
     if (req.autocompactTokens) args.push('--autocompact', String(req.autocompactTokens));
     if (req.sessionId) args.push('--resume', req.sessionId);
+    if (req.kind === 'search') args.push('--tools', 'WebSearch,WebFetch'); // nothing else is there, whatever a page says
 
     const log = createWriteStream(req.logPath, { flags: 'a' });
     const child = spawn(this.bin, args, { cwd: req.cwd, env: agentEnv({ ...req.env, ...this.signIn }), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
@@ -137,7 +138,7 @@ ${stderr}`;
     } catch {
       // an older CLI answers in words: its exit code has to do
     }
-    return { installed, loggedIn: status?.loggedIn ?? ok, plan: status?.subscriptionType ?? null };
+    return { installed, loggedIn: status?.loggedIn ?? ok, plan: status?.subscriptionType ?? null, can: { code: true, review: true, research: true, search: true, image: false } };
   }
 
   // A one-word call on the cheapest model with a minimal system prompt and no tools: when the
@@ -147,7 +148,7 @@ ${stderr}`;
     writeFileSync(mcp, '{"mcpServers":{}}');
     const args = [
       '-p', '--output-format', 'stream-json', '--verbose',
-      '--model', RUNTIMES.claude.probeModel, '--max-turns', '1',
+      '--model', specOf('claude').probeModel, '--max-turns', '1',
       '--mcp-config', mcp, '--strict-mcp-config',
       '--system-prompt', 'Reply with the single word ok.',
       '--permission-mode', 'dontAsk', '--permission-prompts', 'none',

@@ -33,8 +33,20 @@ function callOf(name: string, input: any): Step {
   return { kind: 'other', what: short(name) };
 }
 
-// One line of a log: Claude Code's stream-json or Codex's --json events. Nothing for a line that says neither.
+// One line of a log: updates of the Agent Client Protocol (acp.ts), Claude Code's stream-json or Codex's --json
+// events. Nothing for a line that says none of them.
+const ACP_KINDS: Record<string, StepKind> = { read: 'read', edit: 'edit', delete: 'edit', move: 'edit', search: 'search', execute: 'execute', fetch: 'fetch' };
+function readAcp(u: any): Partial<Now> {
+  if (u.sessionUpdate === 'agent_message') return { step: { kind: 'write', what: '' } };
+  if (u.sessionUpdate === 'plan') return { plan: planOf(u.entries, (x) => x.status === 'completed') };
+  if (!['tool_call', 'tool_call_update'].includes(u.sessionUpdate) || !(u.title || u.locations?.length || u.rawInput)) return {};
+  const kind = ACP_KINDS[u.kind] ?? 'other';
+  const path = u.locations?.at?.(-1)?.path;
+  const what = kind === 'execute' ? short(u.rawInput?.command ?? u.title) : ['read', 'edit'].includes(kind) && path ? fileName(path) : short(u.title ?? path);
+  return { step: { kind, what } };
+}
 function readEvent(ev: any): Partial<Now> {
+  if (ev?.type === 'acp') return readAcp(ev);
   if (ev?.type === 'assistant') {
     const out: Partial<Now> = {};
     for (const c of ev.message?.content ?? []) {

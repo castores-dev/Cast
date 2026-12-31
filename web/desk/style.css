@@ -309,7 +309,7 @@ input[type="file"] { position: absolute; width: 1px; height: 1px; opacity: 0; ov
 .s-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .s-row > div:first-child { flex: 1; }
 .s-row p, .s-note, .s-form p { color: var(--dim); font-size: 12.5px; overflow-wrap: anywhere; }
-.s-row > .pick, .s-row > .btn, .s-row > code { flex: none; }
+.s-row > .pick, .s-row > .btn, .s-row > code, .s-row > span { flex: none; }
 .s-row:has(.menu ul), .s-mix:has(.menu ul), .s-line:has(.menu ul) { align-items: flex-start; }
 .s-note .pc { display: inline-block; vertical-align: 3px; margin-left: 12px; }
 .s-note.up { padding-bottom: 10px; }
@@ -356,19 +356,24 @@ th:first-child { text-align: left; padding-left: 0; white-space: normal; }
 thead th { color: var(--dim); font-size: 12px; }
 td { font: 12.5px var(--mono); }
 
-.o-row { border-bottom: 1px solid var(--line); }
-.o-row > button { display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; gap: 0 12px; align-items: center; width: 100%; min-height: 58px; padding: 0 14px 0 8px; }
+.o-row { display: grid; grid-template-columns: 30px minmax(0, 1fr); border-bottom: 1px solid var(--line); background: var(--bg); }
+.o-row > button:not(.grip) { display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; gap: 0 12px; align-items: center; width: 100%; min-height: 58px; padding: 0 14px 0 0; }
+.grip { display: grid; place-items: center; color: var(--dim); cursor: grab; touch-action: none; }
+.grip:hover, .grip:focus-visible, .held .grip { color: var(--ink); }
+.grip .ic { stroke-width: 2.4; }
+.o-row.held { position: relative; z-index: 1; border-top: 1px solid var(--ink); border-color: var(--ink); margin-top: -1px; }
+.held .grip { cursor: grabbing; }
 .o-row.top { background: var(--soft); }
-.o-row.top:first-child { border-radius: 6px 6px 0 0; }
-.o-row.off > button { opacity: .6; }
+.o-row.off > button:not(.grip) { opacity: .6; }
 .o-row > button b { display: block; font-weight: 500; font-size: 13.5px; }
 .o-row > button:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .o-row > button small { display: block; font-size: 12px; color: var(--dim); }
 .o-row > button > span:last-child { color: var(--dim); font-size: 12px; white-space: nowrap; }
+.o-row:not(.top) .o-dial { visibility: hidden; }
 .o-dial svg { display: block; width: 44px; height: 38px; fill: none; stroke: var(--wire); stroke-width: 3; }
 .o-dial .lit { stroke: var(--ink); }
 .o-dial .long { stroke-width: 3.5; }
-.o-in { padding: 0 14px 14px 66px; }
+.o-in { grid-column: 1 / -1; padding: 0 14px 14px 88px; }
 .o-in .name { width: 230px !important; flex: none; }
 .s-limit { display: grid; grid-template-columns: 70px minmax(0, 1fr) 92px; gap: 0 14px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .s-limit output { grid-area: 1 / 3; text-align: right; white-space: nowrap; }

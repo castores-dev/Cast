@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 
 // A run log without the raw JSON noise: what the model said and which tools it called.
-// Understands Claude Code's stream-json and Codex's --json events.
+// Understands Claude Code's stream-json, Codex's --json events and the updates of the Agent Client Protocol.
 export function condenseLog(file: string | null | undefined): string[] {
   if (!file || !existsSync(file)) return [];
   const lines: string[] = [];
@@ -12,7 +12,11 @@ export function condenseLog(file: string | null | undefined): string[] {
     } catch {
       continue; // partial line at the end of a running log
     }
-    if (ev.type === 'assistant') {
+    if (ev.type === 'acp') {
+      if (ev.sessionUpdate === 'agent_message') lines.push(ev.text);
+      else if (ev.sessionUpdate === 'tool_call') lines.push(`→ ${ev.kind} ${String(ev.title ?? '')}${ev.rawInput ? ` ${JSON.stringify(ev.rawInput)}` : ''}`.slice(0, 320));
+      else if (ev.sessionUpdate === 'permission' && ev.answer?.outcome?.outcome === 'cancelled') lines.push(`[没有允许] ${ev.kind} ${ev.title ?? ''}`);
+    } else if (ev.type === 'assistant') {
       for (const c of ev.message?.content ?? []) {
         if (c.type === 'text') lines.push(c.text);
         if (c.type === 'tool_use') lines.push(`→ ${c.name} ${JSON.stringify(c.input).slice(0, 300)}`);

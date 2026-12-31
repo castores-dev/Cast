@@ -15,16 +15,21 @@ import { occupancy, occupancyLine, openReview, wholeReviewDue } from './memory-b
 import { quizFor } from './memory-quiz.ts';
 import { push, remindOverdueDecisions, sentRecently, type Notifier } from './notify.ts';
 import { accountFor, currentOrg, loadOrg, mayStart, paths, runtimeUse, type Org } from './project.ts';
-import { renderRole, renderSystem, renderWake, renderWorkerRole } from './prompts.ts';
+import { commitPicture } from './pictures.ts';
+import { renderRole, renderSearcherRole, renderSystem, renderWake, renderWorkerRole } from './prompts.ts';
 import { dueProbes, getQuota, markLimited, recordProbe, recordRateLimit, wakeWaitingAgents, type QuotaRow } from './quota.ts';
+import { KIND, reviewSettings, route, runSettings, whyNot, type Why } from './routing.ts';
+import { specOf } from './runtimes/catalog.ts';
 import type { Account, Ask, Runtime } from './runtimes/types.ts';
-import { listSubscriptions, nameOf, vendorOf } from './subscriptions.ts';
+import { learn, listSubscriptions, nameOf, noteAccount, noteSignedOut, vendorOf } from './subscriptions.ts';
 import { projectEnv } from './test-queue.ts';
 import {
   addDetachedWorktree,
   addWorkerWorktree,
   branchChanges,
   claimWorker,
+  kindOf,
+  NO_TOOL,
   parseWorkerResult,
   queuedWorkers,
   resultMessage,
@@ -106,6 +111,8 @@ export function permissionsFor(agent: Agent, org: Org): { allow: string[]; deny:
 // Permissions for a one-shot worker: like its lead's when it writes (minus subagents and
 // coordinator tools), read-only tools otherwise. Reviewers read only.
 export function workerPermissions(w: Worker, lead: Agent | null, org: Org): { allow: string[]; deny: string[] } {
+  // reads pages that anybody may have written: nothing else is within its reach
+  if (kindOf(w) === 'search') return { allow: ['WebSearch', 'WebFetch'], deny: ['Read', 'Glob', 'Grep', 'Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Task', 'Agent'] };
   const leadCfg = lead ? org.leads.find((l) => l.name === lead.name) : undefined;
   const deniedFiles = org.denied_paths.flatMap((p) => [`Read(${p})`, `Edit(${p})`, `Write(${p})`]);
   const gitRules = (cmds: string[]) => cmds.map((c) => `Bash(git ${c}:*)`);
@@ -122,9 +129,12 @@ type Options = { tickMs?: number; checkMs?: number; mcpUrl: string; notifier?: N
 
 const REMINDER_CHECK_MS = 60_000;
 const ACCOUNTS_FOR_MS = 5000;
+const ACCOUNTS_AGAIN_MS = 10 * 60_000;
 // The API keeps a cached system prompt for an hour after its last use; some of that goes by before the first call.
 const CACHE_MINUTES = 55;
 const ALERT_AFTER_ERRORS = 3;
+// Put before the task of a worker whose worktree is not as it was handed out: the run before was interrupted.
+const BEGUN = '（注意：这个任务已经有人做过一部分，中途停了，可能不是同一家的 agent。先用 git log、git status 和 git diff 看清工作区里已有的提交和改动，在它的基础上接着做，不要从头重来。）';
 const ALERT_EVERY_HOURS = 6;
 
 // Runtime, model and effort for an agent: the org file wins over the DB so edits apply on the next run.
@@ -235,6 +245,8 @@ export class Scheduler {
         this.lastReminderCheck = Date.now();
         await this.remind();
         await this.wakeArchivists();
+        // somebody may have signed in or out, or changed the plan: that decides who gets the work
+        if (this.asked && Date.now() - this.asked.at > ACCOUNTS_AGAIN_MS) void this.accounts();
       }
       const quota = new Map<string, QuotaRow | undefined>();
       for (const agent of this.draining ? [] : await wokenAgents(this.db)) {
@@ -298,12 +310,19 @@ export class Scheduler {
     if (!this.asked || Date.now() - this.asked.at > ACCOUNTS_FOR_MS) {
       const ask = async (id: string): Promise<[string, Account | null]> => {
         const account = (await this.runtimes(id).account?.().catch(() => null)) ?? null;
+        noteAccount(id, account);
         if (account?.info) await recordRateLimit(this.db, id, account.info);
         return [id, account];
       };
       this.asked = { at: Date.now(), answer: Promise.all(listSubscriptions().map((s) => ask(s.id))).then(Object.fromEntries) };
     }
     return this.asked.answer;
+  }
+
+  // After a run that failed: a missing sign-in reads differently with every vendor, so ask.
+  private async isSignedOut(id: string): Promise<boolean> {
+    const account = await this.runtimes(id).account?.().catch(() => null);
+    return Boolean(account && !(account.installed && account.loggedIn));
   }
 
   forgetAccounts(): void {
@@ -534,6 +553,10 @@ export class Scheduler {
     for (const w of await queuedWorkers(this.db)) {
       if (this.workerRuns.has(w.id)) continue;
       const org = loadOrg(w.project_id);
+      const lead = w.lead_id ? ((await getAgent(this.db, w.lead_id)) ?? null) : null;
+      const what = kindOf(w) === 'review' ? 'review' : 'work';
+      // the one it was meant for has been switched off or has run into its limit since: is there another?
+      if (!mayStart(org, w.runtime, await getQuota(this.db, w.runtime), what)) await this.moveOn(w, org, lead);
       if (w.purpose === 'review' && runtimeUse(org, w.runtime) === 'off') {
         // its card is waiting for the CEO: do not leave it at "under review" until the runtime is back on
         const error = wordsFor(org.language)(`${nameOf(w.runtime)} was switched off`, `${nameOf(w.runtime)} 停用了`);
@@ -541,10 +564,9 @@ export class Scheduler {
         await this.workerFinished(w, null, error);
         continue;
       }
-      const lead = w.lead_id ? ((await getAgent(this.db, w.lead_id)) ?? null) : null;
       const cap = lead ? (org.leads.find((l) => l.name === lead.name)?.max_workers ?? 2) : 2;
       if (runningFor(w.lead_id, w.project_id) >= cap) continue;
-      if (!mayStart(org, w.runtime, await getQuota(this.db, w.runtime), w.purpose === 'review' ? 'review' : 'work')) continue;
+      if (!mayStart(org, w.runtime, await getQuota(this.db, w.runtime), what)) continue;
       if (!(await claimWorker(this.db, w.id))) continue;
       const abort = new AbortController();
       const done = this.runWorker(w, lead, org, abort).finally(() => {
@@ -555,33 +577,64 @@ export class Scheduler {
     }
   }
 
+  // Gives a queued worker to the next subscription that can do it. False: there is none that could start now.
+  // With `why` the one it has been given to has turned out not to be able to.
+  private async moveOn(w: Worker, org: Org, lead: Agent | null, why?: Why): Promise<boolean> {
+    if (!w.spec.route || w.spec.route.asked && w.purpose === 'task') return false; // the CEO wanted this one
+    const kind = kindOf(w);
+    const tried = [...(w.spec.tried ?? []), ...(why ? [{ id: w.runtime, why }] : [])];
+    const way = await route(this.db, org, kind, { author: w.spec.author, onlyOthers: w.purpose === 'review', not: tried });
+    if (!way.runtime || way.waits || way.runtime === w.runtime) return false;
+    const from = w.runtime;
+    const settings = w.purpose === 'review' ? reviewSettings(org, way.runtime) : runSettings(way.runtime, w.spec, org.leads.find((l) => l.name === lead?.name));
+    Object.assign(w, { runtime: way.runtime, ...settings, spec: { ...w.spec, route: way, tried } });
+    await updateWorker(this.db, w.id, { runtime: w.runtime, model: w.model, effort: w.effort, spec: w.spec, status: 'queued' });
+    await logEvent(this.db, w.project_id, w.lead_id, 'worker.moved', { worker: w.id, from, to: w.runtime, why: way.skipped.find((s) => s.id === from)?.why ?? null });
+    if (w.purpose === 'review' && w.decision_id) {
+      const words = wordsFor(org.language);
+      await appendDecisionContext(this.db, w.decision_id, reviewUnderWay(words, nameOf(w.runtime)), reviewUnderWay(words, nameOf(from)));
+    }
+    return true;
+  }
+
   private async runWorker(w: Worker, lead: Agent | null, org: Org, abort: AbortController): Promise<void> {
     const p = paths(w.project_id);
     const name = w.purpose === 'review' ? 'reviewer' : 'worker';
     const logPath = join(p.runs, `w-${w.id}.jsonl`);
     const finalPath = join(p.runs, `w-${w.id}.final.txt`);
     const timeout = setTimeout(() => abort.abort(), org.limits.run_timeout_minutes * 60_000);
+    const kind = kindOf(w);
     try {
-      // where it works: its own branch (writes), the exact commit under review, or the lead's worktree (reads)
+      const dir = join(p.base, 'workers', `w-${w.id}`);
+      mkdirSync(dir, { recursive: true });
+      // where it works: its own branch (writes, draws), the exact commit under review, an empty directory (goes
+      // online), or the lead's worktree (reads)
       let cwd: string;
+      let prompt = w.spec.prompt!;
       if (w.purpose === 'review') {
         cwd = workerDir(p.base, w.id);
         if (!existsSync(cwd)) await addDetachedWorktree(p.repo, cwd, w.spec.base_sha!);
-      } else if (w.spec.write) {
+      } else if (w.branch) {
         cwd = workerDir(p.base, w.id);
-        if (!existsSync(cwd)) await addWorkerWorktree(p.repo, cwd, w.branch!, w.spec.base_branch!);
+        if (!existsSync(cwd)) await addWorkerWorktree(p.repo, cwd, w.branch, w.spec.base_branch!);
+        else if (kind === 'code') {
+          const { commits, uncommitted } = await branchChanges(p.repo, cwd, w.spec.base_branch!, w.branch);
+          if (commits.length || uncommitted.length) prompt = `${BEGUN}\n\n${prompt}`;
+        }
+      } else if (kind === 'search') {
+        cwd = join(dir, 'empty');
+        mkdirSync(cwd, { recursive: true });
       } else {
         cwd = p.worktree(lead!.name);
       }
       await updateWorker(this.db, w.id, { worktree: cwd, log_path: logPath });
 
-      const dir = join(p.base, 'workers', `w-${w.id}`);
-      mkdirSync(dir, { recursive: true });
       const roleFile = join(dir, 'role.md');
       const settingsPath = join(dir, 'settings.json');
       const mcpConfigPath = join(dir, 'mcp.json');
       const permissions = workerPermissions(w, lead, org);
-      writeFileSync(roleFile, renderWorkerRole(org, vendorOf(w.runtime) === 'claude' ? permissions : null)); // codex has its own sandbox
+      // the others have a sandbox, which says itself what it lets through
+      writeFileSync(roleFile, kind === 'search' ? renderSearcherRole(org) : renderWorkerRole(org, specOf(vendorOf(w.runtime)).bySettings ? permissions : null));
       writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers: {} }));
       const outputSchemaPath = join(dir, 'result.schema.json');
       writeFileSync(outputSchemaPath, JSON.stringify(WORKER_RESULT_JSON_SCHEMA));
@@ -589,9 +642,10 @@ export class Scheduler {
 
       const outcome = await this.runtimes(w.runtime).run({
         name,
+        kind,
         cwd,
-        env: projectEnv(org),
-        prompt: w.spec.prompt!,
+        env: kind === 'search' ? {} : projectEnv(org),
+        prompt,
         outputSchemaPath,
         roleFile,
         sessionId: null,
@@ -614,8 +668,10 @@ export class Scheduler {
       if (outcome.resultText) writeFileSync(finalPath, outcome.resultText, 'utf8');
 
       if (outcome.limited) {
-        // out of quota: back in the queue, same worktree, until the runtime is available again
+        // out of quota: on to the next subscription, else back in the queue until this one is available again;
+        // either goes on in the same worktree
         await markLimited(this.db, w.runtime, outcome.quotaResetAt ?? null);
+        if (await this.moveOn(w, org, lead)) return void (await updateWorker(this.db, w.id, costs));
         if (w.purpose === 'review') {
           // the CEO has the card in front of them: say so now rather than review it when it is long decided
           const error = wordsFor(currentOrg(w.project_id).language)(`the quota of ${nameOf(w.runtime)} is used up`, `${nameOf(w.runtime)} 的额度用完了`);
@@ -630,14 +686,36 @@ export class Scheduler {
         await updateWorker(this.db, w.id, { status: 'queued' }); // interrupted by a pause or restart: run again
         return;
       }
+      // it says so, or nothing came of trying
+      const nothing = kind === 'image' ? !outcome.pictures?.length : outcome.cannot;
+      const none = !outcome.isError && ((['image', 'search'].includes(kind) && !outcome.pictures?.length && outcome.resultText?.includes(NO_TOOL)) || (nothing && w.spec.route?.trial));
+      const signedOut = outcome.signedOut || (outcome.isError && !abort.signal.aborted && (await this.isSignedOut(w.runtime)));
+      if (signedOut || none) {
+        if (signedOut) noteSignedOut(w.runtime);
+        else learn(w.runtime, kind, false);
+        const why = signedOut ? 'signed-out' : 'cannot';
+        if (await this.moveOn(w, org, lead, why)) return void (await updateWorker(this.db, w.id, costs));
+        const tried = [...(w.spec.tried ?? []), { id: w.runtime, why } as const];
+        const error = wordsFor(org.language)(`no subscription could do this: ${whyNot(tried, 'en')}`, `没有订阅能做「${KIND[kind]}」：${whyNot(tried)}`);
+        await updateWorker(this.db, w.id, { status: 'failed', error, finished_at: new Date(), ...costs });
+        await this.workerFinished(w, null, error);
+        return;
+      }
       if (outcome.isError && !outcome.hitTurnLimit) {
         await updateWorker(this.db, w.id, { status: 'failed', error: outcome.error ?? 'error', finished_at: new Date(), ...costs });
         await this.workerFinished(w, null, outcome.error ?? 'error');
         return;
       }
+      if (w.spec.route?.trial) learn(w.runtime, kind, true);
       const result = parseWorkerResult(outcome.resultText, w.spec);
-      if (w.spec.write && w.purpose === 'task') {
-        const c = await branchChanges(p.repo, cwd, w.spec.base_branch!, w.branch!);
+      if (kind === 'image') {
+        const picture = outcome.pictures?.at(-1);
+        if (!picture) throw new Error(`没有画出图片：${result.summary}`);
+        const at = await commitPicture(cwd, picture, w.spec.save_as!, w.title);
+        Object.assign(result, { status: 'done', summary: `图片在 ${at}。${result.unparsed ? '' : result.summary}`, unparsed: undefined });
+      }
+      if (w.branch) {
+        const c = await branchChanges(p.repo, cwd, w.spec.base_branch!, w.branch);
         Object.assign(result, { changed_files: c.files, commits: c.commits, uncommitted: c.uncommitted });
       }
       await updateWorker(this.db, w.id, { status: 'done', result, finished_at: new Date(), ...costs });

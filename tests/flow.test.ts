@@ -964,7 +964,7 @@ test('settings page: a subscription that is switched off starts nothing, not eve
   await db.query(`UPDATE agents SET wake_requested_at = NULL, wake_reasons = '{}' WHERE project_id = 'demo'`);
   await post('/projects/demo/subscriptions/claude', { use: 'off', five_hour: 0.8 });
   assert.deepEqual(await of('claude'), {
-    ...{ id: 'claude', vendor: 'claude', name: 'Claude Code', named: false, extra: false, login: 'claude auth login', reviews: false },
+    ...{ id: 'claude', vendor: 'claude', name: 'Claude Code', named: false, extra: false, login: 'claude auth login', can: { code: true, review: true, research: true } },
     ...{ use: 'off', agents: ['总监', '看板主任', '档案员'], pauseAt: { five_hour: 0.8, seven_day: 0.95 } },
   });
   await post('/projects/demo/subscriptions/codex', { use: 'off' });

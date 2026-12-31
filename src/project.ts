@@ -6,17 +6,18 @@ import { z } from 'zod';
 import { config } from './config.ts';
 import type { Db } from './db/pool.ts';
 import { ensureClone } from './git.ts';
-import { RUNTIMES } from './runtimes/catalog.ts';
+import { specOf } from './runtimes/catalog.ts';
 import { ensureMemory } from './memory.ts';
 import { openBranch } from './org-code.ts';
 import { DIRECTOR, orgProblems, superiorsOf } from './org-tree.ts';
 import { canStart, type PauseLimits, type QuotaRow } from './quota.ts';
-import { isSubscriptionId, listSubscriptions, nameOf, vendorOf } from './subscriptions.ts';
+import { isSignedIn, isSubscriptionId, listSubscriptions, looksLikeId, nameOf, vendorOf } from './subscriptions.ts';
 import { keepLayout } from './yaml-layout.ts';
 import { disableAgentsExcept, getAgentByName, requestWake, upsertAgent, upsertProject, type Agent } from './store.ts';
 
 // A subscription's id: a vendor's runtime ('claude'), or a further account there ('claude-2', subscriptions.ts).
-const subscriptionId = z.string().refine(isSubscriptionId, 'not a runtime: claude, codex, or a further account like claude-2');
+// One that is no longer on this machine counts as switched off; it must not keep the file from loading.
+const subscriptionId = z.string().refine(looksLikeId, 'not a runtime: the id of a command line tool, or a further account like claude-2');
 
 // Which subscription runs an agent, on which model and with how much thinking.
 const runSettings = {
@@ -42,7 +43,8 @@ export const leadSchema = z.object({
   owns: z.array(z.string()).default([]),
   allow_network: z.boolean().default(false),
   max_workers: z.number().int().min(0).default(2), // one-shot workers this lead may run at once
-  // what spawn_worker uses when the lead does not say (model falls back to the lead's own)
+  // the model for one-shot workers that run on this vendor (falls back to the lead's own); which vendor does the work
+  // follows from the kind of work and the order of the subscriptions (routing.ts)
   worker: z.object({ ...runSettings }).default({ runtime: 'claude' }),
   allowed_bash: z.array(z.string()).default([]),
   notes: z.string().default(''),
@@ -97,10 +99,11 @@ const orgSchema = z.object({
       quiet_hours: z.tuple([z.number().int().min(0).max(23), z.number().int().min(0).max(23)]).default([23, 8]),
     })
     .default({ remind_after_minutes: 3, repeat_every_hours: 2, max_reminders: 3, quiet_hours: [23, 8] }),
-  // Before a deploy card reaches the CEO, an agent from another vendor reviews the diff.
+  // Before a deploy card reaches the CEO, an agent from another vendor reviews the diff: the subscription named
+  // here if it can, else the first one that is with another vendor.
   review: z
-    .object({ enabled: z.boolean().default(true), runtime: subscriptionId.default('codex'), model: z.string().optional(), effort: z.string().optional() })
-    .default({ enabled: true, runtime: 'codex' }),
+    .object({ enabled: z.boolean().default(true), runtime: subscriptionId.optional(), model: z.string().optional(), effort: z.string().optional() })
+    .default({ enabled: true }),
   // Subscriptions not to use at all for now (e.g. no subscription quota yet): no agents, no workers, no reviews.
   disabled_runtimes: z.array(subscriptionId).default([]),
   // Subscriptions kept for the review before a deploy (e.g. a plan with little quota): no workers.
@@ -157,13 +160,15 @@ export function runtimeUse(org: Org, runtime: string): RuntimeUse {
 }
 
 // Agents name a vendor, not an account: the work goes to `own` (the account of the one who asks) if it is
-// with that vendor, else to the vendor's first account that is on for it. With none on it stays as asked.
+// with that vendor, else to the vendor's first account that is on for it. One known to be signed out comes
+// last. With none on it stays as asked.
 export function accountFor(org: Org, runtime: string, what: 'work' | 'review' = 'work', own?: string): string {
   const vendor = vendorOf(runtime);
   const asked = runtime === vendor ? [] : [runtime]; // a certain account, from the org file
   const all = listSubscriptions().map((s) => s.id).filter((id) => vendorOf(id) === vendor);
   const on = (id: string) => [what, 'full'].includes(runtimeUse(org, id));
-  return [...asked, ...(own && vendorOf(own) === vendor ? [own] : []), ...all].find(on) ?? runtime;
+  const these = [...asked, ...(own && vendorOf(own) === vendor ? [own] : []), ...all].filter(on);
+  return these.find((id) => isSignedIn(id) !== false) ?? these[0] ?? runtime;
 }
 
 export function pauseLimits(org: Org, runtime: string): PauseLimits {
@@ -241,12 +246,11 @@ export function agentSettings(org: Org, name: string): AgentSettings {
 // Throws what is wrong with these run settings for the standing agent `name`.
 export function checkRunSettings(org: Org, name: string, s: AgentSettings): void {
   if (!isSubscriptionId(s.runtime)) throw new Error('没有这个订阅');
-  const vendor = vendorOf(s.runtime);
-  const rt = RUNTIMES[vendor];
+  const rt = specOf(vendorOf(s.runtime));
   // Proposal 001 A2: other vendors start out as workers and reviewers only.
   if (!rt.standing) throw new Error(`${rt.label} 目前只能当 Worker 和审查员，不能担任 ${name}`);
   if (runtimeUse(org, s.runtime) === 'review') throw new Error(`${nameOf(s.runtime)} 现在只做审查，先在设置里改成正常使用`);
-  if (s.effort && !(rt.efforts as readonly string[]).includes(s.effort))
+  if (s.effort && !rt.efforts.includes(s.effort))
     throw new Error(`${rt.label} 不支持思考强度 ${s.effort}`);
   if (s.model !== null && !/^[\w.:/-]{1,80}$/.test(s.model)) throw new Error('模型名不合法');
 }

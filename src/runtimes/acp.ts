@@ -1,0 +1,324 @@
+import type { ChildProcess } from 'node:child_process';
+import { copyFileSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { extname, join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { spawn } from 'cross-spawn';
+import { agentEnv } from './env.ts';
+import { historyOf } from './history.ts';
+import { NoProgram, programOf, which } from './program.ts';
+import { KEYCHAINS, SANDBOX_EXEC, seatbelt } from './seatbelt.ts';
+import type { Account, ProbeResult, RunOutcome, RunRequest, Runtime } from './types.ts';
+
+// Drives any command line tool that speaks the Agent Client Protocol (https://agentclientprotocol.com, version 1):
+// JSON-RPC, a message per line, over the standard input and output of the tool. One call = one one-shot agent.
+//
+// The protocol lets an agent ask before it does something, but does not make it: what a run may touch is up to
+// the tool. So the whole tool runs inside a fence of ours (seatbelt.ts), which only macOS has. Elsewhere none is
+// started. Each account has a home directory of its own, and the user signs in there: the tool never sees the
+// user's real one, and nothing a run does can change the settings the user has for the same tool.
+
+const DENIED = ['**/.env', '**/.env.*'];
+const ONLY_MAC = 'only on macOS for now: elsewhere nothing would keep this tool from reading your files';
+const SIGNED_OUT = -32000; // the protocol's code for "sign in first"
+const LIMITED = /usage.?limit|rate.?limit|too many requests|quota|out of credits|(no|insufficient|not enough).{0,20}credits|premium requests|\b(429|402)\b/i;
+// What the user's shell may hold for other programs. An API key would also win over the subscription and be billed by use.
+const NOT_FOR_IT = /(_KEY|_TOKEN|_SECRET|_PASSWORD|_CREDENTIALS)$|^XDG_/;
+const START_MS = 30_000;
+
+type May = { write: boolean; online: boolean; commands: boolean };
+type Update = { sessionUpdate: string; [k: string]: any };
+
+// The answer to "may I?". The fence holds whatever is said here; this keeps a run from wasting steps on what it
+// cannot do, and is what keeps it off the web, where the tool itself has to be let through to its vendor.
+export function answerTo(kind: string, options: { optionId: string; kind: string }[], may: May): object {
+  const no = (['edit', 'delete', 'move'].includes(kind) && !may.write) || (kind === 'fetch' && !may.online) || (kind === 'execute' && !may.commands);
+  const pick = (no ? ['reject_once', 'reject_always'] : ['allow_once', 'allow_always']).map((k) => options.find((o) => o.kind === k)).find(Boolean);
+  return { outcome: pick ? { outcome: 'selected', optionId: pick.optionId } : { outcome: 'cancelled' } };
+}
+
+export class AcpError extends Error {
+  code: number;
+  constructor(code: number, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+// The two ends of one conversation with a tool.
+class Line {
+  private next = 0;
+  private readonly waiting = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>();
+  private readonly child: ChildProcess;
+
+  constructor(child: ChildProcess, on: { update: (u: Update) => void; permission: (params: any) => object }) {
+    this.child = child;
+    child.stdin!.on('error', () => undefined);
+    createInterface({ input: child.stdout! }).on('line', (line) => {
+      let m: any;
+      try {
+        m = JSON.parse(line);
+      } catch {
+        return; // some print a greeting
+      }
+      if (m.method === 'session/update') on.update(m.params?.update ?? {});
+      else if (m.method === 'session/request_permission' && m.id !== undefined) this.send({ id: m.id, result: on.permission(m.params ?? {}) });
+      else if (m.method && m.id !== undefined) this.send({ id: m.id, error: { code: -32601, message: 'not offered' } });
+      else if (!m.method && this.waiting.has(m.id)) {
+        const { resolve, reject } = this.waiting.get(m.id)!;
+        this.waiting.delete(m.id);
+        if (m.error) reject(new AcpError(m.error.code, [m.error.message, typeof m.error.data === 'string' ? m.error.data : m.error.data && JSON.stringify(m.error.data)].filter(Boolean).join(': ')));
+        else resolve(m.result ?? {});
+      }
+    });
+  }
+  private send(m: object): void {
+    if (this.child.stdin!.writable) this.child.stdin!.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
+  }
+  tell(method: string, params: object): void {
+    this.send({ method, params });
+  }
+  ask(method: string, params: object, ms = 0): Promise<any> {
+    const id = this.next++;
+    return new Promise((resolve, reject) => {
+      const timer = ms ? setTimeout(() => (this.waiting.delete(id), reject(new Error(`no answer to ${method} within ${ms / 1000} seconds`))), ms) : undefined;
+      const done = <T>(f: (v: T) => void) => (v: T) => (clearTimeout(timer), f(v));
+      this.waiting.set(id, { resolve: done(resolve), reject: done(reject) });
+      this.send({ id, method, params });
+    });
+  }
+  hangUp(why: string): void {
+    for (const { reject } of this.waiting.values()) reject(new Error(why));
+    this.waiting.clear();
+  }
+}
+
+// What the fence means for the work, so that no step is wasted on finding out.
+const ABOUT = ({ write, online, commands }: May) =>
+  [
+    'You work in a sandbox. Nothing outside the workspace can be read; temporary files go to $TMPDIR.',
+    write ? 'You can commit to the branch that is checked out, and to no other.' : 'The workspace is read-only.',
+    online ? 'You may search and read the web, and do nothing else.' : 'You have no network, local servers included, and must not use web tools.',
+    commands ? '' : 'You cannot run commands.',
+    'Nobody can answer questions: decide yourself and say so in the result.',
+  ].filter(Boolean).join(' ');
+
+type Job = { cwd: string | null; may: May; signal: AbortSignal; env?: Record<string, string>; addDirs?: string[]; denied?: string[]; log?: (o: object) => void; pictures?: string };
+type Talk = { line: Line; session: any; heard: Heard; scratch: string };
+
+// What came in during a turn, put together.
+class Heard {
+  private readonly kinds = new Map<string, string>(); // tool call → its kind
+  private readonly job: Job;
+  private text = '';
+  private message: string | undefined;
+  readonly pictures: string[] = [];
+  final = ''; // the last message
+  online = false; // it has looked something up
+  strayed = false; // … although it may not
+  used = 0; // the largest context it reported
+  cost: number | undefined;
+
+  constructor(job: Job) {
+    this.job = job;
+  }
+  // chunks of a message are logged as one
+  flush(): void {
+    if (this.text.trim()) {
+      this.final = this.text;
+      this.job.log?.({ type: 'acp', sessionUpdate: 'agent_message', text: this.text });
+    }
+    this.text = '';
+  }
+  private keep(ext: string, write: (file: string) => void): void {
+    if (!this.job.pictures) return;
+    mkdirSync(this.job.pictures, { recursive: true });
+    const file = join(this.job.pictures, `${this.pictures.length + 1}${ext}`);
+    write(file);
+    this.pictures.push(file);
+  }
+  private picture(block: any): void {
+    if (block?.type !== 'image' || typeof block.data !== 'string') return;
+    this.keep(/jpe?g/.test(block.mimeType) ? '.jpg' : /webp/.test(block.mimeType) ? '.webp' : '.png', (file) => writeFileSync(file, Buffer.from(block.data, 'base64')));
+  }
+  // pictures that a tool has put into a file rather than into its answer
+  collect(dir: string): void {
+    const files = readdirSync(dir, { withFileTypes: true }).filter((f) => f.isFile() && /\.(png|jpe?g|webp)$/i.test(f.name));
+    for (const f of files) this.keep(extname(f.name).toLowerCase(), (file) => copyFileSync(join(dir, f.name), file));
+  }
+  kindOf(call: any): string {
+    const kind = call?.kind ?? this.kinds.get(call?.toolCallId) ?? 'other';
+    // a tool that is not said to go online, but is given an address
+    return kind === 'other' && /^https?:/.test(String(call?.rawInput?.url ?? '')) ? 'fetch' : kind;
+  }
+  take(u: Update): void {
+    if (u.sessionUpdate === 'agent_message_chunk') {
+      if (u.messageId && this.message && u.messageId !== this.message) this.flush();
+      this.message = u.messageId ?? this.message;
+      if (u.content?.type === 'text') this.text += u.content.text;
+      this.picture(u.content);
+      return;
+    }
+    if (u.sessionUpdate === 'agent_thought_chunk') return;
+    this.flush();
+    if (u.sessionUpdate === 'usage_update') {
+      this.used = Math.max(this.used, u.used ?? 0);
+      if (u.cost?.currency === 'USD') this.cost = u.cost.amount;
+      return;
+    }
+    if (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') {
+      const kind = this.kindOf(u);
+      this.kinds.set(u.toolCallId, kind);
+      if (u.status === 'completed') {
+        // a run that may go online has nothing else to look at
+        if (this.job.may.online) this.online ||= ['fetch', 'search', 'other'].includes(kind);
+        else this.strayed ||= kind === 'fetch';
+      }
+      for (const c of u.content ?? []) this.picture(c.content);
+      const { content: _c, rawOutput: _o, ...short } = u; // what a tool returned can be megabytes
+      this.job.log?.({ type: 'acp', ...short, kind });
+      return;
+    }
+    if (u.sessionUpdate === 'plan') this.job.log?.({ type: 'acp', ...u });
+  }
+}
+
+export class AcpRuntime implements Runtime {
+  private readonly command: readonly string[];
+  private readonly home: string;
+
+  constructor(command: readonly string[], home: string) {
+    this.command = command;
+    this.home = home;
+  }
+
+  // Starts the tool in its fence, opens a session, and leaves nothing behind but the account's home directory.
+  private async open<T>(job: Job, what: (t: Talk) => Promise<T>): Promise<T> {
+    if (process.platform !== 'darwin') throw new Error(ONLY_MAC);
+    // two directories: what a run may write to, and the program it runs on, which it may not
+    const [scratch, own] = ['castores-run-', 'castores-cli-'].map((n) => realpathSync(mkdtempSync(join(tmpdir(), n))));
+    let child: ChildProcess | undefined;
+    const kill = () => {
+      try {
+        process.kill(-child!.pid!, 'SIGTERM'); // with everything it has started
+      } catch {
+        // gone already
+      }
+    };
+    try {
+      const program = programOf(this.command[0], own);
+      const cwd = realpathSync(job.cwd ?? scratch);
+      if (program.pack && `${program.pack}/`.startsWith(`${cwd}/`)) throw new NoProgram(`${this.command[0]} lies in the project itself, where a run could change it`, true);
+      mkdirSync(this.home, { recursive: true, mode: 0o700 });
+      const fence = seatbelt({
+        bin: program.bin, pack: program.pack, cwd, write: job.may.write, git: job.cwd ? await historyOf(cwd) : null, scratch,
+        own: { read: [this.home, ...KEYCHAINS], write: [this.home] },
+        readable: [...program.readable, ...(job.addDirs ?? [])], denied: job.denied ?? DENIED,
+      });
+      const clean = Object.fromEntries(Object.entries(agentEnv()).filter(([k]) => !NOT_FOR_IT.test(k)));
+      // git and npm give up on a config they may not read
+      const env = { ...clean, ...job.env, HOME: this.home, TMPDIR: scratch, GIT_CONFIG_GLOBAL: '/dev/null', NPM_CONFIG_USERCONFIG: '/dev/null', npm_config_cache: join(scratch, 'npm') };
+      child = spawn(SANDBOX_EXEC, ['-p', fence, program.bin, ...program.args, ...this.command.slice(1)], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+      const heard = new Heard(job);
+      const line: Line = new Line(child, {
+        update: (u) => {
+          heard.take(u);
+          if (heard.strayed && talk) line.tell('session/cancel', { sessionId: talk.session.sessionId });
+        },
+        permission: (p) => {
+          const kind = heard.kindOf(p.toolCall);
+          const answer = answerTo(kind, p.options ?? [], job.may);
+          job.log?.({ type: 'acp', sessionUpdate: 'permission', kind, title: p.toolCall?.title, answer });
+          return answer;
+        },
+      });
+      let talk: Talk | undefined;
+      let stderr = '';
+      child.stderr!.on('data', (d) => (stderr = (stderr + d).slice(-4000)));
+      child.on('error', (e) => line.hangUp(`cannot start ${this.command[0]}: ${e.message}`));
+      child.on('close', (code) => line.hangUp(`${this.command[0]} ended (${code}): ${stderr.trim().slice(-1500)}`));
+      job.signal.addEventListener('abort', kill, { once: true });
+      if (job.signal.aborted) throw new Error('killed');
+      const hello = await line.ask('initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'castores', title: 'Castores', version: '0' } }, START_MS);
+      if (hello.protocolVersion !== 1) throw new Error(`${this.command[0]} speaks version ${hello.protocolVersion} of the protocol, not 1`);
+      const session = await line.ask('session/new', { cwd, mcpServers: [] }, START_MS);
+      talk = { line, session, heard, scratch };
+      return await what(talk);
+    } finally {
+      job.signal.removeEventListener('abort', kill);
+      if (child?.pid) kill();
+      for (const dir of [scratch, own]) {
+        try {
+          rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); // something it started may still be writing
+        } catch (e: any) {
+          console.error(`[acp] ${dir} stays behind:`, e?.message ?? e);
+        }
+      }
+    }
+  }
+
+  // The model and the effort are choices the tool offers by its own names, if it offers any.
+  private async choose({ line, session }: Talk, category: string, value: string | null | undefined): Promise<void> {
+    const option = value && session.configOptions?.find((o: any) => o.category === category && o.type === 'select');
+    const offered = option && option.options.flatMap((o: any) => o.options ?? [o]).some((o: any) => o.value === value);
+    if (offered) await line.ask('session/set_config_option', { sessionId: session.sessionId, configId: option.id, value }, START_MS);
+  }
+
+  private async turn(job: Job, prompt: string, model?: string | null, effort?: string | null): Promise<RunOutcome> {
+    const out: RunOutcome = { sessionId: null, resultText: null, isError: false };
+    try {
+      await this.open(job, async (talk) => {
+        await this.choose(talk, 'model', model);
+        await this.choose(talk, 'thought_level', effort);
+        const { heard, line, session, scratch } = talk;
+        const { stopReason } = await line.ask('session/prompt', { sessionId: session.sessionId, prompt: [{ type: 'text', text: prompt }] }).finally(() => heard.flush());
+        heard.collect(scratch);
+        Object.assign(out, { resultText: heard.final || null, pictures: heard.pictures, contextTokens: heard.used || undefined, costUsd: heard.cost });
+        if (heard.strayed) Object.assign(out, { isError: true, error: 'stopped: it went online in a task that may not' });
+        else if (stopReason === 'max_turn_requests' || stopReason === 'max_tokens') out.hitTurnLimit = true;
+        else if (stopReason !== 'end_turn') Object.assign(out, { isError: true, error: `it ended with "${stopReason}"` });
+        else if (job.may.online && !heard.online) out.cannot = true;
+      });
+    } catch (e: any) {
+      Object.assign(out, { isError: true, error: String(e?.message ?? e), signedOut: e instanceof AcpError && e.code === SIGNED_OUT });
+      out.limited = !out.signedOut && LIMITED.test(out.error!);
+    }
+    if (job.signal.aborted) Object.assign(out, { isError: true, error: 'killed (timeout or pause)', limited: false, signedOut: false });
+    return out;
+  }
+
+  async run(req: RunRequest): Promise<RunOutcome> {
+    const log = createWriteStream(req.logPath, { flags: 'a' });
+    const online = req.kind === 'search';
+    const may = { write: req.permissionMode === 'acceptEdits' && !online, online, commands: !online };
+    // no "append to system prompt": the project's rules and the role instructions lead the prompt
+    const rules = ['AGENTS.md', 'CLAUDE.md'].map((f) => join(req.cwd, f)).find(existsSync);
+    const prompt = [rules && readFileSync(rules, 'utf8').trim(), ABOUT(may), readFileSync(req.roleFile, 'utf8'), req.prompt].filter(Boolean).join('\n\n---\n\n');
+    const out = await this.turn(
+      { cwd: req.cwd, may, signal: req.signal, env: req.env, addDirs: req.addDirs, denied: req.deniedPaths, log: (o) => log.write(JSON.stringify(o) + '\n'), pictures: `${req.logPath}.pictures` },
+      prompt, req.model, req.effort,
+    );
+    if (out.error) log.write(JSON.stringify({ type: 'error', message: out.error }) + '\n');
+    log.end();
+    return out;
+  }
+
+  // Opening a session calls no model: a tool that nobody is signed in to refuses it.
+  async account(): Promise<Account> {
+    if (!which(this.command[0])) return { installed: false, loggedIn: false, plan: null };
+    try {
+      await this.open({ cwd: null, may: { write: false, online: false, commands: false }, signal: AbortSignal.timeout(2 * START_MS) }, async () => undefined);
+      return { installed: true, loggedIn: true, plan: null };
+    } catch (e: any) {
+      if (e instanceof NoProgram && !e.installed) return { installed: false, loggedIn: false, plan: null };
+      const signedOut = e instanceof AcpError && e.code === SIGNED_OUT;
+      return { installed: true, loggedIn: false, plan: null, ...(signedOut ? {} : { trouble: String(e?.message ?? e).slice(0, 300) }) };
+    }
+  }
+
+  async probe(): Promise<ProbeResult> {
+    const out = await this.turn({ cwd: null, may: { write: false, online: false, commands: false }, signal: AbortSignal.timeout(120_000) }, 'Reply with the single word ok.');
+    const ok = Boolean(out.resultText) && !out.isError;
+    return { ok, error: ok ? undefined : (out.error ?? 'no reply') };
+  }
+}

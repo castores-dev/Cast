@@ -57,6 +57,7 @@ const ICONS = {
   gear: '<circle cx="12" cy="12" r="3"/><path d="M10.3 4.2h3.4l.5 2.3 1.6.9 2.2-.7 1.7 2.9-1.7 1.6v1.6l1.7 1.6-1.7 2.9-2.2-.7-1.6.9-.5 2.3h-3.4l-.5-2.3-1.6-.9-2.2.7-1.7-2.9L6 12.8v-1.6L4.3 9.6 6 6.7l2.2.7 1.6-.9z"/>',
   clip: '<path d="M18.5 11.5l-6.4 6.4a4 4 0 0 1-5.7-5.7l6.8-6.7a2.7 2.7 0 0 1 3.8 3.8l-6.7 6.7a1.3 1.3 0 0 1-1.9-1.9l6-5.9"/>',
   list: '<path d="M5 7h14M5 12h14M5 17h14"/>',
+  grip: '<path d="M9 6v.01M15 6v.01M9 12v.01M15 12v.01M9 18v.01M15 18v.01"/>',
 };
 const ic = (name) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
 document.querySelectorAll('i[data-ic]').forEach((i) => (i.innerHTML = ic(i.dataset.ic)));
@@ -158,6 +159,7 @@ function windowsOf(s) {
 function restingWhy(s) {
   const q = state.quota.find((x) => x.runtime === s.id);
   if (accounts?.[s.id] && !accounts[s.id].installed) return t('未安装');
+  if (accounts?.[s.id]?.trouble) return t('无法启动');
   if (accounts?.[s.id] && !accounts[s.id].loggedIn) return t('未登录');
   if (s.use === 'off') return t('已停用');
   return q?.limited || q?.held ? t('已到上限') : '';

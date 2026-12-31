@@ -1,7 +1,9 @@
+import type { Can, Kind } from '../kinds.ts';
 import type { RateLimitInfo } from '../quota.ts';
 
 export type RunRequest = {
   name: string; // who runs: an agent's name, or 'worker' / 'reviewer'
+  kind?: Kind; // of a one-shot agent. 'search' is the only one that goes online: with no files, no commands. 'image' hands back pictures
   token?: string; // the agent's MCP token (workers have none: they get no coordinator tools)
   cwd: string;
   prompt: string;
@@ -36,6 +38,9 @@ export type RunOutcome = {
   outputTokens?: number;
   contextTokens?: number; // the largest context one model call of this run saw
   costUsd?: number;
+  signedOut?: boolean; // refused because nobody is signed in
+  cannot?: boolean; // it has no tool for this kind of work
+  pictures?: string[]; // the files of the pictures it made, the last one being the one it settled on
 };
 
 export type ProbeResult = { ok: boolean; error?: string; info?: RateLimitInfo; resetAt?: Date | null };
@@ -46,6 +51,8 @@ export type Account = {
   loggedIn: boolean;
   plan: string | null; // as the vendor names it, e.g. 'max'
   info?: RateLimitInfo; // usage numbers, where the vendor gives them without calling a model
+  can?: Can; // what it can do on its plan, as far as it says so
+  trouble?: string; // why it cannot be used although it is installed
 };
 
 // One question to a model without tools, with the answer in the shape of a JSON schema.
@@ -53,7 +60,7 @@ export type AskRequest = { model: string; system: string; prompt: string; schema
 export type AskOutcome = { data: any; error?: string; costUsd: number };
 export type Ask = (req: AskRequest) => Promise<AskOutcome>;
 
-// The contract every vendor adapter (Claude Code, Codex, Gemini, …) implements. Quota handling
+// The contract every adapter implements: the two of their own, and the one for all others (acp.ts). Quota handling
 // is per vendor: each adapter reports its own usage and limits, the scheduler treats them alike.
 //  - run(): one turn of an agent or one worker; pass usage reports to req.onRateLimit as they
 //    arrive, and set outcome.limited (+ quotaResetAt when the vendor names one) when refused for quota.

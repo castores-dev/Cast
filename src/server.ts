@@ -25,8 +25,10 @@ import { create, draftForPage, draftOf, dropDraft, foldersIn, headsFor, language
 import { Trouble } from './language.ts';
 import { KITS } from './scan.ts';
 import { MAX_ANSWER, readyMade, suggest, type Pace } from './suggest.ts';
-import { RUNTIMES } from './runtimes/catalog.ts';
-import { addSubscription, listSubscriptions, loginCommand, nameOf, removeSubscription, renameSubscription, vendorOf } from './subscriptions.ts';
+import { KINDS } from './kinds.ts';
+import { addRuntime, FENCED, runtimes } from './runtimes/catalog.ts';
+import { which } from './runtimes/program.ts';
+import { abilitiesOf, addSubscription, listSubscriptions, loginCommand, nameOf, orderSubscriptions, removeSubscription, renameSubscription } from './subscriptions.ts';
 import type { Scheduler } from './scheduler.ts';
 import {
   addIdea,
@@ -65,12 +67,15 @@ export type SystemControl = {
 
 const LOOK_FOR_MS = 20_000;
 
+// Every command line tool that can be connected, and whether it is on this machine. The two with an adapter of
+// their own can be moved by a setting, so for them this is not looked up here: /accounts knows.
+const toolsHere = () => Object.fromEntries(Object.entries(runtimes()).map(([id, { acp, ...r }]) => [id, { ...r, ...(acp && { command: acp.join(' '), here: which(acp[0]) !== null, offered: FENCED }) }]));
+
 // The subscriptions of this machine, and what this project may use of each.
 const subscriptionsFor = (org: Org) =>
   listSubscriptions().map(({ id, vendor, name, named, home }) => {
     const limits = pauseLimits(org, id);
-    const reviews = vendor === vendorOf(org.review.runtime);
-    return { id, vendor, name, named, extra: home !== null, login: loginCommand(id), reviews, use: runtimeUse(org, id), agents: agentsOn(org, id), pauseAt: { five_hour: limits.pause_at_utilization, seven_day: limits.pause_at_weekly_utilization } };
+    return { id, vendor, name, named, extra: home !== null, login: loginCommand(id), can: abilitiesOf(id, KINDS), use: runtimeUse(org, id), agents: agentsOn(org, id), pauseAt: { five_hour: limits.pause_at_utilization, seven_day: limits.pause_at_weekly_utilization } };
   });
 
 // `remote`: the instance other devices reach (Tailscale). It serves the dashboard only;
@@ -179,7 +184,7 @@ export function createApp(
       project,
       quota: (await listQuota(db)).filter((q) => accounts.some((s) => s.id === q.runtime)).map((q) => ({ ...q, held: heldBy(q, pauseLimits(org, q.runtime)), long_days: Math.round((q.raw?.longMinutes ?? 7 * 1440) / 1440) })),
       workers: await listWorkers(db, id, 30),
-      runtimes: RUNTIMES,
+      runtimes: toolsHere(),
       subscriptions: subscriptionsFor(org),
       roles: roles(org),
       bosses: Object.fromEntries(org.leads.map((l) => [l.name, l.reports_to])),
@@ -289,11 +294,14 @@ export function createApp(
   // Whether each vendor's CLI is there and signed in, and on which plan.
   api.get('/accounts', async (_req, res) => {
     const accounts = (await scheduler?.accounts()) ?? {};
-    res.json(Object.fromEntries(Object.entries(accounts).map(([id, a]) => [id, a && { installed: a.installed, loggedIn: a.loggedIn, plan: a.plan }])));
+    res.json(Object.fromEntries(Object.entries(accounts).map(([id, a]) => [id, a && { installed: a.installed, loggedIn: a.loggedIn, plan: a.plan, trouble: a.trouble }])));
   });
 
   // The subscriptions of this machine: a further account at a vendor, a name of the CEO's own, one that goes.
-  api.post('/subscriptions', (req, res) => change(res, () => addSubscription(String(req.body?.vendor), req.body?.name)));
+  // `command` instead of a vendor: a tool that is not on the list, by what starts it as an ACP agent.
+  api.post('/subscriptions', (req, res) => change(res, () => addSubscription(req.body?.command ? addRuntime(req.body.command, req.body.name) : String(req.body?.vendor), req.body?.command ? '' : req.body?.name)));
+  // The order they are used in, the first one first.
+  api.post('/subscriptions/order', (req, res) => change(res, () => orderSubscriptions(req.body?.ids)));
   api.post('/subscriptions/:id/name', (req, res) => change(res, () => renameSubscription(req.params.id, req.body?.name)));
   api.post('/subscriptions/:id/remove', (req, res) =>
     change(res, () => {
@@ -353,7 +361,7 @@ export function createApp(
       res.status(400).json({ error: String(e?.stderr?.trim() || e?.message || e), ...(e instanceof Trouble && { en: e.en }) });
     }
   };
-  api.get('/new-project', step(() => ({ kits: KITS.map(({ id, label, commands }) => ({ id, label, commands })), folder: shortPath(config.newProjectsDir), runtimes: RUNTIMES, subscriptions: subscriptionsFor(orgLike(undefined)) })));
+  api.get('/new-project', step(() => ({ kits: KITS.map(({ id, label, commands }) => ({ id, label, commands })), folder: shortPath(config.newProjectsDir), runtimes: toolsHere(), subscriptions: subscriptionsFor(orgLike(undefined)) })));
   api.get('/folders', step((req) => foldersIn(String(req.query.at ?? ''))));
   api.post('/new-project', step(async (req) => draftForPage(await lookAt((['repo', 'new'].includes(req.body?.kind) ? req.body.kind : 'folder') as Kind, String(req.body?.where ?? '')))));
   // Copying a big project takes minutes; the page asks again until it is done.

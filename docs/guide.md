@@ -73,10 +73,17 @@ Report vulnerabilities through [SECURITY.md](../SECURITY.md).
 
 - Castores runs the official, unmodified CLIs. You sign in with each vendor directly.
 - Castores does not read, store or forward credentials. Additional accounts use separate sign-in folders under `~/.castores`.
+- Drag the subscriptions into order under **Settings → Subscriptions**. A one-off task goes to the first one that can do it and has quota left. When it runs out half-way, the next one goes on in the same branch. The task shows why a subscription was chosen.
+- What a subscription can do (code, reviews, research, web search, pictures) is read from its CLI, or found out on first use.
+- Web pages are read by a separate one-off agent that sees only its instructions: no files, no commands. The agent that asked gets the result.
 - New projects stop at 80% of the 5-hour and 7-day limits. Change this under **Settings → Subscriptions**.
 - Check the terms of your plan before you run agents around the clock. Do not connect plans that prohibit automated use.
 
-Castores is not affiliated with, endorsed by or supported by Anthropic or OpenAI.
+### Other CLIs
+
+**Experimental, macOS only.** Any CLI that speaks the [Agent Client Protocol](https://agentclientprotocol.com) can be added under **Add an account**: choose it from the list, or enter the command that starts it as an ACP agent. It takes one-off tasks and reviews inside a macOS sandbox: of your files it can read only the worktree and write only its own branch, and its commands have no network. None of these CLIs has been tried with a real account yet, and they report no usage.
+
+Castores is not affiliated with, endorsed by or supported by any of these vendors.
 
 ## Architecture
 
@@ -100,8 +107,8 @@ Castores is not affiliated with, endorsed by or supported by Anthropic or OpenAI
 Castores 0.1 is an early release, used daily on macOS with one production project.
 
 - Releases push to `main`. Pull requests are planned.
-- Codex is limited to one-off tasks and release reviews. Other CLIs are planned.
-- Work is not distributed by remaining quota.
+- The main agent and the team run on Claude Code. Codex takes one-off tasks and reviews; on Linux it does not write code.
+- Other CLIs are experimental and work on macOS only.
 - Role prompts and tool responses are in Chinese. Agents write in the project language.
 - Linux is covered by automated tests only. Windows is untested.
 - No installer or desktop app.

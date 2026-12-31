@@ -107,6 +107,8 @@ test('a codex run reads its worktree and the tools, not the rest of the disk', (
   assert.equal(chosen, 'default_permissions="coordinator"');
   assert.equal(fs, 'permissions.coordinator.filesystem={":minimal"="read","/opt/tools"="read","/clone/.git"="read",":workspace_roots"={"."="read","**/.env"="deny"}}');
   assert.match(codexPermissions(true, [], [])[3], /":workspace_roots"=\{"\."="write"\}/);
+  // to commit it writes to its own branch in the clone, and to nothing that our own git obeys
+  assert.match(codexPermissions(true, [], ['/clone/.git'], ['/clone/.git/objects'], ['/clone/.git/worktrees/w/gitdir'])[3], /"\/clone\/\.git"="read","\/clone\/\.git\/objects"="write","\/clone\/\.git\/worktrees\/w\/gitdir"="read",":workspace_roots"/);
 });
 
 test('a codex run: what it is started with, its answer, and the usage numbers afterwards', async () => {
@@ -174,19 +176,22 @@ test('how a CLI is connected: installed, signed in, on which plan', async () => 
   const json = (o: object, exit = 0) => `console.log(${JSON.stringify(JSON.stringify(o))}); process.exitCode = ${exit};`;
 
   const claude = (code: string) => new ClaudeCodeRuntime(cli('claude', code)).account();
-  assert.deepEqual(await claude(json({ loggedIn: true, subscriptionType: 'max', email: 'x@example.com' })), { installed: true, loggedIn: true, plan: 'max' });
-  assert.deepEqual(await claude(json({ loggedIn: false }, 1)), { installed: true, loggedIn: false, plan: null });
-  assert.deepEqual(await claude(`console.log('Signed in');`), { installed: true, loggedIn: true, plan: null }, 'an older CLI answers in words');
-  assert.deepEqual(await new ClaudeCodeRuntime(join(dir, 'nothing')).account(), { installed: false, loggedIn: false, plan: null });
+  const can = { code: true, review: true, research: true, search: true, image: false };
+  assert.deepEqual(await claude(json({ loggedIn: true, subscriptionType: 'max', email: 'x@example.com' })), { installed: true, loggedIn: true, plan: 'max', can });
+  assert.deepEqual(await claude(json({ loggedIn: false }, 1)), { installed: true, loggedIn: false, plan: null, can });
+  assert.deepEqual(await claude(`console.log('Signed in');`), { installed: true, loggedIn: true, plan: null, can }, 'an older CLI answers in words');
+  assert.deepEqual(await new ClaudeCodeRuntime(join(dir, 'nothing')).account(), { installed: false, loggedIn: false, plan: null, can });
 
   const codex = await new CodexRuntime(
     cli('codex', `
 if (process.argv[2] === 'login') process.exit(0);
 require('node:readline').createInterface({ input: process.stdin }).on('line', (l) => {
   const m = JSON.parse(l);
-  if (m.id) console.log(JSON.stringify({ id: m.id, result: { rateLimits: { planType: 'free', primary: { usedPercent: 7, windowDurationMins: 43200, resetsAt: 9000 } } } }));
+  const said = { 'account/rateLimits/read': { rateLimits: { planType: 'free', primary: { usedPercent: 7, windowDurationMins: 43200, resetsAt: 9000 } } }, 'modelProvider/capabilities/read': { imageGeneration: false, webSearch: true } };
+  if (m.id) console.log(JSON.stringify({ id: m.id, result: said[m.method] ?? {} }));
 });`),
   ).account();
+  assert.deepEqual([codex.can?.search, codex.can?.image, codex.can?.code], [true, false, true], 'what its plan includes');
   assert.deepEqual([codex.installed, codex.loggedIn, codex.plan, codex.info?.sevenDay?.utilization], [true, true, 'free', 0.07]);
   const out = await new CodexRuntime(cli('codex', 'process.exit(1);')).account();
   assert.deepEqual([out.installed, out.loggedIn, out.plan], [true, false, null]);

@@ -1,64 +1,68 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { readAccounts, writeAccounts } from './accounts-file.ts';
 import { config } from './config.ts';
-import { RUNTIMES, RUNTIME_IDS, type RuntimeId } from './runtimes/catalog.ts';
+import { EVERYBODY, type Can, type Kind } from './kinds.ts';
+import { isRuntime, removeRuntime, runtimes, specOf } from './runtimes/catalog.ts';
+import type { Account } from './runtimes/types.ts';
 
 // A subscription is one account at one vendor. A vendor's first one has the vendor's own id ('claude')
 // and is whatever its CLI is signed in to; every further one is numbered ('claude-2') and signs in to a
-// directory of its own, which the CLI is pointed at. Org files, agents, workers and quota rows all name
-// subscriptions by id. Agents themselves only ever name a vendor: which account does the work is the CEO's choice.
+// directory of its own, which the CLI is pointed at. Tools that are spoken to over ACP have such a directory
+// from their first account on. Org files, agents, workers and quota rows all name subscriptions by id.
 //
-// The accounts belong to this machine, not to a project, so the list (with the CEO's names for them) and
-// the sign-in directories are kept outside the repository, in config.accountsDir.
+// The accounts belong to this machine, not to a project, so the list (with the CEO's names for them and the
+// order they are used in) and the sign-in directories are kept outside the repository, in config.accountsDir.
 
-export type Subscription = { id: string; vendor: RuntimeId; name: string; named: boolean; home: string | null };
+export type Subscription = { id: string; vendor: string; name: string; named: boolean; home: string | null };
 
 export const MAX_NAME = 24;
-const ID = new RegExp(`^(${RUNTIME_IDS.join('|')})(?:-([2-9]|[1-9]\\d+))?$`);
-const file = () => join(config.accountsDir, 'subscriptions.json');
+const ID = /^([a-z][a-z0-9]*)(?:-([2-9]|[1-9]\d+))?$/;
 
-export const isSubscriptionId = (id: string): boolean => ID.test(id);
+// Whether it can be an id at all: a project may still name an account that is no longer on this machine.
+export const looksLikeId = (id: string): boolean => ID.test(id);
+export const isSubscriptionId = (id: string): boolean => looksLikeId(id) && isRuntime(vendorOf(id));
 
-export function vendorOf(id: string): RuntimeId {
+export function vendorOf(id: string): string {
   const m = ID.exec(id);
   if (!m) throw new Error(`unknown runtime ${id}`);
-  return m[1] as RuntimeId;
+  return m[1];
 }
 const numberOf = (id: string): number => Number(ID.exec(id)?.[2] ?? 1);
+const idOf = (vendor: string, n: number): string => (n > 1 ? `${vendor}-${n}` : vendor);
 
-// Where a further account keeps its sign-in; null: wherever the CLI itself keeps it.
-export const homeOf = (id: string): string | null => (numberOf(id) > 1 ? join(config.accountsDir, id) : null);
+// Where an account keeps its sign-in; null: wherever the CLI itself keeps it.
+export const homeOf = (id: string): string | null =>
+  numberOf(id) > 1 || (isSubscriptionId(id) && specOf(vendorOf(id)).acp) ? join(config.accountsDir, id) : null;
 
 type Entry = { name?: string };
-function read(): Record<string, Entry> {
-  if (!existsSync(file())) return {};
-  try {
-    return JSON.parse(readFileSync(file(), 'utf8'));
-  } catch (e: any) {
-    throw new Error(`${file()} does not load: ${e?.message ?? e}`);
-  }
-}
+const added = (): string[] => Object.keys(readAccounts()).filter(isSubscriptionId);
 
-function write(entries: Record<string, Entry>): void {
-  mkdirSync(config.accountsDir, { recursive: true, mode: 0o700 });
-  writeFileSync(`${file()}.new`, JSON.stringify(entries, null, 2) + '\n', { mode: 0o600 });
-  renameSync(`${file()}.new`, file());
-}
-
-// Vendor by vendor, the first account first.
+// As the user has put them. Without that the usual tools come first and the others as they were added, each
+// with all of its accounts.
 export function listSubscriptions(): Subscription[] {
-  const entries = read();
-  const ids = [...new Set([...RUNTIME_IDS, ...Object.keys(entries).filter(isSubscriptionId)])];
-  const order = (id: string) => RUNTIME_IDS.indexOf(vendorOf(id)) * 1e6 + numberOf(id);
-  return ids.sort((a, b) => order(a) - order(b)).map((id) => {
+  const all = readAccounts();
+  const usual = Object.entries(runtimes()).filter(([, r]) => r.usual).map(([id]) => id);
+  const known = [...new Set([...usual, ...added()])];
+  const there = [...new Set(known.map(vendorOf))].flatMap((v) => known.filter((id) => vendorOf(id) === v).sort((a, b) => numberOf(a) - numberOf(b)));
+  const ids = [...new Set([...(all.order ?? []).filter((id) => there.includes(id)), ...there])];
+  return ids.map((id) => {
     const vendor = vendorOf(id);
     const n = numberOf(id);
-    return { id, vendor, name: entries[id]?.name ?? `${RUNTIMES[vendor].label}${n > 1 ? ` ${n}` : ''}`, named: Boolean(entries[id]?.name), home: homeOf(id) };
+    const own = (all[id] as Entry | undefined)?.name;
+    return { id, vendor, name: own ?? `${specOf(vendor).label}${n > 1 ? ` ${n}` : ''}`, named: Boolean(own), home: homeOf(id) };
   });
 }
 
 export const nameOf = (id: string): string => listSubscriptions().find((s) => s.id === id)?.name ?? id;
+
+// Puts the subscriptions in this order. Any that is not named keeps its place after the ones that are.
+export function orderSubscriptions(ids: unknown): void {
+  const there = listSubscriptions().map((s) => s.id);
+  if (!Array.isArray(ids) || new Set(ids).size !== ids.length || ids.some((id) => !there.includes(id))) throw new Error('订阅的顺序不对，刷新后再试');
+  writeAccounts({ ...readAccounts(), order: [...ids, ...there.filter((id) => !ids.includes(id))] });
+}
 
 function checkedName(name: unknown, own?: string): string {
   const text = String(name ?? '').trim().replace(/\s+/g, ' ');
@@ -67,17 +71,18 @@ function checkedName(name: unknown, own?: string): string {
   return text;
 }
 
-// A further account at a vendor. It still has to be signed in, by the user, with loginCommand().
+// An account at a vendor. It still has to be signed in, by the user, with loginCommand().
 export function addSubscription(vendor: string, name: unknown): string {
-  if (!(RUNTIME_IDS as string[]).includes(vendor)) throw new Error(`unknown runtime ${vendor}`);
+  if (!isRuntime(vendor)) throw new Error(`unknown runtime ${vendor}`);
   const text = checkedName(name);
-  const entries = read();
-  // a number is not used twice: the directory of a removed account still holds its sign-in
-  const taken = [...Object.keys(entries), ...(existsSync(config.accountsDir) ? readdirSync(config.accountsDir) : [])];
-  const n = Math.max(1, ...taken.filter((id) => isSubscriptionId(id) && vendorOf(id) === vendor).map(numberOf)) + 1;
-  const id = `${vendor}-${n}`;
+  // the first account of a tool that is not on every list; its directory may be there from an earlier time
+  const first = !listSubscriptions().some((s) => s.vendor === vendor);
+  // else a number is not used twice: the directory of a removed account still holds its sign-in
+  const taken = [...added(), ...(existsSync(config.accountsDir) ? readdirSync(config.accountsDir) : [])];
+  const n = first ? 1 : Math.max(1, ...taken.filter((id) => looksLikeId(id) && vendorOf(id) === vendor).map(numberOf)) + 1;
+  const id = idOf(vendor, n);
   mkdirSync(homeOf(id)!, { recursive: true, mode: 0o700 });
-  write({ ...entries, [id]: text ? { name: text } : {} });
+  writeAccounts({ ...readAccounts(), [id]: text ? { name: text } : {} });
   return id;
 }
 
@@ -85,28 +90,59 @@ export function addSubscription(vendor: string, name: unknown): string {
 export function renameSubscription(id: string, name: unknown): void {
   if (!listSubscriptions().some((s) => s.id === id)) throw new Error('没有这个订阅');
   const text = checkedName(name, id);
-  write({ ...read(), [id]: text ? { name: text } : {} });
+  writeAccounts({ ...readAccounts(), [id]: text ? { name: text } : {} });
 }
 
-// Takes a further account off the list; its directory stays, signed in as it is.
+// Takes an account off the list; its directory stays, signed in as it is. A tool that the user added goes with
+// its last account.
 export function removeSubscription(id: string): void {
-  const { [id]: gone, ...rest } = read();
-  if (!gone || !homeOf(id)) throw new Error('没有这个订阅');
-  write(rest);
+  if (!added().includes(id) || !homeOf(id)) throw new Error('没有这个订阅');
+  const { [id]: _, ...rest } = readAccounts();
+  writeAccounts(rest);
+  const vendor = vendorOf(id);
+  if (specOf(vendor).own && !added().some((x) => vendorOf(x) === vendor)) removeRuntime(vendor);
 }
 
-// The variable that points the vendor's CLI at this account; nothing for the first one.
+// The variable that points the vendor's CLI at this account; nothing for one that is where the CLI looks anyway.
 export function accountEnv(id: string): Record<string, string> {
   const home = homeOf(id);
-  return home ? { [RUNTIMES[vendorOf(id)].homeVar]: home } : {};
+  return home ? { [specOf(vendorOf(id)).homeVar]: home } : {};
 }
 
 // What the user types in a terminal to sign this account in.
 export function loginCommand(id: string, platform: NodeJS.Platform = process.platform): string {
-  const { login, homeVar } = RUNTIMES[vendorOf(id)];
+  const { login, homeVar } = specOf(vendorOf(id));
   const home = homeOf(id);
   if (!home) return login;
   if (platform === 'win32') return `$env:${homeVar}='${home.replaceAll("'", "''")}'; ${login}`;
   const short = home.startsWith(`${homedir()}/`) ? `~/${home.slice(homedir().length + 1)}` : home;
   return `${homeVar}=${/^[\w~./-]+$/.test(short) ? short : `'${home.replaceAll("'", `'\\''`)}'`} ${login}`;
+}
+
+// ---- what is known of each account: as its adapter last said (scheduler.ts asks), and as work has shown ----
+
+const said = new Map<string, Pick<Account, 'loggedIn' | 'plan' | 'can'>>();
+export const noteAccount = (id: string, a: Account | null): void => void (a && said.set(id, { loggedIn: a.installed && a.loggedIn, plan: a.plan, can: a.can }));
+export const noteSignedOut = (id: string): void => void said.set(id, { plan: null, ...said.get(id), loggedIn: false });
+// undefined: not asked yet
+export const isSignedIn = (id: string): boolean | undefined => said.get(id)?.loggedIn;
+
+// A tool may offer what the plan does not include, and some say nothing at all. So what came of really trying
+// counts more, for a while: plans and tools change.
+const LEARNED_FOR_MS = 7 * 86400_000;
+export function learn(id: string, kind: Kind, yes: boolean): void {
+  const all = readAccounts();
+  const now = { yes, plan: said.get(id)?.plan ?? null, at: new Date().toISOString() };
+  writeAccounts({ ...all, learned: { ...all.learned, [id]: { ...all.learned?.[id], [kind]: now } } });
+}
+
+// Whether an account can do this kind of work; undefined: nobody knows until it is tried.
+export function canDo(id: string, kind: Kind, file = readAccounts()): boolean | undefined {
+  const seen = file.learned?.[id]?.[kind];
+  const fresh = seen && Date.now() - Date.parse(seen.at) < LEARNED_FOR_MS && seen.plan === (said.get(id)?.plan ?? seen.plan);
+  return fresh ? seen.yes : said.get(id)?.can?.[kind] ?? (EVERYBODY.includes(kind) || undefined);
+}
+export function abilitiesOf(id: string, kinds: readonly Kind[]): Can {
+  const file = readAccounts();
+  return Object.fromEntries(kinds.map((k) => [k, canDo(id, k, file)]).filter(([, yes]) => yes !== undefined));
 }

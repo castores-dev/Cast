@@ -134,6 +134,8 @@ Run these in the Castores folder, with `PORT` set as in step 3.
 | Pause a project | `curl -s -X POST http://127.0.0.1:$PORT/api/projects/<name>/pause` |
 | Resume a project | `curl -s -X POST http://127.0.0.1:$PORT/api/projects/<name>/resume` |
 | Another account of a vendor | Dashboard: **Settings → Subscriptions → Add an account**. **User:** sign in with the command shown there |
+| Which subscription is used first | Dashboard: **Settings → Subscriptions**, drag into order. Work goes to the first one that can do it |
+| Another CLI (experimental, macOS only) | The same place: choose it, or **Another CLI** and the command that starts it as an ACP agent. **User:** installs it and signs in |
 | Dashboard on the phone | Tailscale on both devices, `REMOTE_ACCESS=tailscale` in `.env`, restart. The dashboard has no login: every device in that Tailscale network can approve releases |
 | Push notifications | `NOTIFY` in `.env`, see `.env.example`. **User:** enters keys and tokens |
 

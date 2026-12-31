@@ -987,15 +987,12 @@ function renderSettings() {
     const name = esc(quotaName(q));
     const who = esc(people(sub.agents));
     // what agents run on cannot be kept for reviews
-    const uses = [['full', t('正常使用')], ...(sub.agents.length || !sub.reviews ? [] : [['review', t('只做审查')]]), ['off', t('停用')]];
-    // of several accounts at a vendor without agents, the first that is on gets the work
-    const gets = (what) => state.subscriptions.find((x) => x.vendor === sub.vendor && [what, 'full'].includes(x.use)) === sub;
-    const jobs = [gets('work') && t('接一次性的小活'), gets('review') && t('做上线前的审查')].filter(Boolean).join(COMMA);
+    const uses = [['full', t('正常使用')], ...(sub.agents.length ? [] : [['review', t('只做审查')]]), ['off', t('停用')]];
     const what = sub.agents.length
       ? { full: t('{who}在用', { who }), off: t('停用中，{who}都停着，等你重新打开', { who }) }
       : {
-          full: sub.reviews ? jobs || t('备用：同一家排在前面的账号停用了才用它') : t('还没有人用它。在“组织”里点开一个人，把订阅换成它'),
-          review: jobs ? t('只在上线前审查代码，不接别的活') : t('备用：同一家排在前面的账号停用了才用它'),
+          full: t('按订阅的顺序接一次性的活和审查'),
+          review: t('按订阅的顺序做审查'),
           off: t('停用中，什么都不会派给它'),
         };
     const label = esc(state.runtimes[sub.vendor].label);
@@ -1059,7 +1056,7 @@ $('#subscriptions').addEventListener('change', (e) => {
 });
 // A further account at a vendor: put on the list here, signed in by the CEO in a terminal.
 $('#add-subscription').closest('details').addEventListener('toggle', () => {
-  const items = Object.entries(state.runtimes).map(([id, r]) => ({ value: id, label: r.label }));
+  const items = Object.entries(state.runtimes).filter(([, r]) => r.offered !== false).map(([id, r]) => ({ value: id, label: r.label }));
   fillField($('#add-subscription'), 'vendor', { items, value: items[0].value });
 });
 $('#add-subscription').addEventListener('submit', async (e) => {

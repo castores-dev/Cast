@@ -4,15 +4,13 @@ import { createPool, waitForDb } from './db/pool.ts';
 import { importLegacyMemoryFiles } from './memory.ts';
 import { initProject, loadOrg } from './project.ts';
 import { git } from './git.ts';
-import { ClaudeCodeRuntime } from './runtimes/claude.ts';
-import { CodexRuntime } from './runtimes/codex.ts';
+import { runtimeFor } from './runtimes/index.ts';
 import { clearDrafts } from './new-project.ts';
 import { mcpUrl, Scheduler } from './scheduler.ts';
 import { notifierFromEnv } from './notify.ts';
 import { serveOnTailscale } from './remote.ts';
 import { createApp } from './server.ts';
 import { recoverStaleRuns } from './store.ts';
-import { accountEnv, vendorOf } from './subscriptions.ts';
 
 const db = createPool(config.databaseUrl);
 await waitForDb(db);
@@ -26,11 +24,9 @@ for (const { id } of (await db.query('SELECT id FROM projects')).rows) {
 const imported = await importLegacyMemoryFiles(db);
 if (imported) console.log(`imported ${imported} working-memory file(s) as handoff notes`);
 
-const runtimes = (id: string) =>
-  vendorOf(id) === 'codex' ? new CodexRuntime(config.codexBin, accountEnv(id)) : new ClaudeCodeRuntime(config.claudeBin, accountEnv(id));
 const notifier = notifierFromEnv();
 if (!notifier) console.log('push notifications are off (set NOTIFY in .env)');
-const scheduler = new Scheduler(db, runtimes, { mcpUrl: mcpUrl(), notifier });
+const scheduler = new Scheduler(db, runtimeFor, { mcpUrl: mcpUrl(), notifier });
 const headCommit = () => git(ROOT, 'rev-parse', '--short', 'HEAD');
 const commit = await headCommit().catch(() => 'unknown');
 
@@ -64,8 +60,8 @@ const system = {
 const app = createApp(db, scheduler, system);
 const server = app.listen(config.port, config.host, () => {
   console.log(`Castores ${commit}: http://${config.host}:${config.port}`);
-  scheduler.start();
-  void scheduler.accounts(); // brings the usage numbers of vendors that give them without a run
+  // Who is signed in and can do what decides who gets the work, so ask before anyone starts; it brings usage numbers, too.
+  void Promise.race([scheduler.accounts().catch(() => undefined), new Promise((r) => setTimeout(r, 10_000))]).then(() => stopping || scheduler.start());
 });
 
 const stopRemote =
