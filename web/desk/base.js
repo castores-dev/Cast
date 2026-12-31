@@ -10,7 +10,7 @@ const el = (html) => {
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // ---- what is known: every project at a glance, and everything about the open one ----
-let projects = []; // [{ id, name, paused, waiting, running }]
+let projects = []; // [{ id, name, paused, archived, waiting, running }]
 let project = null; // the id of the open one
 let state = null; // its /state
 let now = { agents: {}, workers: {} }; // who does what at this moment
@@ -34,12 +34,21 @@ async function api(path, body) {
   if (!res.ok) throw new Error((LANG === 'en' && data.en) || serverText(data.error, word) || res.statusText);
   return data;
 }
-function toast(text) {
+// `label` and `act`: a way back from what has just been done
+function toast(text, label, act) {
   const box = $('#toast');
   box.textContent = text;
+  if (label) {
+    const b = Object.assign(document.createElement('button'), { type: 'button', textContent: label });
+    b.addEventListener('click', () => {
+      box.hidden = true;
+      act();
+    });
+    box.append(b);
+  }
   box.hidden = false;
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => (box.hidden = true), 3200);
+  toast.timer = setTimeout(() => (box.hidden = true), label ? 7000 : 3200);
 }
 // for what is only tried: says what went wrong and goes on
 const attempt = (what) => what().catch((e) => void toast(e.message));
@@ -69,10 +78,17 @@ const ICONS = {
   list: '<path d="M5 7h14M5 12h14M5 17h14"/>',
   grip: '<path d="M9 6v.01M15 6v.01M9 12v.01M15 12v.01M9 18v.01M15 18v.01"/>',
   computer: '<rect x="5" y="5" width="14" height="10" rx="1.5"/><path d="M3 19h18"/>',
+  phone: '<rect x="7.5" y="3.5" width="9" height="17" rx="2"/><path d="M11 17.5h2"/>',
+  again: '<path d="M19 12a7 7 0 1 1-2.2-5.1M19 4.5V8h-3.5"/>',
+  camera: '<path d="M4 8.5A1.5 1.5 0 0 1 5.5 7H8l1.4-2h5.2L16 7h2.5A1.5 1.5 0 0 1 20 8.5v8a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 16.5z"/><circle cx="12" cy="12.4" r="3"/>',
+  out: '<path d="M13 5h6v6M19 5l-8 8M16 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1h4"/>',
+  close: '<path d="M7 7l10 10M17 7L7 17"/>',
   folder: '<path d="M4 17.5V6.5A1.5 1.5 0 0 1 5.5 5H10l2 2.5h6.5A1.5 1.5 0 0 1 20 9v8.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/>',
   branch: '<circle cx="7" cy="5.5" r="2"/><circle cx="7" cy="18.5" r="2"/><circle cx="17" cy="8" r="2"/><path d="M7 7.5v9M17 10c0 3.5-3.5 4-10 4.5"/>',
   plus: '<path d="M12 6v12M6 12h12"/>',
   full: '<path d="M14 5h5v5M19 5l-6 6M10 19H5v-5M5 19l6-6"/>',
+  shelve: '<path d="M4 5h16v4H4zM5.5 9v9.5A.5.5 0 0 0 6 19h12a.5.5 0 0 0 .5-.5V9M10 12.5h4"/>',
+  back: '<path d="M9 6L5 10l4 4M5.5 10H14a5 5 0 0 1 0 10h-3"/>',
   // the kinds of work
   code: '<path d="M8.5 7L4 12l4.5 5M15.5 7L20 12l-4.5 5"/>',
   review: '<path d="M3 12s3.2-6 9-6 9 6 9 6-3.2 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.6"/>',

@@ -1,3 +1,4 @@
+import type { IncomingHttpHeaders } from 'node:http';
 import { isIP } from 'node:net';
 import { hostname } from 'node:os';
 import type { RequestHandler } from 'express';
@@ -32,19 +33,21 @@ function trustedHost(host: string): boolean {
   return isIP(name.replace(/^\[|\]$/g, '')) > 0 || ownNames().includes(name) || name.endsWith('.ts.net');
 }
 
+// Why a request is turned away; null = it is one of ours.
+export function refused(headers: IncomingHttpHeaders): 'host' | 'origin' | null {
+  const host = headers.host ?? '';
+  if (!trustedHost(host)) return 'host';
+  const { origin } = headers;
+  return origin !== undefined && (!URL.canParse(origin) || new URL(origin).host !== host.toLowerCase()) ? 'origin' : null;
+}
+
 export const onlyOwnPages: RequestHandler = (req, res, next) => {
   res.set('Content-Security-Policy', "frame-ancestors 'self'"); // and nobody shows it inside their page
-  const host = req.headers.host ?? '';
-  if (!trustedHost(host)) {
-    res.status(403).json({
-      error: '看板不认识这个地址。请用 127.0.0.1 或这台电脑的 Tailscale 地址打开；要用别的域名，先在 .env 里设 DASHBOARD_URL。',
-    });
-    return;
-  }
-  const origin = req.headers.origin;
-  if (origin !== undefined && (!URL.canParse(origin) || new URL(origin).host !== host.toLowerCase())) {
-    res.status(403).json({ error: '这个请求来自别的网页，看板没有执行。' });
-    return;
-  }
-  next();
+  const why = refused(req.headers);
+  if (!why) return next();
+  res.status(403).json({
+    error: why === 'host'
+      ? '看板不认识这个地址。请用 127.0.0.1 或这台电脑的 Tailscale 地址打开；要用别的域名，先在 .env 里设 DASHBOARD_URL。'
+      : '这个请求来自别的网页，看板没有执行。',
+  });
 };

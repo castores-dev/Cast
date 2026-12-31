@@ -149,9 +149,9 @@ export function chosen({ card, answer }: Pick<Past, 'card' | 'answer'>): string 
 }
 
 // Every project at a glance, for the list of them: what waits for the CEO and how many are at work.
-export async function overview(db: Db): Promise<{ id: string; name: string; paused: boolean; waiting: number; running: number }[]> {
+export async function overview(db: Db): Promise<{ id: string; name: string; paused: boolean; archived: boolean; waiting: number; running: number }[]> {
   return (await db.query(
-    `SELECT p.id, p.name, p.paused,
+    `SELECT p.id, p.name, p.paused, p.archived_at IS NOT NULL AS archived,
        (SELECT count(*)::int FROM decisions d WHERE d.project_id = p.id AND d.level = 'ceo' AND d.status = 'open') AS waiting,
        ((SELECT count(*) FROM agents a WHERE a.project_id = p.id AND a.status = 'running')
          + (SELECT count(*) FROM workers w WHERE w.project_id = p.id AND w.status = 'running'))::int AS running

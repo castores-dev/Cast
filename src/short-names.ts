@@ -37,9 +37,9 @@ type Nameless = { id: string; project_id: string; title: string; about: string }
 export async function nameless(db: Db): Promise<Map<string, Nameless[]>> {
   const { rows } = await db.query<Nameless>(
     `SELECT 't' || t.id AS id, t.project_id, t.title, left(t.brief, 300) AS about FROM tasks t JOIN projects p ON p.id = t.project_id
-     WHERE t.short IS NULL AND NOT p.paused AND t.status NOT IN ('done', 'cancelled')
+     WHERE t.short IS NULL AND NOT p.paused AND p.archived_at IS NULL AND t.status NOT IN ('done', 'cancelled')
      UNION ALL SELECT 'w' || w.id, w.project_id, w.title, left(w.spec->>'brief', 300) FROM workers w JOIN projects p ON p.id = w.project_id
-     WHERE w.short IS NULL AND NOT p.paused AND w.status IN ('queued', 'running')`,
+     WHERE w.short IS NULL AND NOT p.paused AND p.archived_at IS NULL AND w.status IN ('queued', 'running')`,
   );
   return Map.groupBy(rows.filter((r) => (tried.get(r.id) ?? 0) < TRIES), (r) => r.project_id);
 }

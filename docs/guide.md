@@ -19,7 +19,11 @@ The main agent reads the repository and publishes a first report. No code change
 
 **Settings → Changes** lists what is not live yet and what has gone live, down to each file. **View changes** on a release decision opens the changes it is about. **Settings → Tests** lists the tests that agents have run, with results and output, read from the logs on your computer.
 
+**Preview** runs the web page of the project beside the conversation: the version of any agent, or what is live. The start command is found in the project (`package.json`, `manage.py`, a Python package `preview`, a plain `index.html`), registered by an agent or typed by you, and is shown before it runs for the first time. A picture of the page goes into the message field. One preview runs per project; it stops after 30 minutes without use.
+
 Send a request at any time, also while the main agent is at work: it gets it with its next step. **Later** keeps an idea on a list without starting it. A task can be changed or stopped from its page or in the conversation.
+
+Search for a project beside **New** (⌘K or Ctrl+K). A finished project can be archived, on its row in the sidebar or under **Settings → Projects**: its agents stop, it leaves the sidebar, and nothing is deleted. The search still finds it, and **Restore** brings it back as it was.
 
 On the command line, with a ready-made team (`solo`, `standard` or `layered`):
 
@@ -69,6 +73,7 @@ For push notifications, set `NOTIFY` to `bark`, `ntfy` or `telegram`. See [.env.
 - **Releases:** `git push` is denied for agents. The coordinator pushes `main` after your approval.
 - **Secrets:** Reading `.env` files is denied, and the coordinator's own variables are not passed to agents. Keep secrets out of the repository and `projects/*.yaml`.
 - **Commands:** The allowlist is `allowed_bash` in `projects/<name>.yaml`.
+- **Preview:** The start command runs the project's code under your user account, as it would in a terminal. The page is served on a port of its own, where the dashboard is reachable, and cannot send requests to the dashboard.
 - **Suggested teams:** The proposal uses file and folder names, sizes and commit counts. File contents are not read.
 
 Report vulnerabilities through [SECURITY.md](../SECURITY.md).
@@ -114,6 +119,7 @@ Cast 0.1 is an early release, used daily on macOS with one production project.
 - Releases push to `main`. Pull requests are planned.
 - On Linux, Codex does not write code or commit: team members that do need Claude Code there.
 - Other CLIs are experimental and work on macOS only.
+- Preview is for web pages. Pictures need macOS, or an installed Chrome, Edge or Chromium.
 - Role prompts and tool responses are in Chinese. Agents write in the project language.
 - Linux is covered by automated tests only. Windows is untested.
 - No installer or desktop app.

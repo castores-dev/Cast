@@ -45,6 +45,7 @@ import {
   type WorkerResult,
 } from './workers.ts';
 import {
+  activeProjects,
   appendDecisionContext,
   claimAgentForRun,
   consecutiveErrors,
@@ -62,7 +63,6 @@ import {
   setAgentRuntime,
   setMemoryBase,
   submissionStats,
-  listProjects,
   logEvent,
   overdueDefaultDecisions,
   releaseAgent,
@@ -358,7 +358,7 @@ export class Scheduler {
   }
 
   private async wakeArchivists(): Promise<void> {
-    for (const p of await listProjects(this.db)) {
+    for (const p of await activeProjects(this.db)) {
       const org = loadOrg(p.id);
       const stats = await submissionStats(this.db, p.id);
       const { rows } = await this.db.query(
@@ -436,7 +436,7 @@ export class Scheduler {
   // Cards the CEO has not answered for a while get a push to the phone.
   private async remind(): Promise<void> {
     if (!this.opts.notifier) return;
-    for (const p of await listProjects(this.db)) {
+    for (const p of await activeProjects(this.db)) {
       try {
         const { notify, language } = loadOrg(p.id);
         await remindOverdueDecisions(this.db, this.opts.notifier, p.id, notify, new Date(), language);
@@ -464,7 +464,7 @@ export class Scheduler {
 
   // Whether any project uses this runtime at all; one that is off everywhere is not even probed.
   private async switchedOn(runtime: string): Promise<boolean> {
-    return (await listProjects(this.db)).some((p) => runtimeUse(currentOrg(p.id), runtime) !== 'off');
+    return (await activeProjects(this.db)).some((p) => runtimeUse(currentOrg(p.id), runtime) !== 'off');
   }
 
   // While a runtime is limited, a cheap probe finds out when it accepts work again.

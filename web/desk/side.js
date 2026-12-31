@@ -7,7 +7,7 @@ const RING = '<svg viewBox="10 10 80 80" aria-hidden="true"><g class="turn"><pat
 const SPEED = 38; // degrees a second
 const rings = new Map(); // project → { angle, speed }
 let ringing = false;
-const turns = (p) => p.running > 0 && !p.waiting && !p.paused;
+const turns = (p) => p.running > 0 && !p.waiting && !p.paused && !p.archived;
 function ringFrame(at) {
   const dt = Math.min(0.05, (at - (ringFrame.last ?? at)) / 1000);
   ringFrame.last = at;
@@ -41,7 +41,7 @@ function ring() {
 }
 
 // ---- the projects, and the agents of the open one ----
-const projectLine = (p) => (p.paused ? t('已暂停') : p.waiting ? t('{n} 项待确认', { n: p.waiting }) : p.running ? t('{n} 个 agent 运行中', { n: p.running }) : t('空闲'));
+const projectLine = (p) => (p.archived ? t('已归档') : p.paused ? t('已暂停') : p.waiting ? t('{n} 项待确认', { n: p.waiting }) : p.running ? t('{n} 个 agent 运行中', { n: p.running }) : t('空闲'));
 
 const AROUND = 2 * Math.PI * 14.9;
 // a portrait inside a ring that shows how far the task is
@@ -64,6 +64,7 @@ const taskOf = (a) => {
 // why somebody does not work right now
 function restOf(a) {
   const sub = subscription(state.settings[a.name]?.runtime ?? state.main.now);
+  if (state.project.archived) return t('已归档');
   if (state.decisions.some((d) => d.raised_by === a.id)) return t('待确认');
   if (state.project.paused) return t('已暂停');
   if (sub?.use === 'off') return t('{name} 已停用', { name: sub.name });
@@ -75,7 +76,7 @@ const workersOf = (a) => state.workers.filter((w) => w.lead_id === a.id && ['que
 function agentRow(a, depth) {
   const task = taskOf(a);
   const running = a.status === 'running';
-  const waits = state.decisions.some((d) => d.raised_by === a.id);
+  const waits = !state.project.archived && state.decisions.some((d) => d.raised_by === a.id);
   const line = running ? t('运行中') : restOf(a) || (task ? task.status : t('空闲'));
   const name = titleOf(a);
   const more = running ? stepText(now.agents[a.id]) : line; // what it does at this very moment, for whoever points at it
@@ -104,22 +105,34 @@ function teamHtml() {
   const archivist = state.agents.find((a) => a.role === 'archivist' && a.status === 'running');
   return (main ? workersOf(main).map((w) => workerRow(w, 0)).join('') : '') + under('director', 0) + (archivist ? agentRow(archivist, 0) : '');
 }
+// What is archived is only there when it is searched for, or open.
+let seeking = '';
+const seekable = (p) => `${p.name} ${p.id} ${p.place?.name ?? ''}`.toLowerCase();
+function listed() {
+  if (!seeking) return projects.filter((p) => !p.archived || p.id === project);
+  const words = seeking.toLowerCase().split(/\s+/);
+  return projects.filter((p) => words.every((w) => seekable(p).includes(w))).sort((a, b) => a.archived - b.archived);
+}
 function renderSide() {
   const box = $('#projs');
-  const ids = projects.map((p) => p.id).join('\n');
+  const rows = listed();
+  const ids = rows.map((p) => `${p.id} ${p.archived}`).join('\n') || (seeking && '-');
   if (box.shown !== ids) {
     box.shown = ids;
-    box.innerHTML = projects.map((p) => `<section class="proj" data-project="${esc(p.id)}"><button type="button" class="root"><span class="ring">${RING}</span><span><b>${esc(p.name)}</b><small></small></span></button><ul class="team"></ul></section>`).join('');
+    box.innerHTML = rows.map((p) => {
+      const does = p.archived ? t('恢复') : t('归档');
+      return `<section class="proj${p.archived ? ' gone' : ''}" data-project="${esc(p.id)}"><button type="button" class="root"><span class="ring">${RING}</span><span><b>${esc(p.name)}</b><small></small></span></button><button type="button" class="put" title="${does}" aria-label="${esc(`${does} ${p.name}`)}">${ic(p.archived ? 'back' : 'shelve')}</button><ul class="team"></ul></section>`;
+    }).join('') || (seeking ? `<p class="none">${t('没有匹配的项目')}</p>` : '');
   }
-  for (const row of box.children) {
+  for (const row of box.querySelectorAll('.proj')) {
     const p = projects.find((x) => x.id === row.dataset.project);
     const open = p.id === project;
     row.classList.toggle('on', open);
-    row.classList.toggle('need', p.waiting > 0);
+    row.classList.toggle('need', p.waiting > 0 && !p.archived);
     $('.root', row).setAttribute('aria-current', open);
     $('.root b', row).textContent = p.name;
     $('.root small', row).textContent = projectLine(p);
-    renderTeam($('.team', row), open && state ? teamHtml() : '');
+    renderTeam($('.team', row), open && state && !seeking ? teamHtml() : '');
   }
   ring();
 }
@@ -130,20 +143,82 @@ function renderTeam(box, html) {
   for (const li of box.children) li.classList.toggle('still', !known.size || known.has(li.dataset.key));
 }
 $('#projs').addEventListener('click', (e) => {
-  const id = e.target.closest('.root')?.closest('.proj').dataset.project;
+  const id = e.target.closest('.root, .put')?.closest('.proj').dataset.project;
   if (!id) return;
+  if (e.target.closest('.put')) return void attempt(() => (projects.find((p) => p.id === id).archived ? restore(id) : archive(id)));
+  seek('');
   Settings.close();
   $('#app').classList.remove('aside');
   $('#side-open').setAttribute('aria-expanded', false);
   if (id !== project) openProject(id);
 });
 
+// ---- finding a project ----
+const seeker = $('#seek input');
+function seek(text) {
+  if (seeker.value.trim() !== text) seeker.value = text;
+  if (seeking === text) return;
+  seeking = text;
+  $('#projs').scrollTop = 0;
+  renderSide();
+}
+seeker.addEventListener('input', () => seek(seeker.value.trim()));
+seeker.addEventListener('keydown', (e) => {
+  if (e.isComposing) return;
+  if (e.key === 'Enter' && seeking) $('#projs .root')?.click();
+  if (e.key !== 'Escape') return;
+  e.stopPropagation(); // the settings stay open
+  if (seeker.value) seek('');
+  else seeker.blur();
+});
+$('#side').addEventListener('keydown', (e) => {
+  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  const all = [seeker, ...document.querySelectorAll('#projs .root')];
+  const at = all.indexOf(e.target);
+  if (!step || at < 0 || e.isComposing) return;
+  e.preventDefault();
+  all[at + step]?.focus();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key.toLowerCase() !== 'k' || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+  e.preventDefault();
+  if (getComputedStyle($('#side')).display === 'none') $('#side-open').click();
+  seeker.focus();
+  seeker.select();
+});
+
+// ---- putting a project away, and back ----
+async function archive(id) {
+  const p = projects.find((x) => x.id === id);
+  if (p.running && !confirm(t('归档 {name}？正在运行的步骤会立即中断，进度保留，恢复后接着做。', { name: p.name }))) return;
+  await api(`/projects/${encodeURIComponent(id)}/archive`, {});
+  p.archived = true;
+  const next = id === project && projects.find((x) => !x.archived);
+  toast(t('{name} 已归档', { name: p.name }), t('撤销'), () => attempt(async () => {
+    await restore(id);
+    if (next) await openProject(id);
+  }));
+  if (next) await openProject(next.id);
+  await loadProjects();
+  if (id === project) await refresh();
+  Settings.draw(true);
+}
+async function restore(id) {
+  const p = projects.find((x) => x.id === id);
+  await api(`/projects/${encodeURIComponent(id)}/restore`, {});
+  p.archived = false;
+  toast(t('{name} 已恢复', { name: p.name }));
+  await loadProjects();
+  if (id === project) await refresh();
+  Settings.draw(true);
+}
+
 // ---- the dials: what is used of the first two subscriptions that are in use ----
-// The ticks are the shortest window a subscription is counted in, the thin arc inside is the longer one, if there is one.
-// Ticks beyond the limit are short: that part the user keeps. With nothing reported the dial stays empty.
+// The arc is as long as the number in it says: the shortest window a subscription is counted in. With nothing reported
+// it stays empty.
 const DIALS = 2;
-const TICKS = 29;
 const SWEEP = 250;
+const DIAL_R = 30;
 const degrees = (share) => -SWEEP / 2 + SWEEP * share;
 function arc(r, share) {
   const point = (a) => {
@@ -152,12 +227,9 @@ function arc(r, share) {
   };
   return `M${point(degrees(0))}A${r} ${r} 0 ${SWEEP * share > 180 ? 1 : 0} 1 ${point(degrees(share))}`;
 }
-function dialSvg([short, long]) {
-  const lit = short ? Math.round(Math.min(1, short.used) * TICKS) : 0;
-  const keep = short ? Math.round(short.at * TICKS) : 0;
-  const ticks = Array.from({ length: TICKS }, (_, i) => `<path class="${i < lit ? 'lit' : ''}" d="M44 ${i < keep ? 3 : 7}V12" transform="rotate(${degrees(i / (TICKS - 1))} 44 44)"/>`).join('');
-  const inner = !long ? '' : `<path class="long" d="${arc(27, long.at)}"/>${long.used > 0.005 ? `<path class="long lit" d="${arc(27, Math.min(1, long.used))}"/>` : ''}`;
-  return `<svg viewBox="0 0 88 76" aria-hidden="true">${ticks}${inner}</svg>`;
+function dialSvg([short]) {
+  const used = Math.min(1, short?.used ?? 0);
+  return `<svg viewBox="12 12 64 52" aria-hidden="true"><path d="${arc(DIAL_R, 1)}"/>${used > 0.005 ? `<path class="lit" d="${arc(DIAL_R, used)}"/>` : ''}</svg>`;
 }
 const topSubs = () => (state?.subscriptions ?? []).filter((s) => s.use !== 'off').slice(0, DIALS);
 function renderDials() {

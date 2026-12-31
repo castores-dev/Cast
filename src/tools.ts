@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { emitChange } from './bus.ts';
 import type { Db } from './db/pool.ts';
 import {
   answerDecision,
@@ -27,6 +28,7 @@ import { changeTask, isOpen, stopTask, type Hands } from './change-task.ts';
 import { condenseLog } from './runlog.ts';
 import { getQuota } from './quota.ts';
 import { PICTURE, pictureIn, shownType } from './pictures.ts';
+import { MAX_COMMAND } from './preview/how.ts';
 import { KIND, reviewSettings, route, runSettings, whyNot, type Route } from './routing.ts';
 import type { Ask } from './runtimes/types.ts';
 import {
@@ -342,6 +344,23 @@ export function buildMcpServer(db: Db, agent: Agent, ask?: Ask, hands: Hands | n
       const hits = m ? searchMemory(m, query, limit) : [];
       await logEvent(db, project, agent.id, 'memory.search', { query, hits: hits.length });
       return ok(hits.map((h) => `【${h.where}】\n${h.text}`).join('\n\n') || '没有找到。换个说法，或少用几个词再试。');
+    },
+  );
+
+  tool(
+    'set_preview',
+    '项目里做出能在浏览器里打开的页面后，登记怎么启动它，CEO 在 Cast 里点「预览」就能看到。命令变了再登记一次。只是登记，不会运行：CEO 第一次点「启动」时会看到这条命令。',
+    {
+      command: z.string().trim().min(1).max(MAX_COMMAND).regex(/^[^\x00-\x1f\x7f]+$/, '写在一行里').describe('在项目文件夹里直接能跑、一直运行到被停下的命令，例如 npm run dev。端口用环境变量 PORT，或者在启动后打印本机网址'),
+      dir: z.string().max(200).default('').describe('在哪个文件夹里运行，相对项目根目录；根目录留空'),
+    },
+    async ({ command, dir }) => {
+      const at = projectPath(paths(project).worktree(agent.name), dir || '.', org.denied_paths);
+      if ('error' in at) return fail(at.error);
+      if (!existsSync(join(paths(project).worktree(agent.name), at.rel))) return fail(`没有 ${dir} 这个文件夹`);
+      await logEvent(db, project, agent.id, 'preview.suggested', { command, dir: at.rel });
+      emitChange({ projectId: project, type: 'preview' });
+      return ok('已登记。自己先确认这条命令能启动；CEO 随时可以在 Cast 里打开预览。');
     },
   );
 

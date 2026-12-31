@@ -101,13 +101,23 @@ export async function upsertProject(
   );
 }
 
-export async function listProjects(db: Db): Promise<{ id: string; name: string; paused: boolean }[]> {
-  return (await db.query('SELECT id, name, paused FROM projects ORDER BY created_at')).rows;
+type ProjectRow = { id: string; name: string; paused: boolean; archived: boolean };
+export async function listProjects(db: Db): Promise<ProjectRow[]> {
+  return (await db.query('SELECT id, name, paused, archived_at IS NOT NULL AS archived FROM projects ORDER BY created_at')).rows;
 }
+export const activeProjects = async (db: Db): Promise<ProjectRow[]> => (await listProjects(db)).filter((p) => !p.archived);
 
 export async function setPaused(db: Db, projectId: string, paused: boolean): Promise<void> {
   await db.query('UPDATE projects SET paused = $2 WHERE id = $1', [projectId, paused]);
   await logEvent(db, projectId, null, paused ? 'project.paused' : 'project.resumed');
+  emitChange({ projectId, type: 'project' });
+}
+
+// Whether it is paused is kept: it comes back as it was put away.
+export async function setArchived(db: Db, projectId: string, archived: boolean): Promise<void> {
+  const { rowCount } = await db.query('UPDATE projects SET archived_at = CASE WHEN $2 THEN now() END WHERE id = $1 AND (archived_at IS NOT NULL) <> $2', [projectId, archived]);
+  if (!rowCount) return;
+  await logEvent(db, projectId, null, archived ? 'project.archived' : 'project.restored');
   emitChange({ projectId, type: 'project' });
 }
 
@@ -264,7 +274,7 @@ export async function consecutiveErrors(db: Db, agentId: number): Promise<number
 export async function wokenAgents(db: Db): Promise<Agent[]> {
   return (await db.query(
     `SELECT a.* FROM agents a JOIN projects p ON p.id = a.project_id
-     WHERE a.status = 'idle' AND a.wake_requested_at <= now() AND NOT p.paused
+     WHERE a.status = 'idle' AND a.wake_requested_at <= now() AND NOT p.paused AND p.archived_at IS NULL
      ORDER BY a.wake_requested_at`,
   )).rows;
 }

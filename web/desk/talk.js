@@ -153,7 +153,7 @@ function renderFeed() {
   const box = $('#feed');
   const had = new Map([...box.children].map((e) => [e.dataset.key, e]));
   const list = [...(older ? [{ key: 'older', html: `<p class="older">${t('正在读取更早的记录…')}</p>` }] : []), ...blocks()];
-  if (!list.length && !state?.decisions.length) list.push({ key: 'empty', html: `<p class="gone">${t('还没有对话。在下方输入需求、想法，或添加图片和文件。')}</p>` });
+  if (!list.length && !state?.decisions.length && !state?.project.archived) list.push({ key: 'empty', html: `<p class="gone">${t('还没有对话。在下方输入需求、想法，或添加图片和文件。')}</p>` });
   let at = box.firstElementChild;
   for (const b of list) {
     let e = had.get(b.key);
@@ -221,7 +221,7 @@ let asking = null; // the id of the card that is shown
 const answers = {}; // decision → { picked: { question: { option, other } }, text, back, files }: what has been put in so far
 let compare = stored.get('desk-compare') === '1';
 const draftFor = (id) => (answers[id] ??= { picked: {}, text: '', back: null, files: [] });
-const waitingCards = () => [...(state?.decisions ?? [])].sort((a, b) => a.id - b.id);
+const waitingCards = () => [...((!state?.project.archived && state?.decisions) || [])].sort((a, b) => a.id - b.id);
 const card = () => waitingCards().find((d) => d.id === asking);
 const CONFIDENCE = { high: () => t('把握：高'), medium: () => t('把握：中'), low: () => t('把握：低') };
 
@@ -248,7 +248,7 @@ function askHtml(d) {
     ? `<div class="words">${area('back', a.back, t('需要补充什么？'))}</div><div class="acts"><button type="button" class="btn main" data-act="send-back">${t('退回补充')}</button><button type="button" class="btn quiet" data-act="no-back">${t('取消')}</button></div>`
     : `<div class="acts"><button type="button" class="btn main" data-act="send" data-key="send">${t('确认')}</button>
         ${questions.length > 1 ? `<button type="button" class="btn" data-act="all">${t('全部按推荐')}</button>` : ''}
-        ${deploy ? `<button type="button" class="btn" data-act="changes" data-key="changes">${t('查看改动')}</button>` : `<label class="btn quiet">${t('附件')}<input type="file" multiple accept="image/*,.pdf,.md,.markdown,.txt" data-files aria-label="${t('添加附件')}"></label>`}
+        ${deploy ? `<button type="button" class="btn" data-act="changes" data-key="changes">${t('查看改动')}</button><button type="button" class="btn" data-act="preview" data-key="preview">${t('预览')}</button>` : `<label class="btn quiet">${t('附件')}<input type="file" multiple accept="image/*,.pdf,.md,.markdown,.txt" data-files aria-label="${t('添加附件')}"></label>`}
         <span></span>${questions.length ? `<button type="button" class="btn quiet" data-act="compare" data-key="compare" aria-expanded="${compare}">${t('对比')}</button>` : ''}
         ${d.kind === 'choice' ? `<button type="button" class="btn quiet" data-act="back">${t('要求补充')}</button>` : ''}</div>`;
   const keys = questions.length === 1 && a.back === null ? `<p class="hint" style="margin-top:10px"><kbd style="margin-left:0">1–${questions[0].options.length}</kbd>${t('选择')}<kbd>Enter</kbd>${t('确认')}</p>` : '';
@@ -325,6 +325,7 @@ $('#ask').addEventListener('click', (e) => {
   switch (b.dataset.act) {
     case 'send': return void confirmCard();
     case 'changes': return void Settings.show('changes', `d${asking}`);
+    case 'preview': return void Preview.open(`a${card().raised_by}`);
     case 'send-back': return void (a.back.trim() ? answer({ rework: a.back.trim() }) : toast(t('请写明需要补充什么')));
     case 'all':
       for (const q of card().card.questions) (a.picked[q.id] ??= {}).option = q.recommendation;
@@ -465,16 +466,19 @@ $('#q').addEventListener('input', (e) => {
 });
 function showIndex(yes) {
   $('#app').classList.toggle('wide', !yes);
-  $('#fold').textContent = yes ? t('收起进展') : t('展开进展');
-  $('#fold').setAttribute('aria-expanded', yes);
+  const seen = yes && !$('#app').classList.contains('viewing');
+  $('#fold').textContent = phone.matches ? t('进展') : seen ? t('收起进展') : t('展开进展');
+  $('#fold').setAttribute('aria-expanded', seen);
 }
 $('#fold').addEventListener('click', () => {
-  const yes = $('#app').classList.contains('wide');
+  const yes = $('#app').classList.contains('wide') || $('#app').classList.contains('viewing');
+  Preview.close(); // both have the same place
   showIndex(yes);
   if (!narrow.matches) stored.set('desk-index', yes ? '' : 'closed');
 });
 const fitIndex = () => showIndex(!narrow.matches && stored.get('desk-index') !== 'closed');
 narrow.addEventListener('change', fitIndex);
+phone.addEventListener('change', fitIndex);
 fitIndex();
 
 // ---- the field: a message to the main agent, with pictures and files ----
@@ -570,7 +574,7 @@ function renderPlace() {
   if (!at) return;
   const branch = `${ic('branch')}<span>${esc(at.branch)}</span>`;
   const row = (p) => `<li><button type="button" data-place="${esc(p.id)}"${p.id === project ? ' aria-current="true"' : ''}><b>${esc(p.place.name)}</b><small>${esc(p.place.shown)}</small></button></li>`;
-  setHtml(box, `<div><span lang="en">${ic('computer')}Local</span><button type="button" data-choose aria-expanded="${choosing}" title="${esc(at.shown)}">${ic('folder')}<span>${esc(at.name)}</span></button>${at.url ? `<a href="${esc(at.url)}" target="_blank" rel="noreferrer" title="${esc(at.shown)}">${branch}</a>` : `<span>${branch}</span>`}</div>${choosing ? `<ul>${projects.filter((p) => p.place).map(row).join('')}<li><button type="button" data-elsewhere>${ic('plus')}${t('选择其他文件夹')}</button></li></ul>` : ''}`);
+  setHtml(box, `<div><span lang="en">${ic('computer')}Local</span><button type="button" data-choose aria-expanded="${choosing}" title="${esc(at.shown)}">${ic('folder')}<span>${esc(at.name)}</span></button>${at.url ? `<a href="${esc(at.url)}" target="_blank" rel="noreferrer" title="${esc(at.shown)}">${branch}</a>` : `<span>${branch}</span>`}</div>${choosing ? `<ul>${projects.filter((p) => p.place && (!p.archived || p.id === project)).map(row).join('')}<li><button type="button" data-elsewhere>${ic('plus')}${t('选择其他文件夹')}</button></li></ul>` : ''}`);
 }
 async function openPlaces(open) {
   if (open === choosing || (!open && !(await slide($('#place ul'), false)))) return;
@@ -614,16 +618,19 @@ function noticeLines() {
 function renderBar() {
   const p = here();
   $('#name').textContent = p?.name ?? '';
-  document.title = `${p?.waiting ? `(${p.waiting}) ` : ''}${p?.name ?? 'Cast'}`;
+  document.title = `${p?.waiting && !p.archived ? `(${p.waiting}) ` : ''}${p?.name ?? 'Cast'}`;
   field.placeholder = phone.matches ? t('发送需求或想法') : t('给 {name} 发送需求、想法、图片或文件', { name: p?.name ?? '' });
   field.setAttribute('aria-label', field.placeholder);
   renderPlace();
-  $('#all').hidden = !state;
+  $('#view-open').hidden = !state;
+  $('#all').hidden = !state || state.project.archived;
+  $('#shelved').hidden = !($('#box').hidden = !!p?.archived);
   $('#all').textContent = state?.project.paused ? t('全部继续') : t('全部暂停');
-  const lines = state ? noticeLines() : [];
+  const lines = state && !state.project.archived ? noticeLines() : [];
   $('#notice').hidden = !lines.length;
   setHtml($('#notice'), lines.map(esc).join('<br>'));
 }
+$('#shelved button').addEventListener('click', () => attempt(() => restore(project)));
 $('#all').addEventListener('click', () => attempt(async () => {
   const paused = state.project.paused;
   if (!paused && !confirm(t('暂停全部任务？正在运行的步骤会立即中断，进度保留，继续后接着做。'))) return;

@@ -11,9 +11,13 @@ PAGES.projects = {
   title: () => t('项目'),
   html() {
     if (setup) return setup.team?.member ? memberHtml(setup.team.member) : wizardHtml();
-    return heading(t('项目'), btn('new-project', t('新建或导入'), '', 'main')) + (projects.map((p) => `<div class="s-line who"><button type="button" data-do="open-project" data-v="${esc(p.id)}"><span class="t"><b><code>${esc(p.name)}</code></b></span><span>${projectLine(p)}</span><time>${p.id === project ? t('当前') : ''}</time></button></div>`).join('') || none(t('暂无项目')));
+    const row = (p) => `<div class="s-line who"><button type="button" data-do="open-project" data-v="${esc(p.id)}"><span class="t"><b><code>${esc(p.name)}</code></b></span><span>${p.archived ? '' : projectLine(p)}</span><time>${p.id === project ? t('当前') : ''}</time></button>${p.archived ? btn('restore', t('恢复'), p.id, 'quiet') : btn('archive', t('归档'), p.id, 'quiet')}</div>`;
+    const [on, away] = [projects.filter((p) => !p.archived), projects.filter((p) => p.archived)];
+    return heading(t('项目'), btn('new-project', t('新建或导入'), '', 'main')) + (on.map(row).join('') || none(t('暂无项目'))) + part(t('已归档'), away.map(row));
   },
 };
+DO.archive = (id) => archive(id);
+DO.restore = (id) => restore(id);
 DO['open-project'] = (id) => {
   Settings.close();
   if (id !== project) return openProject(id);

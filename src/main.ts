@@ -11,16 +11,18 @@ import { clearDrafts } from './new-project.ts';
 import { mcpUrl, Scheduler } from './scheduler.ts';
 import { notifierFromEnv } from './notify.ts';
 import { serveOnTailscale } from './remote.ts';
+import { Previews } from './preview/index.ts';
 import { createApp, createToolsDoor } from './server.ts';
-import { recoverStaleRuns } from './store.ts';
+import { activeProjects, recoverStaleRuns } from './store.ts';
 
 const db = createPool(config.databaseUrl);
 await waitForDb(db);
 await migrate(db);
 await recoverStaleRuns(db);
 clearDrafts();
-// Bring every project up to date with its org file (new agents such as the archivist, memory repo, worktrees).
-for (const { id } of (await db.query('SELECT id FROM projects')).rows) {
+// Bring every project up to date with its org file (new agents such as the archivist, memory repo, worktrees);
+// one that is archived, when it is restored.
+for (const { id } of await activeProjects(db)) {
   await initProject(db, loadOrg(id)).catch((e) => console.error(`[startup] could not refresh project ${id}:`, e?.message ?? e));
 }
 const imported = await importLegacyMemoryFiles(db);
@@ -49,7 +51,7 @@ async function shutdown(code: number, force = true): Promise<void> {
     console.log('graceful restart: waiting for running agents to finish their turn…');
     await scheduler.drain();
   }
-  await scheduler.stop();
+  await Promise.all([scheduler.stop(), previews.stopAll()]);
   stopRemote?.();
   server.close();
   door.close();
@@ -63,7 +65,8 @@ const system = {
   diskCommit: headCommit,
   restart: (force: boolean) => void shutdown(RESTART_EXIT_CODE, force),
 };
-const app = createApp(db, scheduler, system);
+const previews = new Previews(db, { closed: () => [(door.address() as AddressInfo).port] });
+const app = createApp(db, scheduler, system, { previews });
 const server = app.listen(config.port, config.host, () => {
   console.log(`Cast ${commit}: http://${config.host}:${config.port}`);
   // Who is signed in and can do what decides who gets the work, so ask before anyone starts; it brings usage numbers, too.
@@ -72,7 +75,7 @@ const server = app.listen(config.port, config.host, () => {
 
 const stopRemote =
   config.remoteAccess === 'tailscale'
-    ? serveOnTailscale(createApp(db, scheduler, system, { remote: true }), config.port)
+    ? serveOnTailscale(createApp(db, scheduler, system, { remote: true, previews }), config.port)
     : null;
 
 process.on('SIGINT', () => void shutdown(0));

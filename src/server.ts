@@ -11,7 +11,7 @@ import { answerSchema, checkAnswer, formatIssues, type Answer } from './decision
 import { applyOrg, orgDraft, orgTemplates, OrgChanged, planOrg, type Plan } from './org-edit.ts';
 import { DIRECTOR, MAX_LEVELS } from './org-tree.ts';
 import { mainNow, mainOrder } from './main-agent.ts';
-import { agentSettings, agentsOn, currentOrg, listOrgIds, loadOrg, mayStart, pauseLimits, roles, roleWords, runtimeUse, saveAgentSettings, saveSubscription, type Org } from './project.ts';
+import { agentSettings, agentsOn, currentOrg, initProject, listOrgIds, loadOrg, mayStart, pauseLimits, roles, roleWords, runtimeUse, saveAgentSettings, saveSubscription, type Org } from './project.ts';
 import { notifierFromEnv, push } from './notify.ts';
 import { onlyOwnPages } from './origin.ts';
 import { occupancy } from './memory-budget.ts';
@@ -20,6 +20,7 @@ import { getQuota, heldBy, listQuota, sinceReset } from './quota.ts';
 import { usageReport } from './usage.ts';
 import { runningNow } from './progress.ts';
 import { condenseLog } from './runlog.ts';
+import { Previews } from './preview/index.ts';
 import { changeAt, diffOf, live, notLive, pictureOf } from './changes.ts';
 import { testRun, testRuns } from './test-runs.ts';
 import { getWorker, listWorkers, updateWorker } from './workers.ts';
@@ -36,6 +37,7 @@ import { which } from './runtimes/program.ts';
 import { abilitiesOf, addSubscription, canLead, listSubscriptions, loginCommand, nameOf, orderSubscriptions, removeSubscription, renameSubscription } from './subscriptions.ts';
 import type { Scheduler } from './scheduler.ts';
 import {
+  activeProjects,
   addIdea,
   closeIdea,
   getAgent,
@@ -59,6 +61,7 @@ import {
   recentReviews,
   sendMessage,
   setAgentRuntime,
+  setArchived,
   setPaused,
   usageToday,
 } from './store.ts';
@@ -123,8 +126,9 @@ export function createApp(
   db: Db,
   scheduler: Scheduler | null,
   system?: SystemControl,
-  opts: { remote?: boolean } = {},
+  opts: { remote?: boolean; previews?: Previews } = {},
 ): express.Express {
+  const previews = opts.previews ?? new Previews(db);
   const app = express();
   app.use(onlyOwnPages);
   if (opts.remote) {
@@ -174,7 +178,7 @@ export function createApp(
   });
 
   api.get('/projects', async (_req, res) => {
-    res.json(await listProjects(db));
+    res.json(await activeProjects(db));
   });
 
   api.get('/projects/:id/state', async (req, res) => {
@@ -401,6 +405,21 @@ export function createApp(
     res.json({ ok: true });
   });
 
+  // Put away: nobody works on it until it is restored. Nothing of it is deleted.
+  api.post('/projects/:id/archive', async (req, res) => {
+    await setArchived(db, req.params.id, true);
+    await Promise.all([scheduler?.pauseProject(req.params.id), previews.stop(req.params.id)]);
+    res.json({ ok: true });
+  });
+  api.post('/projects/:id/restore', async (req, res) => {
+    const { id } = req.params;
+    // what the start of the coordinator does for the others
+    await initProject(db, loadOrg(id)).catch((e) => console.error(`[restore] could not refresh project ${id}:`, e?.message ?? e));
+    await setArchived(db, id, false);
+    void scheduler?.tick();
+    res.json({ ok: true });
+  });
+
   // Whether each vendor's CLI is there and signed in, and on which plan.
   api.get('/accounts', async (_req, res) => {
     const accounts = (await scheduler?.accounts()) ?? {};
@@ -506,6 +525,21 @@ export function createApp(
     const org = await create(db, String(req.params.id), req.body ?? {}, req.body?.like);
     void scheduler?.tick();
     return { id: org.id, name: org.name };
+  }));
+
+  // The pages of the project, running (preview/index.ts).
+  api.get('/projects/:id/preview', step((req) => previews.look(String(req.params.id), req.query.key ? String(req.query.key) : undefined)));
+  api.get('/projects/:id/preview/run', step((req) => ({ run: previews.run(String(req.params.id), 'looking' in req.query) })));
+  api.post('/projects/:id/preview', step((req) => {
+    const { key, command, dir } = req.body ?? {};
+    return previews.start(String(req.params.id), String(key), { command: command === null ? null : String(command ?? ''), dir: String(dir ?? '') });
+  }));
+  api.post('/projects/:id/preview/stop', step((req) => previews.stop(String(req.params.id))));
+  api.post('/projects/:id/preview/picture', step(async (req) => {
+    const { path, x, y, local, session, width, height } = req.body ?? {};
+    // the page has the same name as this one, so the browser sends its cookies here, too
+    const moment = { path: String(path ?? '/'), x, y, local: { ...local }, session: { ...session }, cookie: req.headers.cookie ?? '', width, height };
+    return { png: (await previews.picture(String(req.params.id), moment)).toString('base64') };
   }));
 
   // Changes an agent's runtime / model / effort in the org file; the next run uses it.

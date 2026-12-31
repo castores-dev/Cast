@@ -302,7 +302,7 @@ export async function getWorker(db: Db, id: number): Promise<Worker | undefined>
 export async function queuedWorkers(db: Db): Promise<Worker[]> {
   return (await db.query(
     `SELECT w.* FROM workers w JOIN projects p ON p.id = w.project_id
-     WHERE w.status = 'queued' AND NOT p.paused ORDER BY w.id`,
+     WHERE w.status = 'queued' AND NOT p.paused AND p.archived_at IS NULL ORDER BY w.id`,
   )).rows;
 }
 

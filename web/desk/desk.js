@@ -12,7 +12,7 @@ async function refresh() {
 }
 function render() {
   const p = here();
-  if (p && state) Object.assign(p, { waiting: state.decisions.length, paused: state.project.paused });
+  if (p && state) Object.assign(p, { waiting: state.decisions.length, paused: state.project.paused, archived: state.project.archived });
   renderSide();
   renderBar();
   renderAsk();
@@ -23,6 +23,7 @@ function render() {
   Settings.draw();
 }
 async function openProject(id) {
+  Preview.reset();
   if (project) stored.set(`desk-draft-${project}`, field.value);
   project = id;
   stored.set('desk-project', id);
@@ -42,6 +43,7 @@ async function openProject(id) {
   $('#q').value = find = '';
   $('#feed').replaceChildren();
   render();
+  $('#projs .on')?.scrollIntoView({ block: 'nearest' }); // among many
   await refresh();
   await Promise.all([loadFeed(), loadIndex()]);
   Settings.load();
@@ -51,7 +53,7 @@ async function openProject(id) {
 async function loadProjects() {
   projects = await api('/overview');
   if (!projects.some((p) => p.id === project)) {
-    const last = projects.find((p) => p.id === stored.get('desk-project')) ?? projects[0];
+    const last = projects.find((p) => p.id === stored.get('desk-project')) ?? projects.find((p) => !p.archived) ?? projects[0];
     if (last) return openProject(last.id);
   }
   renderSide();
@@ -65,6 +67,7 @@ const FEED = ['idea', 'decision', 'talk'];
 function onChange({ projectId, type }) {
   if (type === 'system') return void refreshSystem();
   const mine = projectId === project || projectId === '*';
+  if (type === 'preview') return void (mine && attempt(Preview.changed));
   changed.add(mine ? type : 'elsewhere');
   soon ??= setTimeout(() => attempt(async () => {
     soon = null;

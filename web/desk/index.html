@@ -12,6 +12,8 @@
     })();
   </script>
   <title>Cast</title>
+  <link rel="preload" href="fonts/Geist.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/GeistMono.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -19,7 +21,10 @@
   <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><linearGradient id="ring-ink" gradientUnits="userSpaceOnUse" x1="20" y1="80" x2="80" y2="20"><stop offset="0" stop-color="#5d6370"/><stop offset="1" stop-color="#8d94a3"/></linearGradient></defs></svg>
   <div id="app">
     <nav id="side" aria-label="项目">
-      <button type="button" id="new"><i data-ic="plus"></i>New</button>
+      <div id="top">
+        <button type="button" id="new"><i data-ic="plus"></i>New</button>
+        <label id="seek"><i data-ic="research"></i><input type="search" placeholder="搜索项目" aria-label="搜索项目" aria-keyshortcuts="Meta+K Control+K" autocomplete="off"></label>
+      </div>
       <div id="projs"></div>
       <div id="foot">
         <div id="meters"></div>
@@ -31,6 +36,7 @@
       <button type="button" id="side-open" aria-label="项目" aria-expanded="false"><i data-ic="list"></i></button>
       <b id="name"></b><span id="link" role="status"></span>
       <button type="button" id="all" hidden></button>
+      <button type="button" id="view-open" aria-pressed="false" hidden>预览</button>
       <button type="button" id="fold" aria-expanded="true"></button>
     </header>
     <h2 id="tabs">进展</h2>
@@ -49,6 +55,7 @@
             <button id="send">发送</button>
           </div>
         </div>
+        <div id="shelved" hidden><span>已归档</span><button type="button" class="btn main">恢复</button></div>
         <div id="place" hidden></div>
       </form>
     </main>
@@ -58,6 +65,13 @@
       <h3>已定的决策</h3>
       <input id="q" type="search" placeholder="搜索决策" aria-label="搜索决策" autocomplete="off">
       <div id="list"></div>
+    </section>
+
+    <section id="view" aria-label="预览" hidden>
+      <header id="view-head"></header>
+      <div id="view-list" hidden></div>
+      <div id="view-body"></div>
+      <div id="view-stage" hidden><iframe title="预览" sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox" allow="clipboard-write; fullscreen"></iframe></div>
     </section>
 
     <section id="set" aria-label="设置" hidden>
@@ -75,6 +89,7 @@
   <script src="talk.js"></script>
   <script src="settings.js"></script>
   <script src="work.js"></script>
+  <script src="preview.js"></script>
   <script src="team.js"></script>
   <script src="new.js"></script>
   <script src="desk.js"></script>

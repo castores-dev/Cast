@@ -86,7 +86,7 @@ function changeHtml(x) {
     return folded(lineOf(f), `<span class="t file${f.status === 'deleted' ? ' gone' : ''}"><b>${esc(f.path.slice(cut))}<i>${f.status === 'renamed' ? '← ' : ''}${esc(from)}</i></b></span>${STATE[f.status] ? `<small>${STATE[f.status]()}</small>` : ''}${sums(f)}`, () => diffHtml(f));
   };
   return `<header><button type="button" class="back" data-do="change" data-v="">‹ ${t('改动')}</button><h1 title="${esc(x.title)}">${esc(nameOfChange(x))}</h1></header>`
-    + `<p class="s-note facts"><span>${t('{n} 个文件', { n: x.files.length })}</span>${sums(all)}${x.worker || !x.title ? '' : `<span>${esc(titleOf(agentById(x.agent)))}</span>`}${x.open ? btn('to-card', t('返回决策卡'), x.open) : ''}</p>`
+    + `<p class="s-note facts"><span>${t('{n} 个文件', { n: x.files.length })}</span>${sums(all)}${x.worker || !x.title ? '' : `<span>${esc(titleOf(agentById(x.agent)))}</span>`}${x.key.startsWith('d') ? '' : btn('preview', t('预览'), x.key)}${x.open ? btn('to-card', t('返回决策卡'), x.open) : ''}</p>`
     + (last ? folded(`commits-${x.key}`, `<span class="t"><b>${esc(last.subject)}</b></span><span>${t('{n} 个提交', { n: `${x.commits.length}${x.moreCommits ? '+' : ''}` })}</span><time>${when(last.at)}</time>`, () => `<ul class="commits">${x.commits.map(commit).join('')}</ul>`) : '')
     + (pictures.length ? `<div class="shown">${pictures.map(pictureHtml).join('')}</div>` : '')
     + (rest.length ? `<div class="files">${rest.map(file).join('')}</div>` : '');
