@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { emitChange } from './bus.ts';
@@ -23,11 +23,11 @@ import { reviewUnderWay, wordsFor } from './language.ts';
 import { MAX_ADJUST, occupancy, occupancyLine, openReview, percent, publishGate, sizeReport } from './memory-budget.ts';
 import { checkReview, type Checked } from './memory-quiz.ts';
 import { loadMemory, publishMemory, readDraft, resolveRulesDraft, rulesDraft, searchMemory, uncoveredCards, viewFor } from './memory.ts';
-import { attachmentsDir, attachmentsOf } from './attachments.ts';
+import { attachmentsDir, attachmentsOf, MAX_FILE_BYTES, MAX_FILES, SENDABLE, type Upload } from './attachments.ts';
 import { changeTask, isOpen, stopTask, type Hands } from './change-task.ts';
 import { condenseLog } from './runlog.ts';
 import { getQuota } from './quota.ts';
-import { PICTURE, pictureIn, shownType } from './pictures.ts';
+import { fileIn, PICTURE, pictureIn, shownType } from './pictures.ts';
 import { MAX_COMMAND } from './preview/how.ts';
 import { KIND, reviewSettings, route, runSettings, whyNot, type Route } from './routing.ts';
 import type { Ask } from './runtimes/types.ts';
@@ -762,10 +762,17 @@ function registerDirectorTools(db: Db, agent: Agent, tool: ToolFn): void {
     'reply',
     '在对话里对 CEO 说话，他马上能看到。他说了什么、问了什么，都用它回答；有他要知道的结果也用它说。他只看得到你用 reply 说的话，看不到你的其他输出。第一句就是结论。需要他选择或批准的，提决策卡，不要写在这里。',
     { text: z.string().min(1).max(4000).describe('Markdown。先说结论，再说必要的细节；短'), task_id: z.number().int().optional().describe('说的是哪个任务'),
-      answers: z.array(z.number().int()).describe('回应的是 CEO 的第几句（他每句话前面写着），可以一次回应几句；他没有问、你主动说的写 []') },
-    async ({ text, task_id, answers }) => {
+      answers: z.array(z.number().int()).describe('回应的是 CEO 的第几句（他每句话前面写着），可以一次回应几句；他没有问、你主动说的写 []'),
+      files: z.array(z.string().min(1).max(500)).max(MAX_FILES).optional().describe('直接放进对话给他看的东西：图片、表格（csv）、文档、音视频、单个网页文件。写你工作目录里的路径，或 "#12"（子 agent 12 画好的图片）') },
+    async ({ text, task_id, answers, files }) => {
       if (task_id !== undefined && (await getTask(db, task_id))?.project_id !== project) return fail(`任务 ${task_id} 不存在`);
-      const left = await answer(db, project, await currentRun(db, agent.id), answers, { text, taskId: task_id });
+      const sent: Upload[] = [];
+      for (const path of files ?? []) {
+        const file = await fileToSend(db, agent, loadOrg(project), path);
+        if (typeof file === 'string') return fail(`${path}：${file}`);
+        sent.push(file);
+      }
+      const left = await answer(db, project, await currentRun(db, agent.id), answers, { text, taskId: task_id, files: sent });
       return ok(left.length ? `CEO 看到了。他还有话你没有回应，处理完再结束这一轮：\n\n${inWords(left)}` : 'CEO 看到了。');
     },
   );
@@ -1312,6 +1319,20 @@ async function optionPicture(db: Db, agent: Agent, org: Org, picture: string): P
   const root = p.worktree(agent.name);
   const at = projectPath(root, picture, org.denied_paths);
   return 'error' in at ? at.error : pictureIn(root, join(root, at.rel));
+}
+
+// What the main agent puts into the conversation: named like the picture of an option, but of any kind that can be shown or
+// downloaded. A text says what is wrong.
+async function fileToSend(db: Db, agent: Agent, org: Org, path: string): Promise<Upload | string> {
+  if (/^#\d+$/.test(path)) {
+    const drawn = await optionPicture(db, agent, org, path);
+    return typeof drawn === 'string' ? drawn : { name: `${path.slice(1)}${shownType(drawn) ?? '.png'}`, data: drawn.toString('base64') };
+  }
+  if (!SENDABLE[extname(path).toLowerCase()]) return `这种文件发不了，可以发：${Object.keys(SENDABLE).join(' ')}`;
+  const root = paths(agent.project_id).worktree(agent.name);
+  const at = projectPath(root, path, org.denied_paths);
+  const data = 'error' in at ? at.error : fileIn(root, join(root, at.rel), MAX_FILE_BYTES);
+  return typeof data === 'string' ? data : { name: basename(path), data: data.toString('base64') };
 }
 
 // Before a deploy card reaches the CEO, another vendor's agent reviews the exact commit.

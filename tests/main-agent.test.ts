@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
@@ -111,6 +111,40 @@ test('what the CEO says arrives word for word, and only what the main agent answ
   await idle();
   assert.doesNotMatch(turns()[1].req.prompt, /按钮不要动/);
   await assert.rejects(tell('  '), /还没有写内容/);
+});
+
+test('what there is to see goes into the conversation itself: pictures and files, and a page only as a stranger', async () => {
+  const at = paths('solo').worktree('director');
+  writeFileSync(join(at, 'chart.png'), PNG);
+  writeFileSync(join(at, '价格.csv'), 'name,price\n"a, b",1\n');
+  writeFileSync(join(at, 'mock.html'), '<script>fetch("/api/projects")</script>');
+  writeFileSync(join(at, '.env'), 'SECRET=1');
+  writeFileSync(join(at, 'run.exe'), 'x');
+  const no: string[] = [];
+  fake.script('director', async (t) => {
+    for (const path of ['.env', 'run.exe', 'none.png', '../../../etc/passwd.txt', '#99']) no.push((await answer(t, '不该出现', { files: [path] })).text);
+    await answer(t, '三份都在这里。', { files: ['chart.png', '价格.csv', 'mock.html'] });
+  });
+  await tell('给我看看结果');
+  await idle();
+  for (const f of ['chart.png', '价格.csv', 'mock.html', '.env', 'run.exe']) rmSync(join(at, f));
+  assert.equal(no.length, 5);
+  assert.ok(no.every((s) => !s.includes('CEO 看到了')), no.join('\n'));
+  const feed = await api('/projects/solo/feed');
+  const said = feed.items.filter((x: any) => x.who === 'agent').at(-1);
+  assert.equal(said.text, '三份都在这里。');
+  assert.deepEqual(said.files.map((f: any) => f.name), ['chart.png', '价格.csv', 'mock.html']);
+  assert.ok(!feed.items.some((x: any) => x.text === '不该出现'), 'nothing is said without its files');
+
+  const open = (i: number, more = '') => fetch(`${base}/api/attachments/${said.files[i].id}${more}`);
+  const [picture, table, page, saved] = await Promise.all([open(0), open(1), open(2), open(1, '?download')]);
+  assert.deepEqual(Buffer.from(await picture.arrayBuffer()), PNG);
+  assert.match(table.headers.get('content-type')!, /^text\/csv; charset=utf-8/i);
+  assert.match(table.headers.get('content-disposition')!, /^inline/);
+  assert.match(saved.headers.get('content-disposition')!, /^attachment; .*%E4%BB%B7%E6%A0%BC\.csv$/);
+  assert.doesNotMatch(table.headers.get('content-security-policy') ?? '', /sandbox/);
+  assert.match(page.headers.get('content-security-policy')!, /^sandbox allow-scripts allow-popups;/, 'it has no part in the dashboard');
+  assert.doesNotMatch(page.headers.get('content-security-policy')!, /allow-same-origin/);
 });
 
 test('without reply its last words are the answer; a run that fails leaves the message for the next one', async () => {

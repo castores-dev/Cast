@@ -89,6 +89,12 @@ const ICONS = {
   full: '<path d="M14 5h5v5M19 5l-6 6M10 19H5v-5M5 19l6-6"/>',
   shelve: '<path d="M4 5h16v4H4zM5.5 9v9.5A.5.5 0 0 0 6 19h12a.5.5 0 0 0 .5-.5V9M10 12.5h4"/>',
   back: '<path d="M9 6L5 10l4 4M5.5 10H14a5 5 0 0 1 0 10h-3"/>',
+  copy: '<rect x="9" y="9" width="10.5" height="10.5" rx="1.5"/><path d="M15 9V6A1.5 1.5 0 0 0 13.5 4.5H6A1.5 1.5 0 0 0 4.5 6v7.5A1.5 1.5 0 0 0 6 15h3"/>',
+  done: '<path d="M5.5 12.5l4 4 9-9.5"/>',
+  save: '<path d="M12 4.5V15M7.8 11l4.2 4 4.2-4M5 19h14"/>',
+  page: '<path d="M7 4h7l4 4v11.5a.5.5 0 0 1-.5.5h-10a.5.5 0 0 1-.5-.5zM14 4v4h4"/>',
+  left: '<path d="M14 6.5L8.5 12l5.5 5.5"/>',
+  right: '<path d="M10 6.5l5.5 5.5-5.5 5.5"/>',
   pause: '<path d="M9 6.5v11M15 6.5v11"/>',
   play: '<path d="M8.5 6.5v11l9-5.5z"/>',
   // the kinds of work
@@ -132,14 +138,14 @@ function md(text, table) {
   while (at < lines.length) {
     const line = lines[at];
     if (/^\s*```/.test(line)) {
-      at++;
+      const [, lang] = /^\s*```\s*([\w+#.-]*)/.exec(lines[at++]);
       const code = take(/^(?!\s*```)/);
       at++;
-      out.push(`<pre>${esc(code.join('\n'))}</pre>`);
+      out.push(codeHtml(code.join('\n'), lang));
     } else if (/^\s*\|/.test(line)) {
       const cells = (r) => r.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
       const [head = [], ...rows] = take(/^\s*\|/).filter((r) => !/^\s*\|[\s:|-]+\|\s*$/.test(r)).map(cells);
-      out.push(table?.(head, rows) ?? `<table><thead><tr>${head.map((c) => `<th>${inline(c)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${inline(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`);
+      out.push(table?.(head, rows) ?? tableHtml(`<table><thead><tr>${head.map((c) => `<th>${inline(c)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${inline(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`));
     } else if (/^\s*[-*] /.test(line)) out.push(`<ul>${take(/^\s*[-*] /).map((l) => `<li>${inline(l.replace(/^\s*[-*] /, ''))}</li>`).join('')}</ul>`);
     else if (/^\s*\d+[.)] /.test(line)) out.push(`<ol>${take(/^\s*\d+[.)] /).map((l) => `<li>${inline(l.replace(/^\s*\d+[.)] /, ''))}</li>`).join('')}</ol>`);
     else if (/^> ?/.test(line)) out.push(`<blockquote>${take(/^> ?/).map((l) => inline(l.replace(/^> ?/, ''))).join('<br>')}</blockquote>`);
@@ -268,12 +274,3 @@ async function addFiles(list, files) {
 }
 const chipsOf = (list) => list.map((f, i) => `<button type="button" data-unfile="${i}" class="${f.preview ? 'shot' : ''}" title="${esc(f.name)}" aria-label="${t('移除')} ${esc(f.name)}">${f.preview ? `<img src="${f.preview}" alt="">` : esc(f.name)}<i>×</i></button>`).join('');
 const toSend = (list) => list.map(({ name, data }) => ({ name, data }));
-// files of a message that has been sent: pictures as they are, everything else by its name
-function filesHtml(files = []) {
-  const url = (f) => `/api/attachments/${f.id}`;
-  const isImage = (f) => /\.(png|jpe?g|gif|webp)$/i.test(f.name);
-  const pics = files.filter(isImage);
-  const docs = files.filter((f) => !isImage(f)).map((f) => `<a class="doc" href="${url(f)}" target="_blank" rel="noopener">${esc(f.name)}</a>`).join('');
-  return (docs && `<span class="docs">${docs}</span>`)
-    + (pics.length ? `<span class="shots">${pics.map((f) => `<a href="${url(f)}" target="_blank" rel="noopener"><img src="${url(f)}" alt="${esc(f.name)}"></a>`).join('')}</span>` : '');
-}

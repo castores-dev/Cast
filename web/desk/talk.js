@@ -59,7 +59,7 @@ function pastHtml(d) {
   const questions = d.card.questions ?? [];
   const list = questions.map((q) => {
     const got = a.answers?.[q.id] ?? {};
-    return `${questions.length > 1 || q.question !== d.title ? `<h3>${inline(q.question)}</h3>` : ''}<ul${pictured(q) ? ' class="pics"' : ''}>${q.options.map((o) => `<li${got.option === o.id ? ' class="on"' : ''}>${hasPicture(o) ? `<a href="${shotOf(o)}" target="_blank" rel="noopener"><img src="${shotOf(o)}" alt=""></a>` : ''}<b>${esc(o.label)}</b>${got.option === o.id ? `<em>${t('已选择')}</em> ` : ''}${esc(meaning(o.cost))}</li>`).join('')}${got.other ? `<li class="on"><b>${esc(got.other)}</b></li>` : ''}</ul>`;
+    return `${questions.length > 1 || q.question !== d.title ? `<h3>${inline(q.question)}</h3>` : ''}<ul${pictured(q) ? ' class="pics"' : ''}>${q.options.map((o) => `<li${got.option === o.id ? ' class="on"' : ''}>${hasPicture(o) ? `<button type="button" ${optionView(o)}><img src="${shotOf(o)}" alt=""></button>` : ''}<b>${esc(o.label)}</b>${got.option === o.id ? `<em>${t('已选择')}</em> ` : ''}${esc(meaning(o.cost))}</li>`).join('')}${got.other ? `<li class="on"><b>${esc(got.other)}</b></li>` : ''}</ul>`;
   }).join('');
   const inside = `<div class="in"><div class="md">${md(d.context)}</div>${d.kind === 'deploy' ? `<p><button type="button" class="to" data-changes="d${d.id}">${t('查看改动')}</button></p>` : ''}${list || `<h3>${inline(d.card.question ?? '')}</h3>`}${!questions.length && a.text ? `<p>${esc(a.text)}</p>` : ''}${a.rework !== undefined ? `<p>${t('要求补充：')}${esc(a.rework)}</p>` : ''}${filesHtml(a.files)}</div>`;
   return `<section class="was" data-decision="${d.id}"><button type="button" data-open="d${d.id}" aria-expanded="true"><span>${esc(d.title)}</span><b>${esc(label ? (chosen && d.status === 'defaulted' ? `${chosen} · ${label}` : label) : chosen)}</b></button>${inside}</section>`;
@@ -77,7 +77,8 @@ function answerOf(d) {
 // An option may be shown rather than told; a question with pictures has its options side by side.
 const hasPicture = (o) => Number.isInteger(o?.picture);
 const pictured = (q) => q.options.some(hasPicture);
-const shotOf = (o) => `/api/attachments/${o.picture}`;
+const shotOf = (o) => fileUrl(o.picture);
+const optionView = (o) => `data-out="view" data-kind="image" data-id="${o.picture}" data-name="${esc(o.label)}" aria-label="${t('放大')} ${esc(o.label)}"`;
 const meaning = (cost) => (/^[\s—–-]*$/.test(cost ?? '') ? '' : cost); // a dash says that there is no cost
 
 // ---- what is said ----
@@ -98,10 +99,14 @@ function saidHtml(x, text, latest) {
   const long = text.length > LONG && !latest;
   const open = unfolded.has(x.key);
   const under = [long && `<button type="button" class="to" data-open="${x.key}" aria-expanded="${open}">${open ? t('收起') : t('展开全文')}</button>`, x.task && about(x.task)].filter(Boolean).join('');
-  return `<div class="me"><div class="md${long && !open ? ' clip' : ''}">${answerHtml(text)}</div>${under ? `<p class="under">${under}</p>` : ''}</div>`;
+  return `<div class="me"><div class="md${long && !open ? ' clip' : ''}">${answerHtml(text)}</div>${filesHtml(x.files)}<p class="under${under ? '' : ' bare'}">${under}${outTool('said', 'copy', t('复制全文'), `data-v="${x.key}"`)}</p></div>`;
 }
+OUT.said = (b) => copying(b, () => {
+  const x = items.find((y) => y.key === b.dataset.v);
+  return copyText((x.note ?? x.text).trim());
+});
 const youHtml = (bubble, over = '', under = '') => `${over ? `<p class="over">${over}</p>` : ''}${bubble}${under ? `<p class="sent">${under}</p>` : ''}`;
-const bubble = (x) => `<div class="you">${esc(x.text)}${filesHtml(x.files)}</div>`;
+const bubble = (x) => `<div class="you">${typedHtml(x.text)}${filesHtml(x.files)}</div>`;
 
 // what the conversation tells by itself, in one line
 const LEFT = { limit: () => t('{name} 已到上限'), off: () => t('{name} 已停用'), 'signed-out': () => t('{name} 未登录') };
@@ -121,7 +126,7 @@ function decisionHtml(d) {
   const open = `data-open="d${d.id}" aria-expanded="false"`;
   if (['withdrawn', 'defaulted'].includes(d.status)) return `<section class="note" data-decision="${d.id}"><button type="button" ${open}>${[d.title, chosen, SETTLED[d.status]()].filter(Boolean).map(esc).join(' · ')}</button></section>`;
   const text = esc(d.answer?.rework ?? chosen);
-  return `<section data-decision="${d.id}">${youHtml(`<button type="button" class="you set" ${open}>${text}${chosenPictures(d)}${filesHtml(d.answer?.files)}</button>`, [d.title, d.status === 'rework' && SETTLED.rework()].filter(Boolean).map(esc).join(' · '))}</section>`;
+  return `<section data-decision="${d.id}">${youHtml(`<button type="button" class="you set" ${open}>${text}${chosenPictures(d)}${filesHtml(d.answer?.files, true)}</button>`, [d.title, d.status === 'rework' && SETTLED.rework()].filter(Boolean).map(esc).join(' · '))}</section>`;
 }
 function entryHtml(x, latest) {
   if (x.kind === 'decision') return decisionHtml(x.decision);
@@ -230,7 +235,7 @@ function optionHtml(q, o, n, chosen) {
   const why = [...(o.pros ?? []).map((x) => `<span><i>+</i>${esc(x)}</span>`), ...(o.cons ?? []).map((x) => `<span><i>−</i>${esc(x)}</span>`)].join('');
   const button = `<button type="button" class="opt${o.id === q.recommendation ? ' rec' : ''}" role="radio" aria-checked="${chosen}" data-key="o-${esc(q.id)}-${esc(o.id)}" data-q="${esc(q.id)}" data-o="${esc(o.id)}">${hasPicture(o) ? `<img src="${shotOf(o)}" alt="" decoding="sync">` : ''}<kbd>${n + 1}</kbd><span><b>${esc(o.label)}</b>${says}<span>${esc(meaning(o.cost))}</span></span></button>`;
   const more = compare && why ? `<div class="pros">${why}</div>` : '';
-  return !pictured(q) ? button + more : `<div class="${hasPicture(o) ? 'pic' : 'plain'}" role="none">${button}${hasPicture(o) ? `<a class="full" href="${shotOf(o)}" target="_blank" rel="noopener" title="${t('查看原图')}" aria-label="${t('查看原图')}: ${esc(o.label)}">${ic('full')}</a>` : ''}${more}</div>`;
+  return !pictured(q) ? button + more : `<div class="${hasPicture(o) ? 'pic' : 'plain'}" role="none">${button}${hasPicture(o) ? `<button type="button" class="full" ${optionView(o)} title="${t('放大')}">${ic('full')}</button>` : ''}${more}</div>`;
 }
 function askHtml(d) {
   const a = draftFor(d.id);

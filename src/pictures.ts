@@ -19,11 +19,12 @@ export function pictureType(data: Buffer): '.png' | '.jpg' | '.webp' | null {
 // ---- pictures of what there is to choose from, on a decision card ----
 const MAX_SHOWN = 8 * 1024 * 1024;
 // `file`: in the worktree of whoever raises the card. Returns what is wrong with it in words.
-export function pictureIn(root: string, file: string): Buffer | string {
-  if (!existsSync(file) || !statSync(file).isFile()) return '没有这张图片';
+export const pictureIn = (root: string, file: string): Buffer | string => fileIn(root, file, MAX_SHOWN, '没有这张图片');
+export function fileIn(root: string, file: string, max: number, none = '没有这个文件'): Buffer | string {
+  if (!existsSync(file) || !statSync(file).isFile()) return none;
   // a link may lead out of the worktree
   if (!realpathSync(file).startsWith(realpathSync(root) + sep)) return '不在你的工作目录里';
-  if (statSync(file).size > MAX_SHOWN) return '超过 8 MB';
+  if (statSync(file).size > max) return `超过 ${max / 1024 / 1024} MB`;
   return readFileSync(file);
 }
 export const shownType = (data: Buffer): string | null => (/^GIF8/.test(data.toString('latin1', 0, 4)) ? '.gif' : pictureType(data));

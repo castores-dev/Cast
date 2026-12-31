@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { Script } from 'node:vm';
+import { runInNewContext, Script } from 'node:vm';
 import { makeRemote, sampleCard, setupEnv, writeOrg } from './helpers.ts';
 
 const dir = setupEnv();
@@ -187,4 +187,37 @@ test('no two parts of the page at /desk/ use the same name for an action', () =>
   const names = readdirSync(where).filter((f) => f.endsWith('.js')).flatMap((f) => [...readFileSync(join(where, f), 'utf8').matchAll(/^(DO|BIND|PAGES)(?:\.(\w+)|\['([^']+)'\]) = /gm)].map((m) => `${m[1]} ${m[2] ?? m[3]}`));
   assert.ok(names.length > 80, `found only ${names.length}`);
   assert.deepEqual(names.filter((n, i) => names.indexOf(n) !== i), []); // the later one would win, without a word
+});
+
+// The scripts of the page, with a browser that has just enough to load them.
+function deskScripts(...files: string[]): any {
+  const none: any = new Proxy(() => none, { get: (_t, k) => (k === Symbol.toPrimitive ? () => '' : none), set: () => true });
+  const text = files.map((f) => readFileSync(join(import.meta.dirname, '../web', f), 'utf8')).join('\n').replaceAll("'use strict';", '');
+  return runInNewContext(`${text}\n({ md, typedHtml, filesHtml, fromCsv, asCsv })`, {
+    localStorage: { getItem: () => 'zh', setItem() {} }, navigator: { language: 'en' }, matchMedia: () => ({ matches: false }), window: {}, URL,
+    document: { documentElement: {}, querySelector: () => none, querySelectorAll: () => [], addEventListener() {} },
+  });
+}
+test('code stands in a box with its language and a button, tables can be taken along, and nothing written becomes markup', () => {
+  const { md, typedHtml, filesHtml, fromCsv, asCsv } = deskScripts('i18n.js', 'desk/words.js', 'desk/base.js', 'desk/output.js');
+  const code = md('Run this:\n```bash\nnpm test && echo "<b>"\n```\nDone.');
+  assert.match(code, /<div class="out code"><div class="hd"><span>bash<\/span><button [^>]*data-out="copy"/);
+  assert.match(code, /<code>npm test &amp;&amp; echo &quot;&lt;b&gt;&quot;<\/code>/);
+  assert.match(code, /<p>Done\.<\/p>$/);
+  assert.match(md('```\nnever closed'), /<code>never closed<\/code>/);
+  assert.match(md('| a | b |\n|---|---|\n| 1 | 2 |'), /data-out="csv".*<table>.*<td>2<\/td>/s);
+
+  assert.equal(typedHtml('a < b\nand ``` inside'), 'a &lt; b\nand ``` inside');
+  assert.match(typedHtml('look:\n```js\nlet a = 1;\n```\nwhy?'), /^look:<div class="out code">.*<span>js<\/span>.*<code>let a = 1;<\/code><\/pre><\/div>why\?$/s);
+
+  const files = [{ id: 1, name: 'a.png' }, { id: 2, name: '"><img src=x>.csv' }, { id: 3, name: 'b.zip' }, { id: 4, name: 'c.mp4' }];
+  const html = filesHtml(files);
+  assert.equal([...html.matchAll(/\?download"/g)].length, 5, 'each can be downloaded; what cannot be opened is by its name, too');
+  assert.ok(!html.includes('<img src=x>'));
+  assert.match(html, /<video controls/);
+  assert.doesNotMatch(filesHtml(files, true), /<(button|a) /);
+
+  const rows = [['名称', 'price'], ['a, "b"', '1'], ['two\nlines', '']];
+  assert.deepEqual(JSON.parse(JSON.stringify(fromCsv(asCsv(rows)))), rows);
+  assert.deepEqual(JSON.parse(JSON.stringify(fromCsv('a,b\n1,2\n'))), [['a', 'b'], ['1', '2']]);
 });

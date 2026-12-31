@@ -393,7 +393,10 @@ export function createApp(
       res.status(404).end();
       return;
     }
-    res.type(a.mime).sendFile(a.path, { immutable: true, maxAge: '30d', headers: { 'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(a.filename)}` } });
+    // A page or a drawing could run scripts in the dashboard's name, which answers cards: it is shown as a stranger's.
+    const stranger = /^(text\/html|image\/svg)/.test(a.mime) && { 'Content-Security-Policy': "sandbox allow-scripts allow-popups; connect-src 'none'; form-action 'none'; frame-ancestors 'self'" };
+    const how = req.query.download === undefined ? 'inline' : 'attachment';
+    res.type(a.mime).sendFile(a.path, { immutable: true, maxAge: '30d', headers: { 'X-Content-Type-Options': 'nosniff', ...stranger, 'Content-Disposition': `${how}; filename*=UTF-8''${encodeURIComponent(a.filename)}` } });
   });
 
   api.post('/projects/:id/pause', async (req, res) => {

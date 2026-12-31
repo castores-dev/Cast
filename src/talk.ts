@@ -16,11 +16,17 @@ export type Happened =
   | { what: 'nobody'; kind: string } // no subscription can do this kind of work
   | { what: 'stopped' }; // the CEO stopped the main agent's turn
 
-export async function say(db: Db, projectId: string, s: { who: 'agent' | 'system'; text?: string; taskId?: number | null; runId?: number | null; payload?: Happened }): Promise<number> {
+export async function say(db: Db, projectId: string, s: { who: 'agent' | 'system'; text?: string; taskId?: number | null; runId?: number | null; payload?: Happened; files?: Upload[] }): Promise<number> {
   const { rows } = await db.query(
     'INSERT INTO talk (project_id, who, text, task_id, run_id, payload) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
     [projectId, s.who, s.text ?? '', s.taskId ?? null, s.runId ?? null, s.payload ?? null],
   );
+  try {
+    if (s.files?.length) await saveAttachments(db, projectId, { talk: rows[0].id }, s.files);
+  } catch (e) {
+    await db.query('DELETE FROM talk WHERE id = $1', [rows[0].id]);
+    throw e;
+  }
   emitChange({ projectId, type: 'talk' });
   return rows[0].id;
 }
@@ -73,7 +79,7 @@ export async function giveBack(db: Db, runId: number): Promise<void> {
 }
 
 // The main agent answers: `to` are the messages of the CEO it says this to. Returns those it has read and still owes an answer.
-export async function answer(db: Db, projectId: string, runId: number | null, to: number[], s: { text: string; taskId?: number | null }): Promise<Said[]> {
+export async function answer(db: Db, projectId: string, runId: number | null, to: number[], s: { text: string; taskId?: number | null; files?: Upload[] }): Promise<Said[]> {
   await say(db, projectId, { who: 'agent', ...s, runId });
   await db.query(`UPDATE talk SET answered_at = now() WHERE project_id = $1 AND who = 'ceo' AND id = ANY($2) AND answered_at IS NULL`, [projectId, to]);
   return runId ? unanswered(db, runId) : [];

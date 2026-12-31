@@ -16,6 +16,23 @@ export const ALLOWED: Record<string, string> = {
   '.gif': 'image/gif',
   '.webp': 'image/webp',
 };
+// What the main agent may put into the conversation besides: the CEO looks at it there or downloads it.
+export const SENDABLE: Record<string, string> = {
+  ...ALLOWED,
+  '.csv': 'text/csv',
+  '.json': 'application/json',
+  '.html': 'text/html',
+  '.svg': 'image/svg+xml',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+  '.wav': 'audio/wav',
+  '.zip': 'application/zip',
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+};
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 export const MAX_FILES = 8;
 
@@ -65,7 +82,7 @@ export async function saveAttachments(db: Db, projectId: string, owner: Owner, f
     writeFileSync(path, bytes);
     const { rows } = await db.query(
       `INSERT INTO idea_attachments (${kind}_id, filename, mime, size, path) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-      [id, name, ALLOWED[extname(name).toLowerCase()], bytes.length, path],
+      [id, name, SENDABLE[extname(name).toLowerCase()], bytes.length, path],
     );
     saved.push({ id: Number(rows[0].id), name, path });
   }

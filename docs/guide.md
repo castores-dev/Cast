@@ -21,6 +21,8 @@ The main agent reads the repository and publishes a first report. No code change
 
 **Preview** runs the web page of the project beside the conversation: the version of any agent, or what is live. The start command is found in the project (`package.json`, `manage.py`, a Python package `preview`, a plain `index.html`), registered by an agent or typed by you, and is shown before it runs for the first time. A picture of the page goes into the message field. One preview runs per project. It stops 20 minutes after it was closed and starts again when it is opened.
 
+Whatever stands in the conversation has the buttons that fit it: code is copied in one click, a table is copied or downloaded as CSV, pictures, documents and single web pages open large and can be copied or downloaded. The main agent can put files of the project into the conversation itself.
+
 Send a request at any time, also while the main agent is at work: it gets it with its next step. **Later** keeps an idea on a list without starting it. A task can be changed or stopped from its page or in the conversation.
 
 Search for a project beside **New** (⌘K or Ctrl+K). A finished project can be archived, on its row in the sidebar or under **Settings → Projects**: its agents stop, it leaves the sidebar, and nothing is deleted. The search still finds it, and **Restore** brings it back as it was.
