@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/desk.jpg" width="880" alt="Cast: the team with its progress on the left, the conversation with a decision in the middle, past decisions on the right" />
+  <img src="docs/images/desk.jpg" width="880" alt="Cast: the team with its progress on the left, the conversation with a decision in the middle, progress and past decisions on the right" />
 </p>
 
 ## Install
@@ -96,7 +96,7 @@ Options, trade-offs, effort and a recommendation in one place. Nothing reaches `
 
 </td>
 <td width="50%">
-<img src="docs/images/decisions.jpg" alt="Past decisions in the conversation and in the searchable index" />
+<img src="docs/images/decisions.jpg" alt="Searchable index of past decisions" />
 </td>
 </tr>
 <tr>

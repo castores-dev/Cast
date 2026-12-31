@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/zh/desk.jpg" width="880" alt="Cast：左侧是团队和进度，中间是对话和待确认的决策，右侧是历史决策" />
+  <img src="docs/images/zh/desk.jpg" width="880" alt="Cast：左侧是团队和进度，中间是对话和待确认的决策，右侧是进展和历史决策" />
 </p>
 
 ## 安装
@@ -96,7 +96,7 @@ npm start
 
 </td>
 <td width="50%">
-<img src="docs/images/zh/decisions.jpg" alt="对话中的历史决策和可搜索的决策索引" />
+<img src="docs/images/zh/decisions.jpg" alt="可搜索的历史决策索引" />
 </td>
 </tr>
 <tr>
