@@ -89,6 +89,8 @@ const ICONS = {
   full: '<path d="M14 5h5v5M19 5l-6 6M10 19H5v-5M5 19l6-6"/>',
   shelve: '<path d="M4 5h16v4H4zM5.5 9v9.5A.5.5 0 0 0 6 19h12a.5.5 0 0 0 .5-.5V9M10 12.5h4"/>',
   back: '<path d="M9 6L5 10l4 4M5.5 10H14a5 5 0 0 1 0 10h-3"/>',
+  pause: '<path d="M9 6.5v11M15 6.5v11"/>',
+  play: '<path d="M8.5 6.5v11l9-5.5z"/>',
   // the kinds of work
   code: '<path d="M8.5 7L4 12l4.5 5M15.5 7L20 12l-4.5 5"/>',
   review: '<path d="M3 12s3.2-6 9-6 9 6 9 6-3.2 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.6"/>',

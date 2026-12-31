@@ -134,8 +134,9 @@ time { font: 13px var(--mono); color: var(--dim); }
 /* ---- the line on top ---- */
 .bar { grid-area: 1 / 2; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--line); padding: 0 10px 0 28px; font-size: 14px; }
 .bar b { font: 500 14px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bar span { flex: 1; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bar > span { flex: 1; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bar button { flex: none; height: 28px; padding: 0 10px; border-radius: 4px; color: var(--dim); }
+#all .ic { display: none; }
 .bar button:hover, .bar [aria-pressed="true"] { background: var(--soft); color: var(--ink); }
 #side-open { display: none; }
 
@@ -200,7 +201,8 @@ time { font: 13px var(--mono); color: var(--dim); }
 .ask fieldset { border: 0; margin: 0; padding: 0; }
 .q { margin-top: 14px; }
 .q > h3 { font-weight: 600; }
-.q > h3 small { font-weight: 400; font-size: 13px; color: var(--dim); margin-left: 8px; }
+.q > h3 span { margin-right: 8px; }
+.q > h3 small { display: inline-block; font-weight: 400; font-size: 13px; color: var(--dim); }
 .opts { margin-top: 8px; display: grid; gap: 2px; }
 .opt { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 0 6px; align-items: baseline; width: 100%; padding: 7px 12px; border-radius: 4px; }
 .opt:hover { background: var(--soft); }
@@ -209,6 +211,7 @@ time { font: 13px var(--mono); color: var(--dim); }
 .opt[aria-checked="true"] kbd { color: var(--ink); }
 .opt b { margin-right: 10px; }
 .opt em { font-size: 13px; margin-right: 10px; }
+.opt em, .opt span span { display: inline-block; } /* “1 day” goes to the next line as a whole */
 .opt em.no { color: var(--minus); }
 .opt span span { color: var(--dim); }
 .pros { display: grid; grid-template-columns: 30px minmax(0, 1fr); padding: 0 12px 8px; font-size: 14px; }
@@ -620,12 +623,25 @@ header > .back { flex: 0 0 100%; margin-bottom: -6px; text-align: left; }
   #say { padding-inline: 20px; }
   .bar { padding-left: 20px; }
 }
+@media (max-width: 1023px) {
+  .s-row { flex-wrap: wrap; row-gap: 8px; }
+  .s-row > div:first-child { flex: 1 1 9em; }
+  .o-row > button:not(.grip) { grid-template-columns: 46px minmax(0, 1fr); }
+  .o-row > button .cans, .o-row > button .crew { display: none; } /* both are inside the row */
+  .o-in { padding-left: 14px; }
+  .s-limit { grid-template-columns: minmax(0, 1fr) auto; }
+  .s-limit input { grid-area: 2 / 1; }
+  .s-limit output { grid-area: 2 / 2; min-width: 84px; }
+}
 @media (max-width: 760px) {
   #app, #app.wide, #app.viewing { grid-template-columns: minmax(0, 1fr); }
   #view { grid-area: 1 / 1 / 3; z-index: 2; }
   .bar, #talk { grid-column: 1; }
   .bar { padding-left: 8px; }
-  #side-open { display: grid; place-items: center; width: 36px; padding: 0; }
+  .bar { gap: 2px; }
+  #side-open, #all { display: grid; place-items: center; width: 36px; padding: 0; }
+  #all .ic { display: block; }
+  #all span { display: none; }
   #side { position: absolute; inset: 44px 0 0; border: 0; z-index: 1; display: none; }
   .aside #side { display: flex; }
   #index { grid-area: 2 / 1; width: 100%; border: 0; }
@@ -637,18 +653,11 @@ header > .back { flex: 0 0 100%; margin-bottom: -6px; text-align: left; }
   #set-close { position: static; height: auto; padding: 0 16px; border-radius: 0; border-bottom: 1px solid var(--line); }
   #set-close kbd, .hint { display: none; }
   #set-body header { padding-right: 0 !important; }
-  .s-row, .s-mix, .s-face { flex-wrap: wrap; row-gap: 8px; }
-  .s-row > div:first-child { flex: 1 1 9em; }
+  .s-mix, .s-face { flex-wrap: wrap; row-gap: 8px; }
   .s-line.who { padding-left: calc(var(--d, 0) * 18px); }
   .s-line.who > button { gap: 10px; }
   .s-line.who time:empty { display: none; }
   .s-add .menu, .s-add input { width: 100%; flex: 1 0 100%; }
-  .o-in { padding-left: 14px; }
-  .o-row > button:not(.grip) { grid-template-columns: 46px minmax(0, 1fr); }
-  .o-row > button .cans, .o-row > button .crew { display: none; } /* both are inside the row */
-  .s-limit { grid-template-columns: minmax(0, 1fr) auto; }
-  .s-limit input { grid-area: 2 / 1; }
-  .s-limit output { grid-area: 2 / 2; min-width: 84px; }
   #in, .ask textarea, #set input, #set textarea, #q, #seek input, #view-body label { font-size: 16px; }
 }
 @media (prefers-reduced-motion: reduce) { *, ::before { animation: none !important; transition: none !important; } }

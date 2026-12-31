@@ -241,7 +241,7 @@ function askHtml(d) {
   const rest = waitingCards().length - 1;
   const body = d.kind === 'open'
     ? `<div class="q"><h3>${inline(d.card.question)}</h3><p class="from">${esc(d.card.why_no_options)}</p><div class="words">${area('text', a.text, t('回答'))}</div></div>`
-    : questions.map((q) => `<div class="q">${questions.length > 1 || q.question !== d.title ? `<h3>${inline(q.question)}${CONFIDENCE[q.confidence] ? `<small>${CONFIDENCE[q.confidence]()}</small>` : ''}</h3>` : ''}
+    : questions.map((q) => `<div class="q">${questions.length > 1 || q.question !== d.title ? `<h3><span>${inline(q.question)}</span>${CONFIDENCE[q.confidence] ? `<small>${CONFIDENCE[q.confidence]()}</small>` : ''}</h3>` : ''}
         <div class="opts${pictured(q) ? ' pics' : ''}" role="radiogroup" aria-label="${esc(q.question)}">${q.options.map((o, n) => optionHtml(q, o, n, a.picked[q.id]?.option === o.id)).join('')}</div>
         ${deploy || a.back !== null ? '' : `<div class="words">${area(`other-${q.id}`, a.picked[q.id]?.other, t('其他回答或补充说明'))}</div>`}</div>`).join('');
   const back = a.back !== null
@@ -625,7 +625,10 @@ function renderBar() {
   $('#view-open').hidden = !state;
   $('#all').hidden = !state || state.project.archived;
   $('#shelved').hidden = !($('#box').hidden = !!p?.archived);
-  $('#all').textContent = state?.project.paused ? t('全部继续') : t('全部暂停');
+  const all = state?.project.paused ? t('全部继续') : t('全部暂停');
+  setHtml($('#all'), `${ic(state?.project.paused ? 'play' : 'pause')}<span>${all}</span>`); // a phone has room for one of the two
+  $('#all').title = phone.matches ? all : '';
+  $('#all').setAttribute('aria-label', all);
   const lines = state && !state.project.archived ? noticeLines() : [];
   $('#notice').hidden = !lines.length;
   setHtml($('#notice'), lines.map(esc).join('<br>'));
