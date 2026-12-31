@@ -228,7 +228,7 @@ const CONFIDENCE = { high: () => t('把握：高'), medium: () => t('把握：�
 function optionHtml(q, o, n, chosen) {
   const says = [o.id === q.recommendation && `<em>${t('推荐')}</em>`, o.id === q.default_option && `<em>${t('默认')}</em>`, o.reversible === false && `<em class="no">${t('不可撤销')}</em>`].filter(Boolean).join('');
   const why = [...(o.pros ?? []).map((x) => `<span><i>+</i>${esc(x)}</span>`), ...(o.cons ?? []).map((x) => `<span><i>−</i>${esc(x)}</span>`)].join('');
-  const button = `<button type="button" class="opt" role="radio" aria-checked="${chosen}" data-key="o-${esc(q.id)}-${esc(o.id)}" data-q="${esc(q.id)}" data-o="${esc(o.id)}">${hasPicture(o) ? `<img src="${shotOf(o)}" alt="" decoding="sync">` : ''}<kbd>${n + 1}</kbd><span><b>${esc(o.label)}</b>${says}<span>${esc(meaning(o.cost))}</span></span></button>`;
+  const button = `<button type="button" class="opt${o.id === q.recommendation ? ' rec' : ''}" role="radio" aria-checked="${chosen}" data-key="o-${esc(q.id)}-${esc(o.id)}" data-q="${esc(q.id)}" data-o="${esc(o.id)}">${hasPicture(o) ? `<img src="${shotOf(o)}" alt="" decoding="sync">` : ''}<kbd>${n + 1}</kbd><span><b>${esc(o.label)}</b>${says}<span>${esc(meaning(o.cost))}</span></span></button>`;
   const more = compare && why ? `<div class="pros">${why}</div>` : '';
   return !pictured(q) ? button + more : `<div class="${hasPicture(o) ? 'pic' : 'plain'}" role="none">${button}${hasPicture(o) ? `<a class="full" href="${shotOf(o)}" target="_blank" rel="noopener" title="${t('查看原图')}" aria-label="${t('查看原图')}: ${esc(o.label)}">${ic('full')}</a>` : ''}${more}</div>`;
 }

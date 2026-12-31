@@ -205,8 +205,9 @@ time { font: 13px var(--mono); color: var(--dim); }
 .q > h3 small { display: inline-block; font-weight: 400; font-size: 13px; color: var(--dim); }
 .opts { margin-top: 8px; display: grid; gap: 2px; }
 .opt { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 0 6px; align-items: baseline; width: 100%; padding: 7px 12px; border-radius: 4px; }
-.opt:hover { background: var(--soft); }
-.opt[aria-checked="true"] { background: var(--pick); }
+.opt:hover, .opt.rec { background: var(--soft); } /* the recommended one is a little brighter than the rest, the chosen one clearly so */
+.opt.rec:hover { background: color-mix(in srgb, var(--soft), var(--pick)); }
+.opt[aria-checked="true"], .opt[aria-checked="true"]:hover { background: var(--pick); }
 .opt kbd { font: 500 13px/1 var(--mono); color: var(--dim); }
 .opt[aria-checked="true"] kbd { color: var(--ink); }
 .opt b { margin-right: 10px; }
