@@ -55,6 +55,10 @@ leads:
   );
 }
 
+// Until a run is stopped. It may have been already, before its stand-in came to look: then no event follows.
+export const stopped = (signal: AbortSignal): Promise<void> =>
+  new Promise((r) => (signal.aborted ? r() : signal.addEventListener('abort', () => r(), { once: true })));
+
 export async function waitFor<T>(fn: () => Promise<T | undefined | null | false>, what: string, ms = 15000): Promise<T> {
   const until = Date.now() + ms;
   while (Date.now() < until) {

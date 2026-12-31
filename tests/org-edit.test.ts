@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { dirname, join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { parse, parseDocument } from 'yaml';
-import { gitIdentity, makeRemote, sampleCard, setupEnv, sh, waitFor } from './helpers.ts';
+import { gitIdentity, makeRemote, sampleCard, setupEnv, sh, stopped, waitFor } from './helpers.ts';
 
 // The organisation page: adding people, giving them another superior or job, letting them go.
 
@@ -309,7 +309,8 @@ test('a turn that is running stops, stays stopped, and unfinished tasks can be d
   let aborted = false;
   fake.script('web', async (_tools, req) => {
     save('web', 'src/web/a.ts', 'a = 1\n');
-    await new Promise<void>((r) => req.signal!.addEventListener('abort', () => { aborted = true; r(); }));
+    await stopped(req.signal);
+    aborted = true;
     throw new Error('killed');
   });
   await store.requestWake(db, (await agent('web')).id, 'go');

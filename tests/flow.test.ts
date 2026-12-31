@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { gitIdentity, makeRemote, sampleCard, setupEnv, sh, waitFor, writeOrg } from './helpers.ts';
+import { gitIdentity, makeRemote, sampleCard, setupEnv, sh, stopped, waitFor, writeOrg } from './helpers.ts';
 
 const dir = setupEnv();
 const remote = makeRemote(dir);
@@ -275,7 +275,7 @@ test('a run that passes the time limit is queued again and told why', async () =
   const org = readFileSync(orgFile, 'utf8');
   writeFileSync(orgFile, org.replace('run_timeout_minutes: 1', 'run_timeout_minutes: 0.005'));
   try {
-    fake.script('web', (_t, req) => new Promise((_, reject) => req.signal.addEventListener('abort', () => reject(new Error('killed')))));
+    fake.script('web', (_t, req) => stopped(req.signal).then(() => { throw new Error('killed'); }));
     await store.requestWake(db, web.id, '跑全量测试');
     const agent = await waitFor(async () => {
       const a = await store.getAgent(db, web.id);
@@ -416,7 +416,7 @@ test('a task that is changed or stopped reaches whoever works on it at once', as
   const busy = async (t: any, req: any) => {
     mail = (await t.call('get_inbox')).text;
     await t.call('update_task', { task_id: id, status: 'doing' });
-    await new Promise<void>((r) => req.signal.addEventListener('abort', () => r(), { once: true }));
+    await stopped(req.signal);
     return { isError: true, error: 'killed' };
   };
   s.start();

@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import type { RunRequest } from '../src/runtimes/types.ts';
-import { gitIdentity, makeRemote, setupEnv, sh, waitFor } from './helpers.ts';
+import { gitIdentity, makeRemote, setupEnv, sh, stopped, waitFor } from './helpers.ts';
 
 // The main agent: the conversation with the CEO, its own sub agents from the task to the release, stopping and
 // changing work, and going on with another subscription. The project has nobody else in it.
@@ -53,7 +53,7 @@ const told = async () => (await talk()).filter((s) => s.who === 'system').map((s
 const main = () => store.getDirector(db, 'solo');
 const turns = () => ran.filter((r) => r.req.name === 'director');
 const idle = () => waitFor(async () => { const a = await main(); return a.status === 'idle' && !a.wake_requested_at; }, 'the main agent to be done');
-const forever = (_t: unknown, req: RunRequest) => new Promise<void>((r) => req.signal.addEventListener('abort', () => r(), { once: true })).then(() => ({ isError: true, error: 'killed' }));
+const forever = (_t: unknown, req: RunRequest) => stopped(req.signal).then(() => ({ isError: true, error: 'killed' }));
 const idIn = (text: string) => Number(text.match(/#(\d+)/)?.[1]);
 
 before(async () => {
