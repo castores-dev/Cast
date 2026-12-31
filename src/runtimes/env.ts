@@ -6,6 +6,10 @@ import { DOTENV_KEYS } from '../config.ts';
 // inside such a session, passing them on would make the agents try to use that session's sign-in.
 const SESSION_VARS = /^(CLAUDECODE|CLAUDE_CODE_.*|CLAUDE_AGENT_SDK_.*|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_PREVIEW_.*)$/;
 
+// How long a call to one of the coordinator's tools may take. The command line tools give up after a minute by
+// themselves; publishing a whole review of the memory takes longer.
+export const TOOL_CALL_MS = 10 * 60_000;
+
 // The environment of an agent process. The coordinator's own .env stays out of it: the agents run
 // the project's code, which would otherwise pick up our DATABASE_URL, TEST_DATABASE_URL or bot token.
 // What a project's agents do need comes from `agent_env` in its org file.

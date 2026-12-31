@@ -46,7 +46,7 @@ export class FakeRuntime implements Runtime {
             call: async (name, args = {}) => {
               if (!client) throw new Error('this run has no coordinator tools');
               const r: any = await client.callTool({ name, arguments: args });
-              return { text: r.content?.[0]?.text ?? '', isError: Boolean(r.isError) };
+              return { text: (r.content ?? []).map((c: any) => c.text).join('\n'), isError: Boolean(r.isError) };
             },
           },
           req,

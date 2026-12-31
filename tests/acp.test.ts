@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type RequestListener, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { nowIn } from '../src/progress.ts';
 import { condenseLog } from '../src/runlog.ts';
-import { AcpRuntime, answerTo } from '../src/runtimes/acp.ts';
+import { AcpRuntime, answerTo, teamTool } from '../src/runtimes/acp.ts';
 import { NoProgram, programOf } from '../src/runtimes/program.ts';
 import type { RunRequest } from '../src/runtimes/types.ts';
 
@@ -19,6 +23,7 @@ const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user
 
 before(() => {
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'acp-')));
+  mkdirSync((process.env.TMPDIR = join(dir, 'tmp'))); // what stays behind there is ours, whoever else is running
   mkdirSync(join(dir, 'tool'));
   tool = join(dir, 'tool', 'sometool');
   copyFileSync(new URL('./acp-agent.mjs', import.meta.url), tool);
@@ -94,6 +99,83 @@ test('pictures come out of its answer or out of the files it wrote', { skip }, a
   for (const f of pictures!) assert.equal(readFileSync(f).toString('latin1', 1, 4), 'PNG');
 });
 
+// The coordinator's tools, as it offers them itself, and next to them a server that is none of the tool's business.
+const TOKEN = 'THE-TOKEN';
+const servers: Server[] = [];
+let calls = 0;
+const serve = async (answer: RequestListener): Promise<string> => {
+  const server = createServer(answer).listen(0, '127.0.0.1');
+  servers.push(server);
+  await new Promise((r) => server.once('listening', r));
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+};
+const coordinator = () =>
+  serve(async (req, res) => {
+    if (req.headers.authorization !== `Bearer ${TOKEN}`) return void res.writeHead(401).end();
+    if (req.method !== 'POST') return void res.writeHead(405).end();
+    const server = new McpServer({ name: 'coord', version: '0' });
+    server.registerTool('get_inbox', { description: 'letters' }, async () => (calls++, { content: [{ type: 'text', text: 'ONE LETTER' }] }));
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    await server.connect(transport);
+    await transport.handleRequest(req, res);
+  });
+after(() => servers.forEach((s) => (s.closeAllConnections(), s.close())));
+
+test('a standing agent has the tools of the team, and goes on with its session in the next run', { skip }, async () => {
+  const [toolsUrl, other] = [await coordinator(), await serve((_req, res) => void res.end('SECRET'))];
+  const png = join(dir, 'shot.PNG');
+  writeFileSync(png, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
+  const agent = {
+    name: 'director', kind: undefined, token: TOKEN, toolsUrl: `${toolsUrl}/mcp`, permissionMode: 'dontAsk' as const,
+    env: { OTHER_URL: other }, images: [png, join(dir, 'notes.pdf'), join(dir, 'gone.png')],
+  };
+
+  const first = await run('standing', agent);
+  assert.deepEqual([first.error, first.sessionId, first.contextTokens, first.costUsd, calls], [undefined, 's1', 2000, 0.5, 1]);
+  const seen = JSON.parse(first.resultText!);
+  assert.match(seen.prompt, /PROJECT RULE[\s\S]*read-only[\s\S]*"coord"[\s\S]*THE ROLE[\s\S]*THE TASK/);
+  assert.deepEqual(seen.more, [['image', 'image/png', true]]);
+  assert.match(seen.letters, /ONE LETTER/);
+  assert.deepEqual([seen.inbox, seen.byCommand, seen.otherPort], ['yes', 'refused: 7', 'refused: EPERM']);
+  assert.deepEqual(seen.asked, { unknown: 'no', posing: 'no', outside: 'yes', edit: 'no', execute: 'yes' });
+  const log = join(dir, 'standing.jsonl');
+  assert.match(condenseLog(log).join('\n'), /→ team get_inbox/);
+  assert.doesNotMatch(readFileSync(log, 'utf8'), new RegExp(TOKEN));
+
+  // the tool tells the first run again before it goes on
+  rmSync(log);
+  const second = await run('standing', { ...agent, sessionId: first.sessionId, permissionMode: 'acceptEdits', images: undefined });
+  assert.deepEqual([second.error, second.sessionId, second.contextTokens, second.costUsd, second.pictures], [undefined, 's1', 2000, 0.5, []]);
+  const then = JSON.parse(second.resultText!);
+  assert.deepEqual([then.prompt, then.more, then.inbox, then.asked.edit, calls], ['THE TASK', [], 'yes', 'yes', 2]);
+  assert.doesNotMatch(readFileSync(log, 'utf8'), /OLD/);
+
+  // one that takes a session up without telling it again, and says nothing of what it has cost
+  const third = await run('resuming', { ...agent, sessionId: 's1' });
+  assert.deepEqual([third.error, third.sessionId, third.costUsd, calls], [undefined, 's1', undefined, 3]);
+  assert.deepEqual([JSON.parse(third.resultText!).prompt, JSON.parse(third.resultText!).more], ['THE TASK', []], 'it takes no pictures');
+
+  for (const mode of ['standing', 'resuming']) {
+    const lost = await run(mode, { ...agent, sessionId: 'gone-429' });
+    assert.deepEqual([lost.sessionLost, lost.isError, lost.limited, lost.signedOut], [true, true, false, false], mode);
+  }
+  const out = await run('signed-out', { ...agent, sessionId: 's1' });
+  assert.deepEqual([out.signedOut, out.sessionLost, out.sessionId], [true, undefined, 's1'], 'nobody signed in: the session is still there');
+  assert.match((await run('guess', agent)).error!, /cannot carry an agent of the team: it does not go on with a session/);
+  assert.match((await run('standing', { ...agent, token: 'WRONG' })).error!, /the coordinator's tools do not answer/);
+});
+
+test('a call of the coordinator\'s tools is known by the name each tool gives it', () => {
+  const tools = new Set(['get_inbox', 'send_message']);
+  for (const title of ['mcp__coord__get_inbox', 'mcp_coord_get_inbox', 'coord_get_inbox', 'coord-get_inbox', '@coord/get_inbox', 'Tool: coord/get_inbox', 'get_inbox (coord MCP Server)', 'get_inbox', 'get_inbox: {"id": 1}'])
+    assert.equal(teamTool({ title }, tools), 'get_inbox', title);
+  for (const title of ['', 'web_lookup', 'evil_get_inbox', 'mcp__evil__get_inbox', 'get_inbox (evil MCP Server)', 'coord_drop_all', 'Search for get_inbox', 'get_inbox and more', 'https://coord/get_inbox'])
+    assert.equal(teamTool({ title, kind: 'other' }, tools), null, title);
+  assert.equal(teamTool({ title: 'get_inbox', kind: 'execute' }, tools), null, 'the title of a command is what the model wrote');
+  assert.equal(teamTool({ title: 'get_inbox', name: 'bash' }, tools), null);
+  assert.equal(teamTool({ title: 'Letters', name: 'coord_get_inbox', kind: 'read' }, tools), 'get_inbox');
+});
+
 test('how it ends: limit, no sign-in, too many turns, a crash, being stopped', { skip }, async () => {
   const [limit, out, long, crash, newer] = await Promise.all(['limit', 'signed-out', 'long', 'crash', 'new-protocol'].map((m) => run(m)));
   assert.deepEqual([limit.limited, limit.signedOut, limit.isError], [true, false, true]);
@@ -108,10 +190,16 @@ test('how it ends: limit, no sign-in, too many turns, a crash, being stopped', {
 });
 
 test('whether it is there and signed in, without a call to a model', { skip }, async () => {
-  assert.deepEqual(await runtime('hang').account(), { installed: true, loggedIn: true, plan: null });
-  assert.deepEqual(await runtime('signed-out').account(), { installed: true, loggedIn: false, plan: null });
+  assert.deepEqual(await runtime('hang').account(), { installed: true, loggedIn: true, plan: null, standing: false, sees: false });
+  assert.deepEqual(await runtime('standing').account(), { installed: true, loggedIn: true, plan: null, standing: true, sees: true });
+  assert.deepEqual(await runtime('resuming').account(), { installed: true, loggedIn: true, plan: null, standing: true, sees: false });
+  assert.deepEqual(await runtime('guess').account(), { installed: true, loggedIn: true, plan: null, standing: false, sees: false });
+  // it says what it can do before anybody is signed in
+  assert.deepEqual(await runtime('signed-out').account(), { installed: true, loggedIn: false, plan: null, standing: true, sees: false });
   assert.deepEqual(await new AcpRuntime(['no-such-tool-here'], join(dir, 'home')).account(), { installed: false, loggedIn: false, plan: null });
-  assert.match((await runtime('new-protocol').account()).trouble!, /version 2/);
+  const newer = await runtime('new-protocol').account();
+  assert.match(newer.trouble!, /version 2/);
+  assert.ok(!('standing' in newer) && !('sees' in newer));
   assert.deepEqual(await runtime('guess').probe(), { ok: true, error: undefined });
   assert.match((await runtime('limit').probe()).error!, /premium requests/);
 });
@@ -132,5 +220,6 @@ test('what a run is allowed to do when the tool asks', () => {
   const options = [{ optionId: 'a', kind: 'allow_always' }, { optionId: 'r', kind: 'reject_once' }];
   const ask = (kind: string, may: object) => (answerTo(kind, options, { write: false, online: false, commands: true, ...may }) as any).outcome.optionId;
   assert.deepEqual([ask('edit', {}), ask('edit', { write: true }), ask('fetch', {}), ask('fetch', { online: true }), ask('execute', { commands: false }), ask('read', {})], ['r', 'a', 'r', 'a', 'r', 'a']);
+  assert.deepEqual([ask('other', {}), ask('other', { standing: true }), ask('team', { standing: true })], ['a', 'r', 'a']);
   assert.deepEqual(answerTo('edit', [options[0]], { write: false, online: false, commands: true }), { outcome: { outcome: 'cancelled' } });
 });

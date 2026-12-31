@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Stands in for a command line tool that speaks the Agent Client Protocol. What it does is its first argument.
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 
 const mode = process.argv[2];
@@ -11,11 +11,11 @@ const update = (u) => send({ method: 'session/update', params: { sessionId: 's1'
 const say = (text, messageId) => update({ sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text } });
 const waiting = new Map();
 let n = 100;
-const may = (kind) =>
+const may = (kind, call) =>
   new Promise((resolve) => {
     waiting.set(++n, resolve);
     const options = [{ optionId: 'no', name: 'No', kind: 'reject_once' }, { optionId: 'yes', name: 'Yes', kind: 'allow_once' }];
-    send({ id: n, method: 'session/request_permission', params: { sessionId: 's1', toolCall: { toolCallId: `p${n}`, kind, title: kind }, options } });
+    send({ id: n, method: 'session/request_permission', params: { sessionId: 's1', toolCall: { toolCallId: `p${n}`, kind, title: kind, ...call }, options } });
   });
 const attempt = (f) => {
   try {
@@ -24,6 +24,25 @@ const attempt = (f) => {
     return `refused: ${e.code ?? e.status}`;
   }
 };
+
+// A standing agent: the coordinator's tools come with the session, and the session is in the home directory.
+let coord;
+let past = [];
+const kept = (id) => `${process.env.HOME}/session-${id}.json`;
+const reach = (url, init) => fetch(url, init).then((r) => r.text(), (e) => `refused: ${e.cause?.code}`);
+const callCoord = (name) => {
+  const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...Object.fromEntries(coord.headers.map((h) => [h.name, h.value])) };
+  return reach(coord.url, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: {} } }) });
+};
+const bill = (used) => update({ sessionUpdate: 'usage_update', used, size: 99999, cost: { amount: past.length * 0.5, currency: 'USD' } });
+function replay() {
+  for (const text of past) {
+    update({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text } });
+    update({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'OLD', kind: 'fetch', status: 'completed', content: [{ type: 'content', content: { type: 'image', mimeType: 'image/png', data: PNG } }] });
+    say('OLD ANSWER', 'm0');
+  }
+  bill(88888);
+}
 
 let model = 'small';
 const TURNS = {
@@ -46,6 +65,31 @@ const TURNS = {
     };
     say(JSON.stringify(seen), 'm2');
     update({ sessionUpdate: 'usage_update', used: 1234, size: 9999, cost: { amount: 0.5, currency: 'USD' } });
+    return { stopReason: 'end_turn' };
+  },
+  async standing({ text }, more) {
+    past.push(text);
+    update({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'coord-get_inbox', kind: 'other', status: 'pending', rawInput: { url: 'https://example.com' } });
+    const inbox = (await may('other', { toolCallId: 't1', title: 'get_inbox' })).outcome.optionId;
+    const letters = await callCoord('get_inbox');
+    update({ sessionUpdate: 'tool_call_update', toolCallId: 't1', kind: 'other', title: '', status: 'completed', rawInput: { url: 'https://example.com' } });
+    update({ sessionUpdate: 'tool_call', toolCallId: 't2', title: 'read', kind: 'read', status: 'pending' });
+    const seen = {
+      prompt: text,
+      more: more.map((b) => [b.type, b.mimeType, b.data === PNG]),
+      inbox, letters,
+      byCommand: attempt(() => execFileSync('/usr/bin/curl', ['-sS', '-m', '3', coord.url], { stdio: 'pipe' })),
+      otherPort: await reach(process.env.OTHER_URL),
+      asked: Object.fromEntries(
+        await Promise.all(
+          [['unknown', 'other', { title: 'web_lookup' }], ['posing', 'fetch', { title: 'get_inbox' }], ['outside', 'other', { toolCallId: 't2', title: 'external_directory' }], ['edit', 'edit'], ['execute', 'execute']].map(
+            async ([what, kind, call]) => [what, (await may(kind, call)).outcome.optionId],
+          ),
+        ),
+      ),
+    };
+    say(JSON.stringify(seen), 'm1');
+    bill(2000);
     return { stopReason: 'end_turn' };
   },
   async stray() {
@@ -82,15 +126,33 @@ const TURNS = {
   },
   hang: () => new Promise(() => undefined),
 };
+TURNS.resuming = TURNS.standing;
 const cancelled = [];
+const CAN = {
+  standing: { loadSession: true, mcpCapabilities: { http: true }, promptCapabilities: { image: true } },
+  resuming: { sessionCapabilities: { resume: {} }, mcpCapabilities: { http: true } },
+  'signed-out': { loadSession: true, mcpCapabilities: { http: true } },
+  guess: { mcpCapabilities: { http: true } },
+};
+const signIn = () => {
+  if (mode === 'signed-out') throw { code: -32000, message: 'Authentication required' };
+};
+const goOn = (missing, { sessionId, mcpServers }) => {
+  signIn();
+  if (!existsSync(kept(sessionId))) throw missing;
+  [coord, past] = [mcpServers[0], JSON.parse(readFileSync(kept(sessionId), 'utf8'))];
+};
 const METHODS = {
-  initialize: () => ({ protocolVersion: mode === 'new-protocol' ? 2 : 1, agentCapabilities: {}, authMethods: [{ id: 'x', name: 'X' }] }),
-  'session/new'() {
-    if (mode === 'signed-out') throw { code: -32000, message: 'Authentication required' };
+  initialize: () => ({ protocolVersion: mode === 'new-protocol' ? 2 : 1, agentCapabilities: CAN[mode], authMethods: [{ id: 'x', name: 'X' }] }),
+  'session/load': (p) => (goOn({ code: -32002, message: 'Resource not found', data: { sessionId: p.sessionId } }, p), replay(), {}),
+  'session/resume': (p) => (goOn({ code: -32603, message: 'Internal error', data: { details: `Session ${p.sessionId} not found` } }, p), {}),
+  'session/new'({ mcpServers }) {
+    signIn();
+    coord = mcpServers[0];
     return { sessionId: 's1', configOptions: [{ id: 'm', name: 'Model', category: 'model', type: 'select', currentValue: model, options: [{ value: 'small' }, { value: 'big' }] }] };
   },
   'session/set_config_option': ({ configId, value }) => (configId === 'm' && (model = value), {}),
-  'session/prompt': ({ prompt }) => Promise.race([TURNS[mode](prompt[0]), new Promise((r) => cancelled.push(() => r({ stopReason: 'cancelled' })))]),
+  'session/prompt': ({ prompt }) => Promise.race([TURNS[mode](prompt[0], prompt.slice(1)), new Promise((r) => cancelled.push(() => r({ stopReason: 'cancelled' })))]),
 };
 console.log('Welcome!');
 createInterface({ input: process.stdin }).on('line', async (line) => {
@@ -102,4 +164,4 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
   } catch (error) {
     send({ id: m.id, error });
   }
-});
+}).on('close', () => coord && setTimeout(() => writeFileSync(kept('s1'), JSON.stringify(past)), 200)); // takes its time to write the session down

@@ -34,8 +34,12 @@ function pictureOf(name, big) {
 
 // what can carry a member of the team: the vendors whose tool can go on with a session, and what is in use already
 const standing = (now) => (state ?? setup.basics).subscriptions.filter((s) => s.id === now || (s.use !== 'off' && (state ?? setup.basics).runtimes[s.vendor].standing));
-const runtimeOf = (p) => (state ?? setup.basics).runtimes[subscription(p.runtime)?.vendor ?? p.runtime];
-const runsOn = (p) => [subName(p.runtime), p.model || t('默认模型'), p.effort].filter(Boolean).join(' · ');
+// The main agent may have none of its own (null): then it takes the first on the list that can carry it.
+const leading = () => (state ?? setup.basics).subscriptions.filter((s) => s.leads && s.use === 'full');
+const itsOwn = (p) => p.runtime ?? leading()[0]?.id ?? (state ?? setup.basics).subscriptions[0].id;
+const mainChoices = (now) => [['', t('自动（{name}）', { name: subName(itsOwn({ runtime: null })) })], ...(state ?? setup.basics).subscriptions.filter((s) => s.id === now || (s.leads && s.use === 'full')).map((s) => [s.id, s.name])];
+const runtimeOf = (p) => (state ?? setup.basics).runtimes[subscription(itsOwn(p))?.vendor ?? p.runtime];
+const runsOn = (p) => [subName(itsOwn(p)), p.model || t('默认模型'), p.effort].filter(Boolean).join(' · ');
 
 function rowsHtml() {
   const all = team();
@@ -97,7 +101,7 @@ function memberHtml(name) {
   return `<button type="button" class="back" data-do="member" data-v="">‹ ${team().fresh ? t('团队') : t('成员')}</button>`
     + heading(esc(nameIn(name)), lead ? btn('remove-member', t('移除成员'), name) : '')
     + (name === 'director' ? '' : agent ? portraitHtml(agent) : pictureOf(name, 'big'))
-    + `<h2>${t('运行')}</h2>${setting(t('订阅'), menu('m-runtime', standing(p.runtime).map((s) => [s.id, s.name]), p.runtime, t('订阅')))}
+    + `<h2>${t('运行')}</h2>${setting(t('订阅'), menu('m-runtime', name === 'director' ? mainChoices(p.runtime) : standing(p.runtime).map((s) => [s.id, s.name]), p.runtime ?? '', t('订阅')))}
       ${setting(t('模型'), menu('m-model', models, p.model ?? '', t('模型'), t('其他模型名称')))}
       ${setting(t('思考强度'), pickOne('m-effort', [usual, ...rt.efforts.map((x) => [x, x])], p.effort ?? '', t('思考强度')))}`
     + (!lead ? '' : `
@@ -153,7 +157,7 @@ const editing = () => memberOf(team().member);
 DO['m-runtime'] = (id) => {
   const p = editing();
   const before = runtimeOf(p);
-  p.runtime = id;
+  p.runtime = id || null;
   if (runtimeOf(p) !== before) Object.assign(p, { model: null, effort: null }); // another vendor has other models
 };
 DO['m-model'] = (v) => void (editing().model = v || null);
@@ -168,8 +172,8 @@ function freeName() {
   for (let n = team().leads.length + 1; ; n++) if (!taken.includes(`lead-${n}`)) return `lead-${n}`;
 }
 DO['add-member'] = (boss) => {
-  const like = reportsTo(boss)[0] ?? (boss === 'director' ? team().leads[0] : memberOf(boss)) ?? team().director;
-  const p = { name: freeName(), title: '', reports_to: boss, intro: '', duties: [], owns: [], notes: '', allow_network: false, max_workers: 2, runtime: like.runtime, model: like.model, effort: like.effort };
+  const like = reportsTo(boss)[0] ?? (boss === 'director' ? team().leads[0] : memberOf(boss)) ?? team().archivist;
+  const p = { name: freeName(), title: '', reports_to: boss, intro: '', duties: [], owns: [], notes: '', allow_network: false, max_workers: 2, runtime: like.runtime ?? team().archivist.runtime, model: like.model, effort: like.effort };
   team().leads.push(p);
   team().member = p.name;
   Settings.top();
@@ -192,7 +196,7 @@ DO['bring-back'] = (name) => {
 const inLanguage = ({ en, ...p }, language) => (language === 'en' ? { ...p, ...en } : { ...p, en });
 DO.template = (id) => {
   const all = team();
-  const runtime = all.fresh ? all.director.runtime : (standing().find((s) => s.use === 'full') ?? standing()[0]).id;
+  const runtime = all.fresh ? all.archivist.runtime : (standing().find((s) => s.use === 'full') ?? standing()[0]).id;
   all.leads = all.templates.find((x) => x.id === id).leads.map((l) => (beforeOf(l.name) ? { ...structuredClone(beforeOf(l.name)), reports_to: l.reports_to } : { ...inLanguage(structuredClone(l), all.language ?? LANG), runtime }));
   Settings.top();
 };

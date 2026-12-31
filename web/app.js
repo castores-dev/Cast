@@ -354,7 +354,7 @@ function statusOf(a) {
   const rest = state.project.paused ? 'idle' : 'ready';
   if (state.decisions.some((d) => d.raised_by === a.id)) return { mood: state.project.paused ? 'idle' : 'wait', dot: 'wait', label: t('等你决定') };
   if (later) return { mood: rest, dot: '', label: t('{time} 恢复', { time: hm(a.wake_requested_at) }) };
-  if (state.subscriptions && (subscription(state.settings[a.name]?.runtime)?.use ?? 'off') === 'off') return { mood: 'idle', dot: '', label: t('停用中') };
+  if (state.subscriptions && (subscription(state.settings[a.name]?.runtime ?? state.main?.now)?.use ?? 'off') === 'off') return { mood: 'idle', dot: '', label: t('停用中') };
   if (a.wake_requested_at) return { mood: rest, dot: '', label: t('排队中') };
   return { mood: 'idle', dot: '', label: t('空闲') };
 }
@@ -676,21 +676,23 @@ function quotaNotice(q, s) {
 
 function runLabel(st) {
   if (!st) return '';
-  return [nameOf(st.runtime), st.model || t('默认模型'), st.effort ? t('强度 {effort}', { effort: st.effort }) : null].filter(Boolean).join(' · ');
+  return [st.runtime ? nameOf(st.runtime) : t('自动选订阅'), st.model || t('默认模型'), st.effort ? t('强度 {effort}', { effort: st.effort }) : null].filter(Boolean).join(' · ');
 }
 
 // What an agent runs on: three lists, of which the subscription decides what the other two offer.
 const accountChoices = () => state.subscriptions ?? Object.entries(state.runtimes).map(([id, r]) => ({ id, name: r.label, vendor: id }));
+// The director may have no subscription of their own: then it is the first that can carry one.
+const leading = () => accountChoices().find((s) => s.leads && s.use !== 'off')?.id ?? accountChoices()[0]?.id;
 const runFields = () => menuField('runtime', t('订阅')) + menuField('model', t('模型')) + menuField('effort', t('思考强度'));
-function fillRunFields(form, st) {
-  const vendor = (id) => subscription(id)?.vendor ?? id;
+function fillRunFields(form, st, main) {
+  const vendor = (id) => subscription(id || leading())?.vendor ?? id;
   const rt = state.runtimes[vendor(st.runtime)] ?? Object.values(state.runtimes)[0];
   const usual = { value: '', label: t('默认') };
   const list = (ids) => [usual, ...ids.map((id) => ({ value: id, label: id }))];
   fillField(form, 'runtime', {
-    items: accountChoices().map(({ id, name }) => ({ value: id, label: name })),
-    value: st.runtime,
-    pick: (runtime) => vendor(runtime) !== vendor(st.runtime) && fillRunFields(form, { runtime, model: null, effort: form.elements.effort.value }),
+    items: [...(main ? [{ value: '', label: t('自动选订阅') }] : []), ...accountChoices().filter((s) => !main || s.leads || s.id === st.runtime).map(({ id, name }) => ({ value: id, label: name }))],
+    value: st.runtime ?? '',
+    pick: (runtime) => vendor(runtime) !== vendor(st.runtime) && fillRunFields(form, { runtime, model: null, effort: form.elements.effort.value }, main),
   });
   fillField(form, 'model', { items: list(rt.models), value: st.model ?? '', other: t('模型名') });
   fillField(form, 'effort', { items: list(rt.efforts), value: st.effort ?? '' });
@@ -1119,7 +1121,7 @@ async function openAgent(id) {
     <h3>${t('消息')}</h3><div class="g gl">
     ${messages.map((m) => `<div class="msg"><span class="muted">#${m.id} ${esc(m.from_name ?? 'coordinator')} → ${esc(m.to_name)} · ${esc(m.kind)} · ${fmtTime(m.created_at)}</span>\n${esc(m.body)}</div>`).join('') || `<p class="empty">${t('没有消息')}</p>`}</div>`;
   $('#drawer').hidden = $('#scrim').hidden = false;
-  fillRunFields($('#settings-form'), settingsOf(agent.name));
+  fillRunFields($('#settings-form'), settingsOf(agent.name), agent.role === 'director');
   $('#settings-form').onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);

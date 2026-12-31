@@ -110,14 +110,15 @@ test('the place in the org decides on the tools: a team to lead, and who may ask
   const tools = async (name: string) => (await (await client(name)).listTools()).tools.map((t) => t.name);
   const manage = ['create_task', 'list_decisions', 'resolve_decision', 'escalate_decision'];
   const merge = ['review_branch', 'merge_branch'];
-  for (const [name, leads, deploys] of [['director', true, false], ['backend', true, true], ['web', false, true], ['payments', true, false], ['refunds', false, false]] as const) {
+  for (const [name, leads, deploys] of [['director', true, true], ['backend', true, true], ['web', false, true], ['payments', true, false], ['refunds', false, false]] as const) {
     const has = await tools(name);
     for (const t of manage) assert.equal(has.includes(t), leads, `${name}: ${t}`);
     for (const t of merge) assert.equal(has.includes(t), leads && name !== 'director', `${name}: ${t}`);
     assert.equal(has.includes('request_deploy'), deploys, `${name}: request_deploy`);
-    assert.equal(has.includes('sync_branch'), !deploys && name !== 'director', `${name}: sync_branch`);
-    assert.equal(has.includes('spawn_worker'), name !== 'director', `${name}: spawn_worker`);
-    assert.equal(has.includes('publish_briefing'), name === 'director', `${name}: publish_briefing`);
+    assert.equal(has.includes('sync_branch'), !deploys, `${name}: sync_branch`);
+    assert.ok(has.includes('spawn_worker'), `${name}: spawn_worker`);
+    for (const t of ['stop_task', 'change_task']) assert.equal(has.includes(t), leads, `${name}: ${t}`);
+    for (const t of ['publish_briefing', 'reply', 'keep_for_later']) assert.equal(has.includes(t), name === 'director', `${name}: ${t}`);
   }
 });
 

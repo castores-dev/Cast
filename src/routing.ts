@@ -4,7 +4,7 @@ import type { Language } from './language.ts';
 import { pauseLimits, runtimeUse, type LeadConfig, type Org } from './project.ts';
 import { canStart, listQuota } from './quota.ts';
 import { specOf } from './runtimes/catalog.ts';
-import { canDo, isSignedIn, listSubscriptions, nameOf, vendorOf } from './subscriptions.ts';
+import { canDo, canSee, isSignedIn, listSubscriptions, nameOf, vendorOf } from './subscriptions.ts';
 
 // Which subscription does a piece of work. Whoever hands it out says what kind of work it is; from there on the
 // user's own order decides: the first subscription from the top that can do this kind, is switched on, signed in
@@ -25,6 +25,7 @@ type Options = {
   author?: string; // for a review: the subscription whose work is looked at. Another vendor sees more
   onlyOthers?: boolean; // … and the author's own vendor will not do at all
   not?: Skipped[]; // have been tried
+  sees?: boolean; // there are pictures to look at
 };
 
 export async function route(db: Db, org: Org, kind: Kind, opts: Options = {}): Promise<Route> {
@@ -36,7 +37,7 @@ export async function route(db: Db, org: Org, kind: Kind, opts: Options = {}): P
     if (use === 'off') return 'off';
     if (use === 'review' && kind !== 'review') return 'reviews-only';
     if (isSignedIn(id) === false) return 'signed-out';
-    if (canDo(id, kind) === false) return 'cannot';
+    if (canDo(id, kind) === false || (opts.sees && canSee(id) === false)) return 'cannot';
     return canStart(quota.get(id), pauseLimits(org, id)) ? null : 'limit';
   };
   const all = listSubscriptions().map((s) => ({ id: s.id, why: passed(s.id), known: canDo(s.id, kind) === true }));

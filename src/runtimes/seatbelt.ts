@@ -4,8 +4,8 @@ import { dirname, join } from 'node:path';
 
 // A macOS sandbox (Seatbelt) around a whole agent CLI, for one that cannot itself keep a file from being
 // read. Everything is forbidden but what is listed here, and the CLI and the commands it runs are told
-// apart: only the CLI reaches the vendor and its own sign-in. macOS does not nest sandboxes, so the
-// CLI's own has to be off.
+// apart: only the CLI reaches the vendor, its own sign-in and the coordinator's tools. macOS does not
+// nest sandboxes, so the CLI's own has to be off.
 
 export type Fence = {
   bin: string; // the CLI's program itself, not a script that starts it (program.ts)
@@ -17,6 +17,7 @@ export type Fence = {
   own: { read: string[]; write: string[] }; // the CLI's directories: no command it runs gets at them. Of these, the ones it may change
   readable: string[]; // further directories the run may read
   denied: string[]; // globs nobody reads or changes; those not beginning with **/ count from cwd
+  port: number | null; // the one port of this machine the CLI may speak to, for the coordinator's tools: no command it runs gets there
 };
 
 export const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
@@ -110,6 +111,7 @@ export function seatbelt(f: Fence): string {
     // the coordinator, its database and whatever else runs here
     '(deny network-outbound (remote ip "localhost:*"))',
   );
+  if (f.port) rules.push(`(allow network-outbound (require-all (remote tcp "localhost:${f.port}") ${self}))`);
   for (const glob of f.denied) {
     const { covers, above: parents } = globRules(glob, cwd);
     rules.push(`(deny file-read* file-write* ${regex(covers)})`, ...parents.map((p) => `(deny file-write-unlink ${regex(p)})`));

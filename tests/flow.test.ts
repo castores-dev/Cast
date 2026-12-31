@@ -306,16 +306,16 @@ test('stopping the scheduler queues interrupted agents for the next start', asyn
   assert.ok(a.wake_reasons.some((r) => r.includes('重启')));
 });
 
-test('hitting the subscription limit holds every agent until a probe finds quota again', async () => {
+test('hitting the subscription limit holds every agent that has only this one until a probe finds quota again', async () => {
   const quota = await import('../src/quota.ts');
   const scheduler2 = new Scheduler(db, () => fake, { mcpUrl: `${base}/mcp`, tickMs: 100 });
   scheduler2.start();
   try {
     const web = (await store.getAgentByName(db, 'demo', 'web'))!;
-    const director = await store.getDirector(db, 'demo');
+    const archivist = (await store.getAgentByName(db, 'demo', 'archivist'))!;
     await db.query(`UPDATE agents SET wake_requested_at = NULL, wake_reasons = '{}' WHERE project_id = 'demo'`);
     fake.handlers.delete('web');
-    fake.handlers.delete('director');
+    fake.handlers.delete('archivist');
     fake.script('web', async () => ({ isError: true, limited: true, error: "You've hit your limit", quotaResetAt: new Date(Date.now() - 60_000) }));
     fake.probeResults.push({ ok: false, error: 'still limited' });
 
@@ -324,16 +324,16 @@ test('hitting the subscription limit holds every agent until a probe finds quota
 
     // while limited, nobody else starts either
     const before = fake.runs.length;
-    await store.requestWake(db, director.id, '任务 B');
+    await store.requestWake(db, archivist.id, '任务 B');
     await new Promise((r) => setTimeout(r, 400));
     assert.equal(fake.runs.length, before);
 
     // next probe succeeds → both agents run, the failed one with its original reason
     const prompts: Record<string, string> = {};
     fake.script('web', async (_t, req) => void (prompts.web = req.prompt));
-    fake.script('director', async (_t, req) => void (prompts.director = req.prompt));
+    fake.script('archivist', async (_t, req) => void (prompts.archivist = req.prompt));
     await db.query(`UPDATE runtime_quota SET next_probe_at = now() WHERE runtime = 'claude'`);
-    await waitFor(async () => prompts.web && prompts.director, 'runs after quota is back');
+    await waitFor(async () => prompts.web && prompts.archivist, 'runs after quota is back');
     assert.match(prompts.web, /任务 A/);
     assert.equal((await quota.getQuota(db, 'claude'))!.limited, false);
   } finally {
@@ -351,14 +351,14 @@ test('from 95% of the weekly quota on, runs wait for the new week', async () => 
   try {
     await db.query(`UPDATE agents SET wake_requested_at = NULL, wake_reasons = '{}' WHERE project_id = 'demo'`);
     await report(0.95, new Date(Date.now() + 2 * day));
-    const director = await store.getDirector(db, 'demo');
+    const archivist = (await store.getAgentByName(db, 'demo', 'archivist'))!;
     let ran = false;
-    fake.script('director', async () => void (ran = true));
-    await store.requestWake(db, director.id, '本周额度快用完了');
+    fake.script('archivist', async () => void (ran = true));
+    await store.requestWake(db, archivist.id, '本周额度快用完了');
     scheduler4.start();
     await new Promise((r) => setTimeout(r, 400));
     assert.equal(ran, false, 'held');
-    assert.ok((await store.getAgent(db, director.id))!.wake_requested_at, 'and still queued');
+    assert.ok((await store.getAgent(db, archivist.id))!.wake_requested_at, 'and still queued');
     const { quota: rows, subscriptions } = await get(`/projects/demo/state`);
     assert.equal(rows[0].held, 'seven_day');
     assert.equal(subscriptions.find((x: any) => x.id === 'claude').pauseAt.seven_day, 0.95);
@@ -382,19 +382,68 @@ test('quota is tracked per vendor: one being limited does not hold agents on ano
     await db.query(`UPDATE agents SET runtime = 'codex' WHERE project_id = 'demo' AND name = 'web'`);
     await quota.markLimited(db, 'claude', new Date(Date.now() + 3600_000));
     const web = (await store.getAgentByName(db, 'demo', 'web'))!;
-    const director = await store.getDirector(db, 'demo');
+    const archivist = (await store.getAgentByName(db, 'demo', 'archivist'))!;
     let ran = '';
     fake.script('web', async () => void (ran = 'web'));
-    await store.requestWake(db, director.id, '在额度受限的厂商上');
+    await store.requestWake(db, archivist.id, '在额度受限的厂商上');
     await store.requestWake(db, web.id, '在另一家厂商上');
     await waitFor(async () => ran === 'web', 'agent on the other vendor runs');
-    assert.equal((await store.getAgent(db, director.id))!.status, 'idle', 'claude agent stays queued');
-    assert.ok((await store.getAgent(db, director.id))!.wake_requested_at);
+    assert.equal((await store.getAgent(db, archivist.id))!.status, 'idle', 'claude agent stays queued');
+    assert.ok((await store.getAgent(db, archivist.id))!.wake_requested_at);
     assert.deepEqual(probed, [], 'the healthy vendor is not probed');
   } finally {
     await scheduler3.stop();
     await db.query(`UPDATE agents SET runtime = 'claude' WHERE project_id = 'demo'`);
     await db.query(`DELETE FROM runtime_quota`);
+  }
+});
+
+test('a task that is changed or stopped reaches whoever works on it at once', async () => {
+  const s = new Scheduler(db, () => fake, { mcpUrl: `${base}/mcp`, tickMs: 50 });
+  await db.query(`UPDATE agents SET wake_requested_at = NULL, wake_reasons = '{}' WHERE project_id = 'demo'`);
+  await db.query(`UPDATE tasks SET status = 'cancelled' WHERE project_id = 'demo' AND status = 'doing'`);
+  // the tools get their hands from the server's own scheduler, so this one stands in for it
+  const own = scheduler as any;
+  const [end, interrupt] = [own.endWorker, own.interrupt];
+  own.endWorker = (id: number) => s.endWorker(id);
+  own.interrupt = (id: number) => s.interrupt(id);
+  const director = await store.getDirector(db, 'demo');
+  const quiet = () => waitFor(async () => (await store.listAgents(db, 'demo')).every((a) => a.status === 'idle' && !a.wake_requested_at), 'everybody to be done');
+  let id = 0;
+  let mail = '';
+  fake.handlers.delete('web');
+  fake.handlers.delete('director');
+  const busy = async (t: any, req: any) => {
+    mail = (await t.call('get_inbox')).text;
+    await t.call('update_task', { task_id: id, status: 'doing' });
+    await new Promise<void>((r) => req.signal.addEventListener('abort', () => r(), { once: true }));
+    return { isError: true, error: 'killed' };
+  };
+  s.start();
+  try {
+    fake.script('director', async (t) => void (id = Number((await t.call('create_task', { owner: 'web', title: '导出', brief: '导出 CSV', acceptance: 'a' })).text.match(/#(\d+)/)![1])));
+    fake.script('web', busy, busy);
+    await store.requestWake(db, director.id, '立项');
+    await waitFor(async () => (await store.getTask(db, id))?.status === 'doing', 'web at work');
+
+    fake.script('director', async (t) => {
+      assert.equal((await t.call('change_task', { task_id: id, what: '没有内容' })).isError, true);
+      await t.call('change_task', { task_id: id, what: '改成 Excel', brief: '导出 xlsx' });
+    });
+    await store.requestWake(db, director.id, '改');
+    await waitFor(async () => /改成 Excel[\s\S]*导出 xlsx/.test(mail), 'web to start again with the change');
+    assert.equal((await store.getTask(db, id))!.brief, '导出 xlsx');
+
+    let stopped = '';
+    fake.script('web', async (t) => void (stopped = (await t.call('get_inbox')).text));
+    fake.script('director', async (t) => void (await t.call('stop_task', { task_id: id, reason: '不需要了' })));
+    await store.requestWake(db, director.id, '停');
+    await waitFor(async () => /不做了：#\d+「导出」。不需要了/.test(stopped), 'web to hear that it is over');
+    assert.equal((await store.getTask(db, id))!.status, 'cancelled');
+    await quiet();
+  } finally {
+    await s.stop();
+    Object.assign(own, { endWorker: end, interrupt });
   }
 });
 
@@ -971,8 +1020,8 @@ test('settings page: a subscription that is switched off starts nothing, not eve
   await db.query(`UPDATE agents SET wake_requested_at = NULL, wake_reasons = '{}' WHERE project_id = 'demo'`);
   await post('/projects/demo/subscriptions/claude', { use: 'off', five_hour: 0.8 });
   assert.deepEqual(await of('claude'), {
-    ...{ id: 'claude', vendor: 'claude', name: 'Claude Code', named: false, extra: false, login: 'claude auth login', can: { code: true, review: true, research: true } },
-    ...{ use: 'off', agents: ['总监', '看板主任', '档案员'], pauseAt: { five_hour: 0.8, seven_day: 0.95 } },
+    ...{ id: 'claude', vendor: 'claude', name: 'Claude Code', named: false, extra: false, login: 'claude auth login', can: { code: true, review: true, research: true }, leads: true },
+    ...{ use: 'off', agents: ['看板主任', '档案员'], pauseAt: { five_hour: 0.8, seven_day: 0.95 } },
   });
   await post('/projects/demo/subscriptions/codex', { use: 'off' });
   await assert.rejects(post('/projects/demo/subscriptions/codex', { five_hour: 3 }), /^Error: 400/);

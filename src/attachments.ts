@@ -1,9 +1,9 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import type { Db } from './db/pool.ts';
 import { paths } from './project.ts';
 
-// Files attached to ideas and to the CEO's answers. What agents can read with their own tools: text and markdown as text,
+// Files that come with what the CEO writes: messages, ideas and answers. What agents can read with their own tools: text and markdown as text,
 // PDFs and images (PNG/JPEG/GIF/WebP) natively. Photos arrive already resized to JPEG by the dashboard.
 export const ALLOWED: Record<string, string> = {
   '.txt': 'text/plain',
@@ -25,9 +25,12 @@ export function attachmentsDir(projectId: string): string {
   return join(paths(projectId).base, 'attachments');
 }
 
-function ownerDir(projectId: string, ideaId: number | null, decisionId: number | null): string {
-  return join(attachmentsDir(projectId), ideaId !== null ? `idea-${ideaId}` : `decision-${decisionId}`);
-}
+// A file belongs to a message in the conversation, to an idea, or to the CEO's answer on a decision card.
+const OWNERS = ['idea', 'decision', 'talk'] as const;
+type OwnerKind = (typeof OWNERS)[number];
+export type Owner = { idea: number } | { decision: number } | { talk: number };
+const kindAndId = (owner: Owner) => Object.entries(owner)[0] as [OwnerKind, number];
+const ownerDir = (projectId: string, [kind, id]: [OwnerKind, number]): string => join(attachmentsDir(projectId), `${kind}-${id}`);
 
 // Keeps letters (any script), digits, dot, dash and underscore; never a path.
 export function safeName(name: string): string {
@@ -45,13 +48,11 @@ export function checkUploads(files: Upload[]): string | null {
   return null;
 }
 
-// A file belongs either to an idea or to the CEO's answer on a decision card.
-export type Owner = { idea: number } | { decision: number };
 export type Saved = { id: number; name: string; path: string };
 
 export async function saveAttachments(db: Db, projectId: string, owner: Owner, files: Upload[]): Promise<Saved[]> {
-  const [ideaId, decisionId] = 'idea' in owner ? [owner.idea, null] : [null, owner.decision];
-  const dir = ownerDir(projectId, ideaId, decisionId);
+  const [kind, id] = kindAndId(owner);
+  const dir = ownerDir(projectId, [kind, id]);
   mkdirSync(dir, { recursive: true });
   const used = new Set<string>();
   const saved: Saved[] = [];
@@ -63,28 +64,44 @@ export async function saveAttachments(db: Db, projectId: string, owner: Owner, f
     const path = join(dir, name);
     writeFileSync(path, bytes);
     const { rows } = await db.query(
-      'INSERT INTO idea_attachments (idea_id, decision_id, filename, mime, size, path) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
-      [ideaId, decisionId, name, ALLOWED[extname(name).toLowerCase()], bytes.length, path],
+      `INSERT INTO idea_attachments (${kind}_id, filename, mime, size, path) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+      [id, name, ALLOWED[extname(name).toLowerCase()], bytes.length, path],
     );
     saved.push({ id: Number(rows[0].id), name, path });
   }
   return saved;
 }
 
-// Where a file is follows from its owner and the workspace of this machine. The stored path is only what
-// it was when the file came in: it is wrong once the workspace has moved (Windows to Mac, 2026-12-23).
-const SELECT = `SELECT a.id, a.idea_id, a.decision_id, a.filename, a.mime, a.size, COALESCE(i.project_id, d.project_id) AS project_id
-  FROM idea_attachments a LEFT JOIN ideas i ON i.id = a.idea_id LEFT JOIN decisions d ON d.id = a.decision_id`;
-
-function located({ project_id, ...row }: any): any {
-  return { ...row, path: join(ownerDir(project_id, row.idea_id, row.decision_id), row.filename) };
+// What came with one of the CEO's texts goes along when that becomes another one.
+export async function moveAttachments(db: Db, projectId: string, from: Owner, to: Owner): Promise<void> {
+  const [a, b] = [kindAndId(from), kindAndId(to)];
+  const [old, dir] = [ownerDir(projectId, a), ownerDir(projectId, b)];
+  if (!existsSync(old)) return;
+  renameSync(old, dir);
+  await db.query(`UPDATE idea_attachments SET ${a[0]}_id = NULL, ${b[0]}_id = $2 WHERE ${a[0]}_id = $1`, [a[1], b[1]]);
 }
 
-export async function attachmentsFor(db: Db, ideaIds: number[]): Promise<Map<number, any[]>> {
+export async function dropAttachments(db: Db, projectId: string, owner: Owner): Promise<void> {
+  const [kind, id] = kindAndId(owner);
+  await db.query(`DELETE FROM idea_attachments WHERE ${kind}_id = $1`, [id]);
+  rmSync(ownerDir(projectId, [kind, id]), { recursive: true, force: true });
+}
+
+// Where a file is follows from its owner and the workspace of this machine. The stored path is only what
+// it was when the file came in: it is wrong once the workspace has moved (Windows to Mac, 2026-12-23).
+const SELECT = `SELECT a.id, a.idea_id, a.decision_id, a.talk_id, a.filename, a.mime, a.size, COALESCE(i.project_id, d.project_id, t.project_id) AS project_id
+  FROM idea_attachments a LEFT JOIN ideas i ON i.id = a.idea_id LEFT JOIN decisions d ON d.id = a.decision_id LEFT JOIN talk t ON t.id = a.talk_id`;
+
+function located({ project_id, ...row }: any): any {
+  const kind = OWNERS.find((k) => row[`${k}_id`] !== null)!;
+  return { ...row, path: join(ownerDir(project_id, [kind, row[`${kind}_id`]]), row.filename) };
+}
+
+export async function attachmentsOf(db: Db, kind: OwnerKind, ids: number[]): Promise<Map<number, any[]>> {
   const out = new Map<number, any[]>();
-  if (!ideaIds.length) return out;
-  const { rows } = await db.query(`${SELECT} WHERE a.idea_id = ANY($1) ORDER BY a.id`, [ideaIds]);
-  for (const r of rows) out.set(r.idea_id, [...(out.get(r.idea_id) ?? []), located(r)]);
+  if (!ids.length) return out;
+  const { rows } = await db.query(`${SELECT} WHERE a.${kind}_id = ANY($1) ORDER BY a.id`, [ids]);
+  for (const r of rows) out.set(r[`${kind}_id`], [...(out.get(r[`${kind}_id`]) ?? []), located(r)]);
   return out;
 }
 

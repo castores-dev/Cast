@@ -35,7 +35,7 @@ function callOf(name: string, input: any): Step {
 
 // One line of a log: updates of the Agent Client Protocol (acp.ts), Claude Code's stream-json or Codex's --json
 // events. Nothing for a line that says none of them.
-const ACP_KINDS: Record<string, StepKind> = { read: 'read', edit: 'edit', delete: 'edit', move: 'edit', search: 'search', execute: 'execute', fetch: 'fetch' };
+const ACP_KINDS: Record<string, StepKind> = { read: 'read', edit: 'edit', delete: 'edit', move: 'edit', search: 'search', execute: 'execute', fetch: 'fetch', team: 'team' };
 function readAcp(u: any): Partial<Now> {
   if (u.sessionUpdate === 'agent_message') return { step: { kind: 'write', what: '' } };
   if (u.sessionUpdate === 'plan') return { plan: planOf(u.entries, (x) => x.status === 'completed') };

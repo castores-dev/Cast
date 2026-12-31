@@ -3,14 +3,15 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import express, { type Request, type Response } from 'express';
 import { applyCeoAnswer } from './actions.ts';
 import { avatarImage, drawAvatar, listAvatars, MAX_WISH, saveAvatar } from './avatars.ts';
-import { attachmentsFor, checkUploads, getAttachment, saveAttachments, type Upload } from './attachments.ts';
+import { attachmentsOf, checkUploads, getAttachment, saveAttachments, type Upload } from './attachments.ts';
 import { bus, emitChange, type Change } from './bus.ts';
 import { config, ROOT } from './config.ts';
 import type { Db } from './db/pool.ts';
 import { answerSchema, checkAnswer, formatIssues, type Answer } from './decisions.ts';
 import { applyOrg, orgDraft, orgTemplates, OrgChanged, planOrg, type Plan } from './org-edit.ts';
-import { MAX_LEVELS } from './org-tree.ts';
-import { agentSettings, agentsOn, listOrgIds, loadOrg, mayStart, pauseLimits, roles, roleWords, runtimeUse, saveAgentSettings, saveSubscription, type Org } from './project.ts';
+import { DIRECTOR, MAX_LEVELS } from './org-tree.ts';
+import { mainNow, mainOrder } from './main-agent.ts';
+import { agentSettings, agentsOn, currentOrg, listOrgIds, loadOrg, mayStart, pauseLimits, roles, roleWords, runtimeUse, saveAgentSettings, saveSubscription, type Org } from './project.ts';
 import { notifierFromEnv, push } from './notify.ts';
 import { onlyOwnPages } from './origin.ts';
 import { occupancy } from './memory-budget.ts';
@@ -19,16 +20,18 @@ import { getQuota, heldBy, listQuota, sinceReset } from './quota.ts';
 import { usageReport } from './usage.ts';
 import { runningNow } from './progress.ts';
 import { condenseLog } from './runlog.ts';
-import { listWorkers } from './workers.ts';
-import { decisionIndex, feed, overview } from './history.ts';
-import { create, draftForPage, draftOf, dropDraft, foldersIn, headsFor, languages, lookAt, orgLike, shortPath, type Kind } from './new-project.ts';
+import { getWorker, listWorkers, updateWorker } from './workers.ts';
+import { isOpen, stopTask } from './change-task.ts';
+import { ceoSays, dropLater, keepForLater, laterIdeas, startLater } from './talk.ts';
+import { decisionIndex, feed, overview, pastTasks, reports } from './history.ts';
+import { addFolder, create, draftForPage, draftOf, dropDraft, foldersIn, headsFor, languages, lookAt, orgLike, placeOf, shortPath, type Kind } from './new-project.ts';
 import { Trouble } from './language.ts';
 import { KITS } from './scan.ts';
 import { MAX_ANSWER, readyMade, suggest, type Pace } from './suggest.ts';
 import { KINDS } from './kinds.ts';
 import { addRuntime, FENCED, runtimes } from './runtimes/catalog.ts';
 import { which } from './runtimes/program.ts';
-import { abilitiesOf, addSubscription, listSubscriptions, loginCommand, nameOf, orderSubscriptions, removeSubscription, renameSubscription } from './subscriptions.ts';
+import { abilitiesOf, addSubscription, canLead, listSubscriptions, loginCommand, nameOf, orderSubscriptions, removeSubscription, renameSubscription } from './subscriptions.ts';
 import type { Scheduler } from './scheduler.ts';
 import {
   addIdea,
@@ -36,6 +39,7 @@ import {
   getAgent,
   getAgentByToken,
   getDecision,
+  getTask,
   lastEvent,
   logEvent,
   latestBriefing,
@@ -75,8 +79,41 @@ const toolsHere = () => Object.fromEntries(Object.entries(runtimes()).map(([id, 
 const subscriptionsFor = (org: Org) =>
   listSubscriptions().map(({ id, vendor, name, named, home }) => {
     const limits = pauseLimits(org, id);
-    return { id, vendor, name, named, extra: home !== null, login: loginCommand(id), can: abilitiesOf(id, KINDS), use: runtimeUse(org, id), agents: agentsOn(org, id), pauseAt: { five_hour: limits.pause_at_utilization, seven_day: limits.pause_at_weekly_utilization } };
+    return { id, vendor, name, named, extra: home !== null, login: loginCommand(id), can: abilitiesOf(id, KINDS), leads: canLead(id), use: runtimeUse(org, id), agents: agentsOn(org, id), pauseAt: { five_hour: limits.pause_at_utilization, seven_day: limits.pause_at_weekly_utilization } };
   });
+
+// The agents' tools (stateless: one server per request, identity from the bearer token).
+function mcpEndpoint(app: express.Express, db: Db, scheduler: Scheduler | null): void {
+  app.post('/mcp', async (req: Request, res: Response) => {
+    const token = req.header('authorization')?.replace(/^Bearer\s+/i, '');
+    const agent = token ? await getAgentByToken(db, token) : undefined;
+    if (!agent) {
+      res.status(401).json({ jsonrpc: '2.0', error: { code: -32001, message: 'unknown agent token' }, id: null });
+      return;
+    }
+    const server = buildMcpServer(db, agent, scheduler?.askFor(agent).ask, scheduler);
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    res.on('close', () => {
+      void transport.close();
+      void server.close();
+    });
+    await server.connect(transport);
+    await transport.handleRequest(req, res, req.body);
+  });
+  app.all('/mcp', (_req, res) => {
+    res.status(405).set('Allow', 'POST').end();
+  });
+}
+
+// The agents' tools and nothing else, for a port of their own: a command line tool that is held in may reach this
+// port, but not the one where the dashboard answers for the CEO.
+export function createToolsDoor(db: Db, scheduler: Scheduler | null): express.Express {
+  const app = express();
+  app.use(onlyOwnPages);
+  app.use(express.json({ limit: '20mb' }));
+  mcpEndpoint(app, db, scheduler);
+  return app;
+}
 
 // `remote`: the instance other devices reach (Tailscale). It serves the dashboard only;
 // the agents' MCP endpoint stays on 127.0.0.1.
@@ -95,26 +132,7 @@ export function createApp(
   }
   app.use(express.json({ limit: '200mb' })); // idea attachments arrive base64-encoded
 
-  // ---- MCP endpoint for agents (stateless: one server per request, identity from the bearer token) ----
-  app.post('/mcp', async (req: Request, res: Response) => {
-    const token = req.header('authorization')?.replace(/^Bearer\s+/i, '');
-    const agent = token ? await getAgentByToken(db, token) : undefined;
-    if (!agent) {
-      res.status(401).json({ jsonrpc: '2.0', error: { code: -32001, message: 'unknown agent token' }, id: null });
-      return;
-    }
-    const server = buildMcpServer(db, agent, scheduler?.askFor(agent).ask);
-    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-    res.on('close', () => {
-      void transport.close();
-      void server.close();
-    });
-    await server.connect(transport);
-    await transport.handleRequest(req, res, req.body);
-  });
-  app.all('/mcp', (_req, res) => {
-    res.status(405).set('Allow', 'POST').end();
-  });
+  mcpEndpoint(app, db, scheduler);
 
   // ---- dashboard API ----
   const api = express.Router();
@@ -159,7 +177,7 @@ export function createApp(
 
   api.get('/projects/:id/state', async (req, res) => {
     const id = req.params.id;
-    const [projects, briefing, open, recent, ideas, agents, tasks, usage, avatars, leads] = await Promise.all([
+    const [projects, briefing, open, recent, ideas, agents, tasks, usage, avatars, leads, later] = await Promise.all([
       listProjects(db),
       latestBriefing(db, id),
       listDecisions(db, id, { level: 'ceo', status: 'open' }),
@@ -170,6 +188,7 @@ export function createApp(
       usageToday(db, id),
       listAvatars(db, id),
       leadsEver(db, id),
+      laterIdeas(db, id),
     ]);
     const project = projects.find((p) => p.id === id);
     if (!project) {
@@ -178,11 +197,12 @@ export function createApp(
     }
     const org = loadOrg(id);
     const accounts = listSubscriptions();
-    const files = await attachmentsFor(db, ideas.map((i) => i.id));
+    const used = await listQuota(db);
+    const files = await attachmentsOf(db, 'idea', ideas.map((i) => i.id));
     for (const i of ideas) i.attachments = (files.get(i.id) ?? []).map(({ path: _p, ...a }) => a);
     res.json({
       project,
-      quota: (await listQuota(db)).filter((q) => accounts.some((s) => s.id === q.runtime)).map((q) => ({ ...sinceReset(q), held: heldBy(q, pauseLimits(org, q.runtime)), long_days: Math.round((q.raw?.longMinutes ?? 7 * 1440) / 1440) })),
+      quota: used.filter((q) => accounts.some((s) => s.id === q.runtime)).map((q) => ({ ...sinceReset(q), held: heldBy(q, pauseLimits(org, q.runtime)), long_days: Math.round((q.raw?.longMinutes ?? 7 * 1440) / 1440) })),
       workers: await listWorkers(db, id, 30),
       runtimes: toolsHere(),
       subscriptions: subscriptionsFor(org),
@@ -194,6 +214,10 @@ export function createApp(
       decisions: open,
       answered: recent.filter((d) => d.status !== 'open').slice(0, 10),
       ideas,
+      later,
+      // the main agent's subscription: as the CEO has chosen it (null: whichever is on top), the one that follows from
+      // it, and the one it can run on now (null: none)
+      main: { chosen: org.director.runtime ?? null, first: mainOrder(org)[0] ?? null, now: mainNow(org, new Map(used.map((q) => [q.runtime, q]))) },
       agents: agents.map(({ token: _t, ...a }) => a),
       tasks,
       usage,
@@ -204,10 +228,23 @@ export function createApp(
 
   // ---- for the page at /desk/: all projects, the conversation, every decision there was, and who does what right now ----
   api.get('/overview', async (_req, res) => {
-    res.json(await overview(db));
+    const place = (id: string) => {
+      try {
+        return placeOf(currentOrg(id).repo);
+      } catch {
+        return null; // its file does not load
+      }
+    };
+    res.json((await overview(db)).map((p) => ({ ...p, place: place(p.id) })));
   });
   api.get('/projects/:id/feed', async (req, res) => {
     res.json(await feed(db, req.params.id, { before: String(req.query.before ?? ''), decision: Number(req.query.decision) || undefined }));
+  });
+  api.get('/projects/:id/reports', async (req, res) => {
+    res.json(await reports(db, req.params.id, Number(req.query.before) || undefined));
+  });
+  api.get('/projects/:id/past-tasks', async (req, res) => {
+    res.json(await pastTasks(db, req.params.id, { before: Number(req.query.before) || undefined, until: Number(req.query.until) || undefined }));
   });
   api.get('/projects/:id/decisions', async (req, res) => {
     res.json(await decisionIndex(db, req.params.id, { q: String(req.query.q ?? ''), before: Number(req.query.before) || undefined }));
@@ -263,6 +300,51 @@ export function createApp(
     const body = text || `（见附件：${files.map((f) => f.name).join('、')}）`;
     const id = await addIdea(db, req.params.id, body, async (ideaId) => void (await saveAttachments(db, req.params.id, { idea: ideaId }, files)));
     res.json({ id });
+  });
+
+  // ---- the conversation with the main agent ----
+  // What the CEO writes, with its files: null once the answer has been given that something is wrong with it.
+  const written = (req: Request, res: Response): { text: string; files: Upload[] } | null => {
+    const text = String(req.body?.text ?? '').trim();
+    const files: Upload[] = Array.isArray(req.body?.files) ? req.body.files : [];
+    const bad = !text && !files.length ? '还没有写内容' : checkUploads(files);
+    if (!bad) return { text, files };
+    res.status(400).json({ error: bad });
+    return null;
+  };
+  api.post('/projects/:id/talk', async (req, res) => {
+    const m = written(req, res);
+    if (!m) return;
+    const task = req.body?.task_id ? await getTask(db, Number(req.body.task_id)) : null;
+    if (req.body?.task_id && task?.project_id !== req.params.id) return void res.status(404).json({ error: '没有这个任务' });
+    res.json({ id: await ceoSays(db, req.params.id, { ...m, taskId: task?.id }) });
+  });
+  api.post('/projects/:id/talk/stop', async (req, res) => {
+    const main = await getAgentByName(db, req.params.id, DIRECTOR);
+    res.json({ stopped: Boolean(main && (await scheduler?.stopTurn(main.id))) });
+  });
+  api.post('/projects/:id/later', async (req, res) => {
+    const m = written(req, res);
+    if (m) res.json({ id: await keepForLater(db, req.params.id, m.text, m.files) });
+  });
+  for (const [how, act] of [['start', startLater], ['drop', dropLater]] as const)
+    api.post(`/projects/:id/later/:idea/${how}`, async (req, res) => {
+      if (await act(db, String(req.params.id), Number(req.params.idea) || 0)) res.json({ ok: true });
+      else res.status(404).json({ error: '清单里已经没有这一条' });
+    });
+  api.post('/tasks/:id/stop', async (req, res) => {
+    const t = await getTask(db, Number(req.params.id) || 0);
+    if (!t || !isOpen(t)) return void res.status(404).json({ error: '这个任务已经结束了' });
+    res.json(await stopTask(db, scheduler, t, null, 'CEO 停止了它'));
+  });
+  // A sub agent the main agent sent out; it hears of it, so that it does not wait for the result.
+  api.post('/workers/:id/stop', async (req, res) => {
+    const w = await getWorker(db, Number(req.params.id) || 0);
+    if (!w || !['queued', 'running'].includes(w.status) || w.purpose === 'review') return void res.status(404).json({ error: '它已经结束了' });
+    await (scheduler?.endWorker(w.id) ?? updateWorker(db, w.id, { status: 'killed', finished_at: new Date() }));
+    emitChange({ projectId: w.project_id, type: 'worker' });
+    if (w.lead_id) await sendMessage(db, { projectId: w.project_id, from: null, to: w.lead_id, kind: 'system', priority: 'normal', taskId: w.task_id, body: `CEO 停止了 Worker #${w.id}「${w.title}」。不要重新派同样的，除非 CEO 要求。` });
+    res.json({ ok: true });
   });
 
   api.post('/projects/:id/ideas/:idea/close', async (req, res) => {
@@ -363,6 +445,7 @@ export function createApp(
   };
   api.get('/new-project', step(() => ({ kits: KITS.map(({ id, label, commands }) => ({ id, label, commands })), folder: shortPath(config.newProjectsDir), runtimes: toolsHere(), subscriptions: subscriptionsFor(orgLike(undefined)) })));
   api.get('/folders', step((req) => foldersIn(String(req.query.at ?? ''))));
+  api.post('/folders', step((req) => addFolder(String(req.body?.at ?? ''), String(req.body?.name ?? ''))));
   api.post('/new-project', step(async (req) => draftForPage(await lookAt((['repo', 'new'].includes(req.body?.kind) ? req.body.kind : 'folder') as Kind, String(req.body?.where ?? '')))));
   // Copying a big project takes minutes; the page asks again until it is done.
   api.get('/new-project/:id', step(async (req) => {
@@ -379,7 +462,7 @@ export function createApp(
     const { goal, careful, pace, like } = req.body ?? {};
     const language = languages.find((l) => l === req.body?.language) ?? 'en';
     const heads = headsFor(language, like);
-    const { runtime } = heads.director;
+    const runtime = heads.archivist.runtime;
     const wishes = { goal: String(goal ?? '').slice(0, MAX_ANSWER), careful: String(careful ?? '').slice(0, MAX_ANSWER), pace: (['save', 'fast'].includes(pace) ? pace : 'normal') as Pace, language };
     const ask = scheduler?.askOn(runtime);
     const free = ask && mayStart(orgLike(like), runtime, await getQuota(db, runtime));
@@ -401,7 +484,7 @@ export function createApp(
   api.post('/projects/:id/agents/:name/settings', async (req, res) => {
     const { runtime, model, effort } = req.body ?? {};
     const settings = {
-      runtime: String(runtime ?? 'claude'),
+      runtime: runtime ? String(runtime) : null, // the main agent's: whichever is on top
       model: model ? String(model).trim() : null,
       effort: effort ? String(effort) : null,
     };
@@ -411,7 +494,8 @@ export function createApp(
       res.status(400).json({ error: String(e?.message ?? e) });
       return;
     }
-    await setAgentRuntime(db, req.params.id, req.params.name, settings.runtime, settings.model);
+    // the main agent goes on with another subscription when it is woken next, and hands over then (scheduler.ts)
+    if (settings.runtime && req.params.name !== DIRECTOR) await setAgentRuntime(db, req.params.id, req.params.name, settings.runtime, settings.model);
     void scheduler?.tick();
     res.json({ ok: true });
   });

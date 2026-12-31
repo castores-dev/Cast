@@ -16,7 +16,9 @@ function render() {
   renderSide();
   renderBar();
   renderAsk();
+  renderProgress();
   renderIndex();
+  renderFeed(); // whether the main agent is at work shows at its end
   if (state) renderDials();
   Settings.draw();
 }
@@ -24,11 +26,15 @@ async function openProject(id) {
   if (project) stored.set(`desk-draft-${project}`, field.value);
   project = id;
   stored.set('desk-project', id);
-  state = usage = memory = agentInfo = plan = null;
+  state = usage = memory = agentInfo = plan = reported = null;
+  earlier = [];
+  moreEarlier = true;
   items = [];
   entries = [];
   older = asking = null;
   first = stick = true;
+  loaded = false;
+  subject = null;
   now = { agents: {}, workers: {} };
   files = [];
   renderChips();
@@ -55,7 +61,7 @@ async function loadProjects() {
 // What has changed comes in a burst: it is fetched once, a moment later.
 const changed = new Set();
 let soon = null;
-const FEED = ['idea', 'decision', 'briefing', 'task'];
+const FEED = ['idea', 'decision', 'talk'];
 function onChange({ projectId, type }) {
   if (type === 'system') return void refreshSystem();
   const mine = projectId === project || projectId === '*';
@@ -69,6 +75,7 @@ function onChange({ projectId, type }) {
     await refresh();
     if (what.some((x) => FEED.includes(x))) await loadFeed();
     if (what.includes('decision')) await loadIndex();
+    if (Settings.open && Settings.page === 'reports' && what.includes('briefing')) await Settings.load();
     if (Settings.open && Settings.page === 'members' && what.some((x) => ['run', 'message'].includes(x))) await loadAgent();
     if (Settings.open && ['ctx', 'members'].includes(Settings.page) && what.some((x) => ['memory', 'settings', 'agent'].includes(x))) await Settings.load();
     Settings.draw();

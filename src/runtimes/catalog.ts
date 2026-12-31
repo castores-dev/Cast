@@ -15,7 +15,7 @@ export type RuntimeSpec = {
   probeModel: string;
   login: string; // what the user types in a terminal to sign in
   homeVar: string; // moves the CLI's own files, its sign-in included, to another directory: how a second account works
-  standing: boolean; // whether it can carry an agent of the team (the others do one-shot work and reviews)
+  standing: boolean; // whether it can surely carry an agent of the team; the others say so themselves (Account.standing)
   bySettings?: boolean; // goes by the permission rules of the run's settings file; the others are fenced in
   usual?: boolean; // on every machine's list from the start; the others are added
   acp?: readonly string[]; // the command that starts it as an ACP agent
@@ -36,8 +36,8 @@ const ADAPTED: Record<string, RuntimeSpec> = {
     bySettings: true,
     usual: true,
   },
-  // Workers and reviewers only for now. What the account may use depends on its
-  // plan: these are what a Free one was offered on 2026-12-29, the first its default.
+  // What the account may use depends on its plan: these are what a Free one was offered on 2026-12-29, the
+  // first its default.
   codex: {
     label: 'Codex CLI',
     models: ['gpt-6-luna', 'gpt-5.6-luna'],
@@ -45,7 +45,7 @@ const ADAPTED: Record<string, RuntimeSpec> = {
     probeModel: 'gpt-6-luna',
     login: 'codex login',
     homeVar: 'CODEX_HOME',
-    standing: false,
+    standing: true,
     usual: true,
   },
 };

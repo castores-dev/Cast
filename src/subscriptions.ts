@@ -121,11 +121,16 @@ export function loginCommand(id: string, platform: NodeJS.Platform = process.pla
 
 // ---- what is known of each account: as its adapter last said (scheduler.ts asks), and as work has shown ----
 
-const said = new Map<string, Pick<Account, 'loggedIn' | 'plan' | 'can'>>();
-export const noteAccount = (id: string, a: Account | null): void => void (a && said.set(id, { loggedIn: a.installed && a.loggedIn, plan: a.plan, can: a.can }));
+const said = new Map<string, Pick<Account, 'loggedIn' | 'plan' | 'can' | 'standing' | 'sees'>>();
+export const noteAccount = (id: string, a: Account | null): void =>
+  void (a && said.set(id, { loggedIn: a.installed && a.loggedIn, plan: a.plan, can: a.can, standing: a.standing, sees: a.sees }));
 export const noteSignedOut = (id: string): void => void said.set(id, { plan: null, ...said.get(id), loggedIn: false });
 // undefined: not asked yet
 export const isSignedIn = (id: string): boolean | undefined => said.get(id)?.loggedIn;
+// Whether it can carry an agent of the team. Most tools only say so when they are asked.
+export const canLead = (id: string): boolean => specOf(vendorOf(id)).standing || said.get(id)?.standing === true;
+// undefined: it has not said
+export const canSee = (id: string): boolean | undefined => said.get(id)?.sees;
 
 // A tool may offer what the plan does not include, and some say nothing at all. So what came of really trying
 // counts more, for a while: plans and tools change.

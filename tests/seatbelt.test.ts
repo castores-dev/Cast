@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
@@ -49,11 +50,11 @@ before(() => {
 });
 after(() => dir && rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
-function fenced(command: string, { write = true, by = 'command' as 'command' | 'cli' } = {}): { ok: boolean; out: string } {
+function fenced(command: string, { write = true, by = 'command' as 'command' | 'cli', port = null as number | null } = {}): { ok: boolean; out: string } {
   const profile = seatbelt({
     bin, pack: null, cwd: tree, write, scratch,
     git: { common: join(repo, '.git'), dir: join(repo, '.git', 'worktrees', 'tree'), branch: 'refs/heads/coord/web/w-1' },
-    own: { read: [home], write: [home] }, readable: [], denied: ['**/.env', '**/.env.*', 'secrets/deep/**'],
+    own: { read: [home], write: [home] }, readable: [], denied: ['**/.env', '**/.env.*', 'secrets/deep/**'], port,
   });
   const env = { PATH: '/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin', HOME: home, TMPDIR: scratch, GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
   const args = by === 'cli' ? ['-e', command] : ['-e', 'exit(system("/bin/sh", "-c", $ARGV[0]) >> 8)', command];
@@ -117,5 +118,25 @@ test('no command reaches the network, this machine included, or starts something
     assert.ok(!existsSync(join(dir, 'escaped')));
   } finally {
     server.close();
+  }
+});
+
+test('one port of this machine is open to the CLI, and to nothing it starts', { skip }, async () => {
+  // in a process of its own: fenced() waits, and nothing here would answer meanwhile
+  const listen = "const s = require('net').createServer((c) => c.end('HTTP/1.0 200 OK\\r\\n\\r\\nSECRET')).listen(0, '127.0.0.1', () => console.log(s.address().port));";
+  const servers = [listen, listen].map((code) => spawn(process.execPath, ['-e', code], { stdio: ['ignore', 'pipe', 'ignore'] }));
+  try {
+    const [port, other] = await Promise.all(servers.map(async (s) => Number((await once(s.stdout!, 'data'))[0])));
+    const speak = (to: number) => `use IO::Socket::INET; my $s = IO::Socket::INET->new(PeerAddr => "127.0.0.1:${to}", Timeout => 3) or exit 1; print <$s>;`;
+    const curl = (to: number) => `curl -sS -m 5 http://127.0.0.1:${to}/`;
+    for (const to of [port, other]) assert.match(execFileSync('/bin/sh', ['-c', curl(to)], { encoding: 'utf8' }), /SECRET/, 'both answer outside the fence');
+    assert.match(fenced(speak(port), { by: 'cli', port }).out, /SECRET/);
+    refused(speak(other), { by: 'cli', port });
+    refused(speak(port), { by: 'cli' });
+    for (const to of [port, other]) refused(curl(to), { port });
+    refused(`/usr/bin/perl -e '${speak(port)}'`, { port });
+    refused(`"${bin}" -e '${speak(port)}'`, { port });
+  } finally {
+    for (const s of servers) s.kill();
   }
 });

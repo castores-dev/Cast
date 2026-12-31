@@ -7,7 +7,9 @@ import type { Db } from './db/pool.ts';
 import { answerDecision, defaultAnswer } from './decisions.ts';
 import { git } from './git.ts';
 import { reviewUnderWay, wordsFor } from './language.ts';
-import { settleBranch } from './org-code.ts';
+import { mainNow, mainSettings, whyHandedOver } from './main-agent.ts';
+import { settleBranch, syncBranch } from './org-code.ts';
+import { DIRECTOR } from './org-tree.ts';
 import { attachmentsDir } from './attachments.ts';
 import { loadMemory, memoryRepo, sessionMemory, viewFor } from './memory.ts';
 import { tendFullCompression } from './full-compression.ts';
@@ -17,11 +19,14 @@ import { push, remindOverdueDecisions, sentRecently, type Notifier } from './not
 import { accountFor, currentOrg, loadOrg, mayStart, paths, runtimeUse, type Org } from './project.ts';
 import { commitPicture } from './pictures.ts';
 import { renderRole, renderSearcherRole, renderSystem, renderWake, renderWorkerRole } from './prompts.ts';
-import { dueProbes, getQuota, markLimited, recordProbe, recordRateLimit, wakeWaitingAgents, type QuotaRow } from './quota.ts';
+import { dueProbes, getQuota, listQuota, markLimited, recordProbe, recordRateLimit, wakeWaitingAgents, type QuotaRow } from './quota.ts';
 import { KIND, reviewSettings, route, runSettings, whyNot, type Why } from './routing.ts';
+import { TOOL_CALL_MS } from './runtimes/env.ts';
 import { specOf } from './runtimes/catalog.ts';
-import type { Account, Ask, Runtime } from './runtimes/types.ts';
+import type { Account, Ask, RunOutcome, RunRequest, Runtime } from './runtimes/types.ts';
 import { learn, listSubscriptions, nameOf, noteAccount, noteSignedOut, vendorOf } from './subscriptions.ts';
+import { giveBack, inWords, recentTalk, say, settleTalk, TALK, takeTalk } from './talk.ts';
+import { nameless, nameShortly } from './short-names.ts';
 import { projectEnv } from './test-queue.ts';
 import {
   addDetachedWorktree,
@@ -46,11 +51,15 @@ import {
   finishRun,
   getAgent,
   getDirector,
+  noteReason,
   openTasksOf,
+  openWorkOf,
   setRotation,
   latestHandoff,
+  leftNoHandoff,
   lastRunEnd,
   setAgentRevisions,
+  setAgentRuntime,
   setMemoryBase,
   submissionStats,
   listProjects,
@@ -65,8 +74,6 @@ import {
   wokenAgents,
   type Agent,
 } from './store.ts';
-
-const MCP_TIMEOUT_MS = 10 * 60_000;
 
 const GIT_READ = ['status', 'diff', 'log', 'show', 'fetch', 'branch', 'rev-parse', 'ls-files', 'grep', 'blame'];
 const GIT_WRITE = ['add', 'commit', 'rebase', 'cherry-pick', 'restore', 'stash', 'mv', 'rm'];
@@ -136,6 +143,7 @@ const ALERT_AFTER_ERRORS = 3;
 // Put before the task of a worker whose worktree is not as it was handed out: the run before was interrupted.
 const BEGUN = '（注意：这个任务已经有人做过一部分，中途停了，可能不是同一家的 agent。先用 git log、git status 和 git diff 看清工作区里已有的提交和改动，在它的基础上接着做，不要从头重来。）';
 const ALERT_EVERY_HOURS = 6;
+const TALK_TO_GO_ON = 20; // so much of the conversation a new session of the main agent gets to read
 
 // Runtime, model and effort for an agent: the org file wins over the DB so edits apply on the next run.
 // After a run: keep the session, give it one last turn (to write a full handoff), or start over.
@@ -149,22 +157,27 @@ export function nextRotation(agent: Agent, resumed: boolean, contextTokens: numb
 }
 
 export function runSettingsOf(agent: Agent, org: Org): { model: string | null; effort: string | null } {
-  const a = agent.role === 'director' ? org.director : agent.role === 'archivist' ? org.archivist : org.leads.find((l) => l.name === agent.name);
+  if (agent.role === 'director') return mainSettings(org, agent.runtime);
+  const a = agent.role === 'archivist' ? org.archivist : org.leads.find((l) => l.name === agent.name);
   return { model: a?.model ?? agent.model, effort: a?.effort ?? null };
 }
 
 export class Scheduler {
   private readonly db: Db;
   private readonly runtimes: (runtimeId: string) => Runtime;
+  toolsUrl: string; // the same tools as mcpUrl on a port that serves nothing else, for the command line tools that are held in
   private readonly probing = new Set<string>();
   private lastReminderCheck = 0;
+  private naming = false;
   private readonly opts: Options;
-  private readonly running = new Map<number, { projectId: string; abort: AbortController; done: Promise<void> }>();
-  private readonly workerRuns = new Map<number, { projectId: string; leadId: number | null; abort: AbortController; done: Promise<void> }>();
+  private readonly running = new Map<number, { projectId: string; main: boolean; abort: AbortController; done: Promise<void> }>();
+  private readonly workerRuns = new Map<number, { projectId: string; leadId: number | null; reads: string | null; abort: AbortController; done: Promise<void> }>(); // reads: in whose worktree, if not its own
   private timer: NodeJS.Timeout | undefined;
   private ticking: Promise<void> | undefined;
   private stopped = false;
   private readonly requeueOnAbort = new Set<number>(); // workers interrupted by a pause or restart
+  private readonly ended = new Set<number>(); // workers that are to stop for good
+  private readonly silenced = new Set<number>(); // agents whose turn the CEO has stopped
   private draining = false;
   private asked: { at: number; answer: Promise<Record<string, Account | null>> } | undefined; // by accounts()
   private readonly onChange = (c: Change) => {
@@ -175,6 +188,7 @@ export class Scheduler {
     this.db = db;
     this.runtimes = runtimes;
     this.opts = opts;
+    this.toolsUrl = opts.mcpUrl;
   }
 
   start(): void {
@@ -213,6 +227,35 @@ export class Scheduler {
     await Promise.all(theirs.map((r) => r.done));
   }
 
+  // The CEO stops what the main agent is doing just now. It keeps what it was told and waits for the next word.
+  async stopTurn(agentId: number): Promise<boolean> {
+    const r = this.running.get(agentId);
+    if (!r) return false;
+    this.silenced.add(agentId);
+    r.abort.abort();
+    await r.done;
+    return true;
+  }
+
+  // Ends an agent's turn because what it works on has changed; whoever calls this has sent it a message, which wakes it.
+  async interrupt(agentId: number): Promise<void> {
+    const r = this.running.get(agentId);
+    r?.abort.abort();
+    await r?.done;
+  }
+
+  // Ends a one-shot agent for good. Its branch stays until it is discarded.
+  async endWorker(id: number): Promise<void> {
+    const r = this.workerRuns.get(id);
+    if (r) {
+      this.ended.add(id);
+      r.abort.abort();
+      await r.done;
+      this.ended.delete(id);
+    }
+    await this.db.query(`UPDATE workers SET status = 'killed', finished_at = now() WHERE id = $1 AND status IN ('queued', 'running')`, [id]);
+  }
+
   // Graceful restart: start nothing new and resolve once every running turn has finished.
   async drain(): Promise<void> {
     this.draining = true;
@@ -245,27 +288,30 @@ export class Scheduler {
         this.lastReminderCheck = Date.now();
         await this.remind();
         await this.wakeArchivists();
+        void this.nameWork();
         // somebody may have signed in or out, or changed the plan: that decides who gets the work
         if (this.asked && Date.now() - this.asked.at > ACCOUNTS_AGAIN_MS) void this.accounts();
       }
-      const quota = new Map<string, QuotaRow | undefined>();
-      for (const agent of this.draining ? [] : await wokenAgents(this.db)) {
-        if (this.running.has(agent.id)) continue;
-        const org = loadOrg(agent.project_id);
-        const active = [...this.running.values()].filter((r) => r.projectId === agent.project_id).length;
-        if (active >= org.limits.max_concurrent_runs) continue;
-        if (!quota.has(agent.runtime)) quota.set(agent.runtime, await getQuota(this.db, agent.runtime));
+      const quota = new Map((await listQuota(this.db)).map((q) => [q.runtime, q]));
+      for (const woken of this.draining ? [] : await wokenAgents(this.db)) {
+        if (this.running.has(woken.id)) continue;
+        const org = loadOrg(woken.project_id);
+        const main = woken.role === 'director';
+        // the CEO talks to the main agent: it never waits for the others to finish
+        const active = [...this.running.values()].filter((r) => r.projectId === woken.project_id && !r.main).length;
+        if (!main && active >= org.limits.max_concurrent_runs) continue;
+        const { agent, leaving } = main ? await this.settleMain(woken, org, quota) : { agent: woken, leaving: undefined };
         // Switched off, out of quota, or above the share kept for the CEO: the agent stays queued.
         if (!mayStart(org, agent.runtime, quota.get(agent.runtime))) continue;
         if (this.stopped) return;
         const claimed = await claimAgentForRun(this.db, agent.id);
         if (!claimed) continue;
         const abort = new AbortController();
-        const done = this.runAgent(claimed.agent, claimed.reasons, org, abort).finally(() => {
+        const done = this.runAgent(claimed.agent, claimed.reasons, org, abort, leaving).finally(() => {
           this.running.delete(agent.id);
           void this.tick();
         });
-        this.running.set(agent.id, { projectId: agent.project_id, abort, done });
+        this.running.set(agent.id, { projectId: agent.project_id, main, abort, done });
       }
       if (!this.draining && !this.stopped) await this.startWorkers();
     } catch (e) {
@@ -275,8 +321,42 @@ export class Scheduler {
     }
   }
 
+  // The main agent may have to go on with another subscription than last time (main-agent.ts). Whoever still can
+  // finishes with a note of where things stand first (`leaving`: for whom); the next one starts from that, from the
+  // conversation and from what is under way. The sub agents do not notice.
+  private async settleMain(agent: Agent, org: Org, quota: Map<string, QuotaRow>): Promise<{ agent: Agent; leaving?: string }> {
+    const to = mainNow(org, quota);
+    if (!to || to === agent.runtime) return { agent };
+    const why = whyHandedOver(org, agent.runtime, quota);
+    if (why === 'choice' && agent.session_id && agent.rotation !== 'now' && (await leftNoHandoff(this.db, agent.id))) return { agent, leaving: to };
+    const ranBefore = (await lastRunEnd(this.db, agent.id)) !== null;
+    await setAgentRuntime(this.db, agent.project_id, agent.name, to, mainSettings(org, to).model);
+    await logEvent(this.db, agent.project_id, agent.id, 'main.handover', { from: agent.runtime, to, why });
+    if (ranBefore) await say(this.db, agent.project_id, { who: 'system', payload: { what: 'handover', from: agent.runtime, to, why } });
+    return { agent: (await getAgent(this.db, agent.id))! };
+  }
+
   // The archivist reviews in batches: once enough submissions wait, or the oldest has waited long
   // enough, and only if something was submitted since its last run.
+  // Work under way whose title is too long for the sidebar gets a short one.
+  private async nameWork(): Promise<void> {
+    if (this.naming || this.draining || this.stopped) return;
+    this.naming = true;
+    try {
+      const quota = new Map((await listQuota(this.db)).map((q) => [q.runtime, q]));
+      for (const [id, list] of await nameless(this.db)) {
+        const org = currentOrg(id);
+        const runtime = accountFor(org, 'claude', 'work', (await getDirector(this.db, id)).runtime); // as askFor
+        const ask = mayStart(org, runtime, quota.get(runtime)) ? this.askOn(runtime) : undefined;
+        if (ask) await nameShortly(this.db, id, list, ask);
+      }
+    } catch (e: any) {
+      console.error('[scheduler] no short names yet:', e?.message ?? e); // the page shows the beginning of the title
+    } finally {
+      this.naming = false;
+    }
+  }
+
   private async wakeArchivists(): Promise<void> {
     for (const p of await listProjects(this.db)) {
       const org = loadOrg(p.id);
@@ -406,9 +486,16 @@ export class Scheduler {
     }
   }
 
-  private async runAgent(agent: Agent, reasons: string[], org: Org, abort: AbortController): Promise<void> {
+  // Whoever is stopped while the run is being prepared does not start at all.
+  private runOn(runtime: string, req: RunRequest): Promise<RunOutcome> {
+    if (req.signal.aborted) return Promise.resolve({ sessionId: req.sessionId, resultText: null, isError: true, error: 'stopped before it began' });
+    return this.runtimes(runtime).run(req);
+  }
+
+  private async runAgent(agent: Agent, reasons: string[], org: Org, abort: AbortController, leaving?: string): Promise<void> {
     const p = paths(agent.project_id);
-    const cwd = agent.role === 'director' ? p.repo : agent.role === 'archivist' ? memoryRepo(agent.project_id) : p.worktree(agent.name);
+    const isMain = agent.role === 'director';
+    const cwd = agent.role === 'archivist' ? memoryRepo(agent.project_id) : p.worktree(agent.name);
     const runId = await startRun(this.db, agent.id, reasons);
     emitChange({ projectId: agent.project_id, type: 'run', agentId: agent.id });
     await logEvent(this.db, agent.project_id, agent.id, 'run.start', { runId, reasons });
@@ -422,7 +509,7 @@ export class Scheduler {
       mcpConfigPath,
       JSON.stringify({
         // without `timeout` a call over HTTP is given up after a minute; publishing a whole review takes longer
-        mcpServers: { coord: { type: 'http', url: this.opts.mcpUrl, headers: { Authorization: `Bearer ${agent.token}` }, timeout: MCP_TIMEOUT_MS } },
+        mcpServers: { coord: { type: 'http', url: this.opts.mcpUrl, headers: { Authorization: `Bearer ${agent.token}` }, timeout: TOOL_CALL_MS } },
       }),
     );
     writeFileSync(settingsPath, JSON.stringify({ permissions: permissionsFor(agent, org), autoMemoryEnabled: false }, null, 2));
@@ -445,6 +532,7 @@ export class Scheduler {
         ...reasons,
         '本会话的上下文快满了：这是它的最后一轮。结束前写一条完整的 handoff（当前任务、做到哪、关键决定及原因、下一步、注意事项），下一轮会换新会话，只靠它接上。',
       ];
+    if (leaving) reasons = [...reasons, `这是你在 ${nameOf(agent.runtime)} 上的最后一轮，之后由 ${nameOf(leaving)} 接着做：做完眼前这一步，写一条完整的 handoff（在做的事、已定的决定及原因、下一步、注意事项）`];
     if (rotating) await logEvent(this.db, agent.project_id, agent.id, 'session.rotated', {});
     const [seen, seenRecent] = sessionId ? (agent.memory_rev ?? '').split('.') : [];
     const lastEnd = await lastRunEnd(this.db, agent.id);
@@ -466,7 +554,8 @@ export class Scheduler {
       recent: view && seenRecent !== view.recentRev && (sessionId || view.recent) ? view.recent : null,
     };
     const handoff = sessionId ? null : await latestHandoff(this.db, agent.id);
-    const tasks = sessionId ? [] : await openTasksOf(this.db, agent.id);
+    const tasks = sessionId ? [] : isMain ? await openWorkOf(this.db, agent) : await openTasksOf(this.db, agent.id);
+    const before = isMain && !sessionId ? inWords(await recentTalk(this.db, agent.project_id, TALK_TO_GO_ON)) : '';
 
     const limit = org.limits.run_timeout_minutes;
     let timedOut = false; // as opposed to a pause or restart, which queue the agent again themselves
@@ -475,17 +564,23 @@ export class Scheduler {
       abort.abort();
     }, limit * 60_000);
     try {
-      // The director reads main; keep its checkout current (it never has local changes).
-      if (agent.role === 'director') await git(p.repo, 'pull', '--ff-only', '--quiet').catch(() => undefined);
-      const moved = agent.role === 'lead' ? await settleBranch(agent.project_id, org, agent.name).catch((e) => void console.error(`[org] could not move ${agent.name}'s branch to main:`, e)) : null;
+      // The main agent keeps its branch on top of main; whatever it has there came in as a finished merge.
+      if (isMain) await git(p.repo, 'pull', '--ff-only', '--quiet').catch(() => undefined);
+      const moved =
+        agent.role === 'lead' ? await settleBranch(agent.project_id, org, agent.name).catch((e) => void console.error(`[org] could not move ${agent.name}'s branch to main:`, e))
+        : isMain ? await this.followMain(agent.project_id, org)
+        : null;
       if (moved) reasons = [...reasons, moved];
 
-      const outcome = await this.runtimes(agent.runtime).run({
+      const said = isMain ? await takeTalk(this.db, agent.project_id, runId) : [];
+      const outcome = await this.runOn(agent.runtime, {
         name: agent.name,
         token: agent.token,
+        toolsUrl: this.toolsUrl,
+        images: said.flatMap((s) => s.files).filter((f) => f.mime.startsWith('image/')).map((f) => f.path),
         cwd,
         env: projectEnv(org),
-        prompt: renderWake(agent, reasons, { freshSession: !sessionId, handoff, memory, tasks }, org),
+        prompt: renderWake(agent, reasons.filter((r) => r !== TALK), { freshSession: !sessionId, handoff, memory, tasks, talk: { before, now: inWords(said) } }, org),
         roleFile,
         sessionId,
         mcpConfigPath,
@@ -495,11 +590,13 @@ export class Scheduler {
         maxTurns: org.limits.max_turns_per_run,
         autocompactTokens: org.limits.autocompact_tokens,
         addDirs: [attachmentsDir(agent.project_id)],
+        deniedPaths: org.denied_paths,
         logPath: join(p.runs, `${runId}-${agent.name}.jsonl`),
         signal: abort.signal,
         onRateLimit: (info) => void recordRateLimit(this.db, agent.runtime, info).catch(() => undefined),
       });
       if (timedOut && outcome.isError) outcome.error = `timed out after ${limit} minutes`;
+      const silenced = this.silenced.delete(agent.id) && outcome.isError;
       await finishRun(this.db, runId, {
         status: abort.signal.aborted ? 'killed' : outcome.isError ? 'error' : 'ok',
         sessionId: outcome.sessionId,
@@ -512,7 +609,16 @@ export class Scheduler {
         contextTokens: outcome.contextTokens,
         freshSession: !sessionId,
       });
-      if (!outcome.isError) await setRotation(this.db, agent.id, nextRotation(agent, Boolean(sessionId), outcome.contextTokens, org));
+      let owes = false;
+      if (isMain && !silenced) {
+        if (outcome.isError) await giveBack(this.db, runId);
+        else owes = await settleTalk(this.db, agent.project_id, runId, said.map((s) => s.id), outcome.resultText?.trim() ?? '');
+      }
+      if (silenced) {
+        await say(this.db, agent.project_id, { who: 'system', payload: { what: 'stopped' }, runId });
+        await noteReason(this.db, agent.id, 'CEO 停下了你的上一轮：以他接下来说的为准，没做完的先不要接着做');
+      }
+      if (!outcome.isError) await setRotation(this.db, agent.id, leaving ? 'now' : nextRotation(agent, Boolean(sessionId), outcome.contextTokens, org));
       // A session that failed on its first turn holds nothing worth resuming.
       await releaseAgent(this.db, agent.id, outcome.isError && !sessionId ? null : outcome.sessionId);
       if (!outcome.isError) await setAgentRevisions(this.db, agent.id, roleHash, view ? `${published.rev}.${view.recentRev}` : null);
@@ -532,17 +638,30 @@ export class Scheduler {
         await this.retryLater(agent, timedOut ? [...reasons.filter((r) => r !== note), note] : reasons);
         await this.alertIfStuck(agent, outcome.error);
       }
+      if (owes) await requestWake(this.db, agent.id, TALK);
       await logEvent(this.db, agent.project_id, agent.id, 'run.end', { runId, error: outcome.error });
     } catch (e: any) {
       await finishRun(this.db, runId, { status: 'error', error: String(e?.message ?? e) });
+      if (isMain) await giveBack(this.db, runId);
       await releaseAgent(this.db, agent.id, null);
       await this.retryLater(agent, reasons);
       await this.alertIfStuck(agent, String(e?.message ?? e));
       console.error(`[scheduler] run ${runId} (${agent.name}) failed:`, e);
     } finally {
       clearTimeout(timeout);
+      this.silenced.delete(agent.id);
       emitChange({ projectId: agent.project_id, type: 'run', agentId: agent.id });
     }
+  }
+
+  // Puts the main agent's branch onto main as it is now. Returns what it has to know about it, null = nothing.
+  private async followMain(projectId: string, org: Org): Promise<string | null> {
+    // a sub agent that reads or tests there must not have the files changed under it
+    if ([...this.workerRuns.values()].some((r) => r.projectId === projectId && r.reads === DIRECTOR)) return null;
+    const r = await syncBranch(projectId, org, DIRECTOR).catch((e) => void console.error(`[org] could not move the main agent's branch to main:`, e));
+    if (!r) return null;
+    if ('conflict' in r) return `你的分支接不到最新的 main 上，有冲突，分支没有动：${r.conflict.join('、')}。派一个子 agent（kind: code，base: origin/main）把你分支上的改动搬到最新的 main 上并解决冲突`;
+    return r.moved && r.own ? `main 有了新提交，你的分支已经接到它后面，带着你还没上线的 ${r.own} 个提交：申请上线前要重新跑一遍测试` : null;
   }
 
   // ---- one-shot workers ---------------------------------------------------------
@@ -564,7 +683,7 @@ export class Scheduler {
         await this.workerFinished(w, null, error);
         continue;
       }
-      const cap = lead ? (org.leads.find((l) => l.name === lead.name)?.max_workers ?? 2) : 2;
+      const cap = lead?.role === 'director' ? org.director.max_workers : (org.leads.find((l) => l.name === lead?.name)?.max_workers ?? 2);
       if (runningFor(w.lead_id, w.project_id) >= cap) continue;
       if (!mayStart(org, w.runtime, await getQuota(this.db, w.runtime), what)) continue;
       if (!(await claimWorker(this.db, w.id))) continue;
@@ -573,7 +692,7 @@ export class Scheduler {
         this.workerRuns.delete(w.id);
         void this.tick();
       });
-      this.workerRuns.set(w.id, { projectId: w.project_id, leadId: w.lead_id, abort, done });
+      this.workerRuns.set(w.id, { projectId: w.project_id, leadId: w.lead_id, reads: w.purpose === 'task' && !w.branch && kindOf(w) !== 'search' ? (lead?.name ?? null) : null, abort, done });
     }
   }
 
@@ -583,7 +702,7 @@ export class Scheduler {
     if (!w.spec.route || w.spec.route.asked && w.purpose === 'task') return false; // the CEO wanted this one
     const kind = kindOf(w);
     const tried = [...(w.spec.tried ?? []), ...(why ? [{ id: w.runtime, why }] : [])];
-    const way = await route(this.db, org, kind, { author: w.spec.author, onlyOthers: w.purpose === 'review', not: tried });
+    const way = await route(this.db, org, kind, { author: w.spec.author, onlyOthers: w.purpose === 'review', not: tried, sees: Boolean(w.spec.pictures?.length) });
     if (!way.runtime || way.waits || way.runtime === w.runtime) return false;
     const from = w.runtime;
     const settings = w.purpose === 'review' ? reviewSettings(org, way.runtime) : runSettings(way.runtime, w.spec, org.leads.find((l) => l.name === lead?.name));
@@ -640,7 +759,7 @@ export class Scheduler {
       writeFileSync(outputSchemaPath, JSON.stringify(WORKER_RESULT_JSON_SCHEMA));
       writeFileSync(settingsPath, JSON.stringify({ permissions, autoMemoryEnabled: false }, null, 2));
 
-      const outcome = await this.runtimes(w.runtime).run({
+      const outcome = await this.runOn(w.runtime, {
         name,
         kind,
         cwd,
@@ -652,6 +771,8 @@ export class Scheduler {
         mcpConfigPath,
         settingsPath,
         deniedPaths: org.denied_paths,
+        images: w.spec.pictures,
+        ...(w.spec.pictures?.length && { addDirs: [attachmentsDir(w.project_id)] }),
         permissionMode: w.spec.write ? 'acceptEdits' : 'dontAsk',
         model: w.model,
         effort: w.effort,
@@ -667,6 +788,10 @@ export class Scheduler {
       };
       if (outcome.resultText) writeFileSync(finalPath, outcome.resultText, 'utf8');
 
+      if (this.ended.has(w.id)) {
+        await updateWorker(this.db, w.id, { status: 'killed', finished_at: new Date(), ...costs });
+        return;
+      }
       if (outcome.limited) {
         // out of quota: on to the next subscription, else back in the queue until this one is available again;
         // either goes on in the same worktree
@@ -750,7 +875,8 @@ export class Scheduler {
     }
     if (!w.lead_id) return;
     const body = result ? resultMessage(w, result) : `Worker #${w.id}「${w.title}」失败了：${(error ?? '').slice(0, 500)}`;
-    await sendMessage(this.db, { projectId: w.project_id, from: null, to: w.lead_id, kind: 'report', taskId: w.task_id, body });
+    const main = (await getAgent(this.db, w.lead_id))?.role === 'director'; // the CEO may be waiting for this
+    await sendMessage(this.db, { projectId: w.project_id, from: null, to: w.lead_id, kind: 'report', taskId: w.task_id, body, ...(main && { priority: 'urgent' }) });
   }
 
   // Failed runs keep their wake reasons and are retried with backoff (1, 2, 4 … 60 minutes),

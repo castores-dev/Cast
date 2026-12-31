@@ -1,8 +1,10 @@
-import { attachmentsFor } from './attachments.ts';
+import { attachmentsOf } from './attachments.ts';
 import type { Db } from './db/pool.ts';
+import type { Task } from './store.ts';
+import type { Happened } from './talk.ts';
 
-// What has happened in a project between the CEO and the team, for the conversation and the index beside it:
-// what the CEO wrote and what became of it, the decisions, the reports, and which tasks were handed out and done.
+// What has happened in a project between the CEO and the team: the conversation (what was said on both sides, and the
+// decisions), the index of all decisions beside it, and the reports and tasks of earlier days.
 
 const FIRST_PAGE = 40;
 const ONLY_FILES = /^（见附件：.*）$/s; // what is stored for a message that is nothing but files (server.ts)
@@ -10,19 +12,18 @@ const MAX_PAGE = 1000; // going back to an old decision brings everything since
 
 // Everything in order of time. `part` keeps what falls on the same moment in a fixed order.
 const MOMENTS = `
-  SELECT 1 AS part, id, created_at AS at FROM ideas WHERE project_id = $1
+  SELECT 1 AS part, id, created_at AS at FROM ideas WHERE project_id = $1 AND status <> 'later'
   UNION ALL SELECT 2, id, triaged_at FROM ideas WHERE project_id = $1 AND triaged_at IS NOT NULL
   UNION ALL SELECT 3, id, answered_at FROM decisions WHERE project_id = $1 AND level = 'ceo' AND status <> 'open'
-  UNION ALL SELECT 4, id, created_at FROM briefings WHERE project_id = $1
-  UNION ALL SELECT 5, id, ts FROM events WHERE project_id = $1
-    AND (type = 'task.created' OR (type = 'task.updated' AND payload->>'status' = 'done'))`;
+  UNION ALL SELECT 4, id, created_at FROM talk WHERE project_id = $1`;
 
+type About = { id: number; title: string; short: string | null };
 export type FeedItem = { key: string; at: Date } & (
   | { kind: 'idea'; id: number; text: string; status: string; files: { id: number; name: string; mime: string }[] }
-  | { kind: 'reply'; id: number; status: string; note: string; task: { id: number; title: string } | null; decision: number | null }
+  | { kind: 'reply'; id: number; status: string; note: string; task: About | null; decision: number | null }
   | { kind: 'decision'; decision: Past }
-  | { kind: 'report'; id: number; text: string; question: string | null }
-  | { kind: 'task'; what: 'created' | 'done'; task: { id: number; title: string }; owner: number | null; note: string }
+  // `waits`: the main agent has not read it yet
+  | { kind: 'talk'; id: number; who: 'ceo' | 'agent' | 'system'; text: string; files: { id: number; name: string; mime: string }[]; task: About | null; happened: Happened | null; waits: boolean }
 );
 // A decision that has been taken, with all there was to choose from.
 export type Past = {
@@ -53,37 +54,58 @@ export async function feed(
   const older = last && (more || opts.decision) ? `${last.exact}|${last.part}|${last.id}` : null;
 
   const ids = (...parts: number[]) => page.filter((r) => parts.includes(r.part)).map((r) => r.id);
-  const [ideas, files, decisions, reports, tasks] = await Promise.all([
+  const [ideas, files, decisions, said, sent] = await Promise.all([
     db.query(
-      `SELECT i.id, i.text, i.status, i.note, i.decision_id, i.task_id, t.title AS task_title
+      `SELECT i.id, i.text, i.status, i.note, i.decision_id, i.task_id, t.title AS task_title, t.short
        FROM ideas i LEFT JOIN tasks t ON t.id = i.task_id WHERE i.id = ANY($1)`,
       [ids(1, 2)],
     ),
-    attachmentsFor(db, ids(1)),
+    attachmentsOf(db, 'idea', ids(1)),
     db.query(`SELECT ${PAST} FROM decisions WHERE id = ANY($1)`, [ids(3)]),
-    db.query('SELECT id, progress_md, open_question FROM briefings WHERE id = ANY($1)', [ids(4)]),
-    db.query(
-      `SELECT e.id, e.type, t.id AS task_id, t.title, t.owner_agent_id, e.payload->>'note' AS note
-       FROM events e JOIN tasks t ON t.id = (e.payload->>'id')::bigint WHERE e.id = ANY($1)`,
-      [ids(5)],
-    ),
+    db.query('SELECT s.*, t.title AS task_title, t.short FROM talk s LEFT JOIN tasks t ON t.id = s.task_id WHERE s.id = ANY($1)', [ids(4)]),
+    attachmentsOf(db, 'talk', ids(4)),
   ]);
   const byId = (r: { rows: any[] }) => new Map(r.rows.map((x) => [x.id, x]));
-  const [idea, decision, report, task] = [ideas, decisions, reports, tasks].map(byId);
+  const [idea, decision, talk] = [ideas, decisions, said].map(byId);
+  const shown = (list: any[] = []) => list.map((f) => ({ id: f.id, name: f.filename, mime: f.mime }));
   const items = page.reverse().flatMap((r): FeedItem[] => {
     const base = { key: `${r.part}-${r.id}`, at: r.at };
     const i = idea.get(r.id);
     if (r.part === 1) {
-      const sent = (files.get(i.id) ?? []).map((f) => ({ id: f.id, name: f.filename, mime: f.mime }));
-      return [{ ...base, kind: 'idea', id: i.id, text: sent.length && ONLY_FILES.test(i.text) ? '' : i.text, status: i.status, files: sent }];
+      const its = shown(files.get(i.id));
+      return [{ ...base, kind: 'idea', id: i.id, text: its.length && ONLY_FILES.test(i.text) ? '' : i.text, status: i.status, files: its }];
     }
-    if (r.part === 2) return [{ ...base, kind: 'reply', id: i.id, status: i.status, note: i.note, task: i.task_id && { id: i.task_id, title: i.task_title }, decision: i.decision_id }];
+    if (r.part === 2) return [{ ...base, kind: 'reply', id: i.id, status: i.status, note: i.note, task: i.task_id && { id: i.task_id, title: i.task_title, short: i.short }, decision: i.decision_id }];
     if (r.part === 3) return [{ ...base, kind: 'decision', decision: withoutPaths(decision.get(r.id)) }];
-    if (r.part === 4) return [{ ...base, kind: 'report', id: r.id, text: report.get(r.id).progress_md, question: report.get(r.id).open_question || null }];
-    const t = task.get(r.id);
-    return t ? [{ ...base, kind: 'task', what: t.type === 'task.created' ? 'created' : 'done', task: { id: t.task_id, title: t.title }, owner: t.owner_agent_id, note: t.note ?? '' }] : [];
+    const s = talk.get(r.id);
+    return [{ ...base, kind: 'talk', id: s.id, who: s.who, text: s.text, files: shown(sent.get(s.id)), task: s.task_id && { id: s.task_id, title: s.task_title, short: s.short }, happened: s.payload, waits: s.who === 'ceo' && !s.seen_at }];
   });
   return { items, older };
+}
+
+// The reports of the main agent and the tasks that are over, the latest first, for whoever looks further back. `before`: the id
+// of the last one that is known.
+const PAST_PAGE = 30;
+export async function reports(db: Db, projectId: string, before?: number): Promise<{ list: { id: number; at: Date; text: string; question: string | null }[]; more: boolean }> {
+  const { rows } = await db.query(
+    `SELECT id, created_at AS at, progress_md AS text, NULLIF(open_question, '') AS question FROM briefings
+     WHERE project_id = $1 AND ($2::bigint IS NULL OR id < $2) ORDER BY id DESC LIMIT $3`,
+    [projectId, before ?? null, PAST_PAGE + 1],
+  );
+  return { list: rows.slice(0, PAST_PAGE), more: rows.length > PAST_PAGE };
+}
+// `until`: everything since this one was closed, however much that is.
+export async function pastTasks(db: Db, projectId: string, opts: { before?: number; until?: number } = {}): Promise<{ list: Task[]; more: boolean }> {
+  const limit = opts.until ? MAX_PAGE : PAST_PAGE;
+  const { rows } = await db.query(
+    `SELECT t.*, a.name AS owner_name FROM tasks t LEFT JOIN agents a ON a.id = t.owner_agent_id
+     WHERE t.project_id = $1 AND t.status IN ('done', 'cancelled')
+       AND ($2::bigint IS NULL OR (t.updated_at, t.id) < (SELECT updated_at, id FROM tasks WHERE id = $2))
+       AND ($3::bigint IS NULL OR t.updated_at >= (SELECT updated_at FROM tasks WHERE id = $3 AND project_id = $1))
+     ORDER BY t.updated_at DESC, t.id DESC LIMIT $4`,
+    [projectId, opts.before ?? null, opts.until ?? null, limit + 1],
+  );
+  return { list: rows.slice(0, limit), more: rows.length > limit || Boolean(opts.until) };
 }
 
 // where a file lies on this machine is nothing the page needs

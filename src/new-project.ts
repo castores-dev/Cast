@@ -27,6 +27,9 @@ export const languages = ['en', 'zh'] as const;
 export type Place = { repo: string; name: string; folder?: string; isNew?: boolean; unseen?: { files: number; commits: number } };
 
 export const shortPath = (path: string) => (path === homedir() || path.startsWith(`${homedir()}/`) ? `~${path.slice(homedir().length)}` : path);
+const fromHome = (path: string) => resolve(path.trim().replace(/^~(?=$|[/\\])/, homedir()));
+const isEmpty = (folder: string) => !readdirSync(folder).some((f) => f !== '.DS_Store');
+const nothingYet = () => new Trouble('There is nothing in this project yet: it needs at least one commit on a branch called main.', '这个项目还是空的：main 分支上至少要有一次提交');
 const nameIn = (address: string) => basename(address.replace(/[/\\]+$/, '')).replace(/\.git$/, '').replace(/^.*:/, '');
 
 // The address of a repository, tidied up. Only what Git reaches over https or ssh: other kinds can run commands.
@@ -48,8 +51,9 @@ export function addressOf(text: string): string {
 const sameAs = (repo: string) => (existsSync(repo) ? realpathSync(repo) : repo.replace(/^\w+:\/\//, '').replace(/^[^@/]*@/, '').replace(/:(\d+\/)?/, '/').replace(/^www\./, '').replace(/\.git$/, '').toLowerCase());
 
 async function folderAt(text: string): Promise<Place> {
-  const path = resolve(text.trim().replace(/^~(?=$|[/\\])/, homedir()));
+  const path = fromHome(text);
   if (!existsSync(path) || !statSync(path).isDirectory()) throw new Trouble(`There is no folder ${shortPath(path)}.`, `没有 ${shortPath(path)} 这个文件夹`);
+  if (isEmpty(path)) return { repo: path, name: basename(path), folder: path, isNew: true }; // a project that starts here
   const ask = (...args: string[]) => git(path, ...args).catch(() => '');
   if ((await ask('rev-parse', '--is-bare-repository')) === 'true') return { repo: path, name: nameIn(path) };
   const top = await ask('rev-parse', '--show-toplevel');
@@ -74,10 +78,13 @@ async function folderAt(text: string): Promise<Place> {
 }
 
 const folderName = (name: string) => name.trim().replace(/[/\\:*?"<>|\x00-\x1f]+/g, '-').replace(/^[.\s-]+|[.\s-]+$/g, '').slice(0, 60);
+function stillFree(folder: string): void {
+  if (existsSync(folder) && !isEmpty(folder)) throw new Trouble(`There is something in ${shortPath(folder)} already. Choose another name, or bring that folder in instead.`, `${shortPath(folder)} 里已经有东西了。换个名字，或者改选“这台电脑上的文件夹”`);
+}
 function newPlace(name: string): Place {
   const folder = join(config.newProjectsDir, folderName(name));
   if (!folderName(name)) throw new Trouble('Give the project a name first.', '先给项目起个名字');
-  if (existsSync(folder) && readdirSync(folder).length) throw new Trouble(`There is something in ${shortPath(folder)} already. Choose another name, or bring that folder in instead.`, `${shortPath(folder)} 里已经有东西了。换个名字，或者改选“这台电脑上的文件夹”`);
+  stillFree(folder);
   return { repo: folder, name: name.trim().slice(0, 60), folder, isNew: true };
 }
 
@@ -95,7 +102,7 @@ export async function locate(kind: Kind, where: string): Promise<Place> {
 // The folders at `at`, for choosing one on the dashboard. macOS asks the user before anybody looks into these:
 const ASKS_FIRST = ['Desktop', 'Documents', 'Downloads', 'Library', 'Movies', 'Music', 'Pictures'].map((f) => join(homedir(), f));
 export function foldersIn(at = ''): { at: string; shown: string; up: string | null; git: boolean; folders: { name: string; path: string; git: boolean }[] } {
-  const path = resolve(at.trim().replace(/^~(?=$|[/\\])/, homedir()) || homedir());
+  const path = fromHome(at.trim() || '~');
   let entries;
   try {
     entries = readdirSync(path, { withFileTypes: true });
@@ -108,6 +115,28 @@ export function foldersIn(at = ''): { at: string; shown: string; up: string | nu
     .map((e) => ({ name: e.name, path: join(path, e.name), git: isGit(join(path, e.name)) }))
     .sort((a, b) => Number(b.git) - Number(a.git) || a.name.localeCompare(b.name));
   return { at: path, shown: shortPath(path), up: dirname(path) === path ? null : dirname(path), git: isGit(path), folders: folders.slice(0, 300) };
+}
+
+// A new folder inside `at`, to start a project in.
+export function addFolder(at: string, name: string): { path: string; shown: string } {
+  if (!folderName(name)) throw new Trouble('Give the folder a name first.', '请先输入文件夹名称');
+  const path = join(fromHome(at.trim() || '~'), folderName(name));
+  if (existsSync(path)) throw new Trouble(`${shortPath(path)} is there already.`, `${shortPath(path)} 已经存在`);
+  try {
+    mkdirSync(path);
+  } catch {
+    throw new Trouble(`${shortPath(path)} could not be created.`, `无法创建 ${shortPath(path)}`);
+  }
+  return { path, shown: shortPath(path) };
+}
+
+// Where a project is, for the page: the name of its folder, the address in short, and the branch that releases go to.
+export function placeOf(repo: string): { name: string; shown: string; branch: string; url: string | null } {
+  const branch = 'main';
+  if (isAbsolute(repo) || /^[.~]/.test(repo)) return { name: nameIn(repo), shown: shortPath(repo), branch, url: null };
+  const [, host, path] = /^(?:\w+:\/\/)?(?:[^@/]*@)?([^/:]*)(?::\d+(?=\/))?[/:]*(.*?)(?:\.git)?\/*$/.exec(repo) ?? [, '', repo];
+  const onGitHub = /^(www\.)?github\.com$/i.test(host);
+  return { name: nameIn(repo), shown: onGitHub ? path : `${host}/${path}`, branch, url: onGitHub ? `https://github.com/${path}/tree/${branch}` : null };
 }
 
 // ---- a copy to look at -------------------------------------------------------------------
@@ -138,7 +167,7 @@ async function needsMain(repo: string, folder?: string): Promise<void> {
   if (await git(repo, 'rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main').catch(() => '')) return;
   const main = (await git(repo, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD').catch(() => '')).replace(/^origin\//, '');
   if (!main || !(await git(repo, 'rev-parse', '--verify', '--quiet', `refs/remotes/origin/${main}`).catch(() => '')))
-    throw new Trouble('There is nothing in this project yet: it needs at least one commit on a branch called main.', '这个项目还是空的：main 分支上至少要有一次提交');
+    throw nothingYet();
   const how = folder ? [`In this folder, run: git branch -m ${main} main`, `在这个文件夹里运行：git branch -m ${main} main`] : ['On GitHub it can be renamed under Settings → General → Default branch', '在 GitHub 上可以改名：Settings → General → Default branch'];
   throw new Trouble(`The main branch is called ${main}, and the team can only work with main so far. ${how[0]}.`, `主分支叫 ${main}，团队目前只认 main。${how[1]}`);
 }
@@ -238,6 +267,7 @@ export async function createProject(p: NewProject, db: Db | null = null): Promis
   if (isTaken(p.id)) throw new Trouble(`There is a project called ${p.id} already.`, `已经有叫 ${p.id} 的项目了`);
   projectFile(p, []); // a team that does not exist shows before anything is downloaded
   const place = await locate(existsSync(p.repo) || isAbsolute(p.repo) || /^[.~]/.test(p.repo) ? 'folder' : 'repo', p.repo);
+  if (place.isNew) throw nothingYet();
   const copy = join(staging(), randomUUID(), 'repo');
   try {
     await clone(place.repo, copy);
@@ -338,17 +368,18 @@ function agreedFile(id: string, repo: string, like: string | undefined, a: Parti
     people: { ...heads(language), leads: [{ name: 'builder', title: 'x' }] },
   };
   const team = firstTeam(parseOrg(fileOf(base)), a.team ?? {});
-  const head = ({ title, runtime, model, effort }: Org['director']) => ({ title, runtime, ...(model && { model }), ...(effort && { effort }) });
+  const head = ({ title, runtime, model, effort }: Pick<Org['director'], 'title' | 'runtime' | 'model' | 'effort'>) => ({ title, ...(runtime && { runtime }), ...(model && { model }), ...(effort && { effort }) });
   return fileOf({ ...base, people: { director: head(team.director), archivist: head(team.archivist), leads: team.leads.map(entryOf) } });
 }
 
-// What the page starts the team from: who is always there, on the subscription that is free for work.
+// What the page starts the team from: who is always there, on the subscription that is free for work. The main agent
+// has none of its own to begin with: it takes whichever is on top (main-agent.ts).
 export function headsFor(language: Language, like?: string) {
   const { runtime } = rulesLike(like);
   const run = { runtime, model: null, effort: null };
   return language === 'en'
-    ? { director: { title: 'Director', ...run }, archivist: { title: 'Archivist', ...run, model: 'claude-opus-5-6' } }
-    : { director: { title: '总监', ...run }, archivist: { title: '档案员', ...run, model: 'claude-opus-5-6' } };
+    ? { director: { title: 'Director', ...run, runtime: null }, archivist: { title: 'Archivist', ...run, model: 'claude-opus-5-6' } }
+    : { director: { title: '总监', ...run, runtime: null }, archivist: { title: '档案员', ...run, model: 'claude-opus-5-6' } };
 }
 // A project as it would be, for the question whether its subscription may be used now.
 export const orgLike = (like: string | undefined): Org => parseOrg(agreedFile('new', 'new', like, { language: 'zh', team: { ...headsFor('zh', like), leads: [{ name: 'builder', title: 'x', runtime: 'claude' }] } }));
@@ -361,6 +392,7 @@ async function freeId(db: Db, name: string): Promise<string> {
   for (let n = slug ? 2 : 1; ; n++) if (free(`${slug || 'project'}-${n}`)) return `${slug || 'project'}-${n}`;
 }
 
+const FIRST_FILES = ['.git', 'README.md', '.gitignore'];
 // A folder for a project that starts from nothing: an ordinary Git folder of the user's, outside of ours.
 async function startFolder(folder: string, a: Partial<Agreed>): Promise<void> {
   const say = wordsFor(a.language === 'zh' ? 'zh' : 'en');
@@ -381,11 +413,13 @@ export async function create(db: Db, draftId: string, a: Partial<Agreed>, like?:
   const id = await freeId(db, text(a.name, 60) || d.place.name);
   const file = agreedFile(id, repo, like, a); // what is wrong with the team shows before anything is made
   drafts.delete(d.id); // from here on once only
-  let started = false;
+  let started = false; // the folder is ours
+  let began = false; // what is in it is
   try {
     if (isNew && folder) {
-      newPlace(d.place.name); // still free?
+      stillFree(folder);
       started = !existsSync(folder);
+      began = true;
       await startFolder(folder, a);
       await clone(folder, d.copy);
     }
@@ -396,6 +430,7 @@ export async function create(db: Db, draftId: string, a: Partial<Agreed>, like?:
     return org;
   } catch (e) {
     if (started) rmSync(folder!, { recursive: true, force: true });
+    else if (began) for (const made of FIRST_FILES) rmSync(join(folder!, made), { recursive: true, force: true });
     throw e;
   } finally {
     clearCopy(d.copy);

@@ -6,6 +6,7 @@ import type { Db } from './db/pool.ts';
 import { git } from './git.ts';
 import { KINDS, type Kind } from './kinds.ts';
 import type { Route, Skipped } from './routing.ts';
+import { SHORT_HINT } from './short-names.ts';
 
 // One-shot workers. A lead hands one a brief plus a hand-picked context pack (exact files and line
 // ranges, snippets) so it does not have to explore, and says exactly what it wants back. The worker
@@ -49,12 +50,14 @@ export const spawnShape = {
         'search = 联网查资料（只能上网，看不到项目，需要的信息写进 brief 和 snippets）；image = 生成一张图片（要写 save_as）。不写：write 为 true 就是 code，否则是 research',
     ),
   title: z.string().min(1).max(100),
+  short: z.string().max(60).optional().describe(SHORT_HINT),
   brief: z.string().min(1).max(6000).describe('要做什么、边界在哪、怎么做（如果你已经想好了）'),
   acceptance: z.string().min(1).max(2000).describe('怎样算做完：可检验的标准'),
   context: contextPackShape.default({ files: [], memory: [], snippets: [] }),
   return: returnSpecShape.default({ questions: [], summary_chars: 500, include_changed_files: true }),
   write: z.boolean().optional().describe('true = 要改代码（在独立分支上，做完由你合并）；false = 只读。写了 kind 就不用写'),
   save_as: z.string().max(300).optional().describe('只用于 image：图片放在项目里的哪个路径，如 "web/img/logo.png"。协调器会提交到这个 Worker 的分支上，你看过再 merge_worker'),
+  pictures: z.array(z.string().min(1).max(500)).max(8).optional().describe('要它看的图片：CEO 发来的图片的路径，或项目里图片的相对路径。协调器会挑看得了图片的订阅'),
   base: z
     .string()
     .regex(/^\w[\w./~^-]*$/)
@@ -275,6 +278,7 @@ export async function createWorker(
     model: string | null;
     effort: string | null;
     title: string;
+    short?: string | null; // short-names.ts
     spec: object;
     taskId?: number | null;
     decisionId?: number | null;
@@ -283,9 +287,9 @@ export async function createWorker(
 ): Promise<number> {
   const id = Number((await db.query(`SELECT nextval(pg_get_serial_sequence('workers', 'id')) AS id`)).rows[0].id);
   await db.query(
-    `INSERT INTO workers (id, project_id, lead_id, purpose, runtime, model, effort, title, spec, task_id, decision_id, branch)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-    [id, w.projectId, w.leadId, w.purpose, w.runtime, w.model, w.effort, w.title, w.spec, w.taskId ?? null, w.decisionId ?? null, w.branchOf ? workerBranch(w.branchOf, id) : null],
+    `INSERT INTO workers (id, project_id, lead_id, purpose, runtime, model, effort, title, spec, task_id, decision_id, branch, short)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+    [id, w.projectId, w.leadId, w.purpose, w.runtime, w.model, w.effort, w.title, w.spec, w.taskId ?? null, w.decisionId ?? null, w.branchOf ? workerBranch(w.branchOf, id) : null, w.short ?? null],
   );
   emitChange({ projectId: w.projectId, type: 'worker' });
   return id;
@@ -320,7 +324,7 @@ export async function updateWorker(db: Db, id: number, fields: Partial<Record<st
 
 export async function listWorkers(db: Db, projectId: string, limit = 30): Promise<any[]> {
   return (await db.query(
-    `SELECT w.id, w.lead_id, a.name AS lead, w.purpose, w.runtime, w.model, w.title, w.status, w.branch,
+    `SELECT w.id, w.lead_id, a.name AS lead, w.purpose, w.runtime, w.model, w.title, w.short, w.status, w.branch,
             w.created_at, w.started_at, w.finished_at, w.cost_usd, w.result->>'status' AS result_status,
             w.spec->>'kind' AS kind, w.spec->'route' AS route
      FROM workers w LEFT JOIN agents a ON a.id = w.lead_id

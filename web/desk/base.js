@@ -52,12 +52,25 @@ function setHtml(box, html) {
   return true;
 }
 
+// What hangs below a line opens and closes instead of being there at once. False: it is still moving.
+async function slide(box, open) {
+  if (!box || calm) return true;
+  if (box.getAnimations().length) return false;
+  const { height, paddingTop, paddingBottom } = getComputedStyle(box);
+  const way = [{ height: 0, paddingTop: 0, paddingBottom: 0, opacity: 0, overflow: 'clip' }, { height, paddingTop, paddingBottom, opacity: 1, overflow: 'clip' }];
+  await box.animate(open ? way : way.reverse(), { duration: open ? 280 : 200, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: open ? 'none' : 'forwards' }).finished.catch(() => {});
+  return true;
+}
+
 // ---- icons ----
 const ICONS = {
   gear: '<circle cx="12" cy="12" r="3"/><path d="M10.3 4.2h3.4l.5 2.3 1.6.9 2.2-.7 1.7 2.9-1.7 1.6v1.6l1.7 1.6-1.7 2.9-2.2-.7-1.6.9-.5 2.3h-3.4l-.5-2.3-1.6-.9-2.2.7-1.7-2.9L6 12.8v-1.6L4.3 9.6 6 6.7l2.2.7 1.6-.9z"/>',
   clip: '<path d="M18.5 11.5l-6.4 6.4a4 4 0 0 1-5.7-5.7l6.8-6.7a2.7 2.7 0 0 1 3.8 3.8l-6.7 6.7a1.3 1.3 0 0 1-1.9-1.9l6-5.9"/>',
   list: '<path d="M5 7h14M5 12h14M5 17h14"/>',
   grip: '<path d="M9 6v.01M15 6v.01M9 12v.01M15 12v.01M9 18v.01M15 18v.01"/>',
+  computer: '<rect x="5" y="5" width="14" height="10" rx="1.5"/><path d="M3 19h18"/>',
+  folder: '<path d="M4 17.5V6.5A1.5 1.5 0 0 1 5.5 5H10l2 2.5h6.5A1.5 1.5 0 0 1 20 9v8.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/>',
+  branch: '<circle cx="7" cy="5.5" r="2"/><circle cx="7" cy="18.5" r="2"/><circle cx="17" cy="8" r="2"/><path d="M7 7.5v9M17 10c0 3.5-3.5 4-10 4.5"/>',
   plus: '<path d="M12 6v12M6 12h12"/>',
   // the kinds of work
   code: '<path d="M8.5 7L4 12l4.5 5M15.5 7L20 12l-4.5 5"/>',
@@ -118,6 +131,13 @@ function md(text, table) {
     else at++;
   }
   return out.join('');
+}
+
+// ---- work in a few words: the phrase its author gave it, else how its title begins; the whole title is on the page of the tasks ----
+function briefly(x) {
+  if (x.short) return x.short;
+  const parts = x.title.split(/[\uff1a\uff08\uff0c\uff1b\u3002]|: | \(|, |; /).map((s) => s.replace(/^(?:ADR-?\d+|#\d+)\s*/i, '').trim());
+  return parts.find((s) => s && !/^\D{0,6}\d+\s*\S{0,2}$/.test(s)) ?? x.title; // a number alone ("Batch 3") says nothing
 }
 
 // ---- the team: who is who, and how each one looks ----

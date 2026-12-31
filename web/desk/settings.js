@@ -6,7 +6,7 @@
 const PAGES = {};
 const DO = {};
 const BIND = {};
-const PAGE_GROUPS = [['tasks', 'ctx', 'members', 'stats'], ['subs', 'projects', 'general']]; // of the open project, of all
+const PAGE_GROUPS = [['tasks', 'reports', 'ctx', 'members', 'stats'], ['subs', 'projects', 'general']]; // of the open project, of all
 const ALONE = ['projects', 'general']; // what there is before the first project
 
 const pressed = (yes) => `aria-pressed="${Boolean(yes)}"`;
@@ -93,15 +93,19 @@ const Settings = (() => {
       draw(true);
     } else close();
   });
+  const below = (b) => b?.parentElement.querySelector(':scope > :is(ul, .s-in, .o-in)');
   body.addEventListener('click', (e) => {
     const b = e.target.closest('[data-do]');
     if (!b) return;
     const { do: act, v } = b.dataset;
     const name = act.split(':')[0]; // 'use:codex' is the action 'use' for 'codex'
-    if (act !== 'menu' && act !== 'fold') openMenu = '';
+    const unfolds = act === 'menu' || act === 'fold';
+    if (!unfolds) openMenu = '';
     attempt(async () => {
+      if (unfolds && b.ariaExpanded === 'true' && !(await slide(below(b), false))) return;
       const going = DO[name](v, act.slice(name.length + 1), b);
       draw(true);
+      if (unfolds) slide(below($(`[data-do="${act}"][data-v="${CSS.escape(v)}"][aria-expanded="true"]`, body)), true);
       await going;
       if (going) draw(true);
     });
@@ -172,37 +176,116 @@ const logs = {
 
 // ---- tasks: their status keeps its English name ----
 const STATUSES = ['doing', 'review', 'blocked', 'queuing', 'todo', 'done', 'cancelled'];
-const isOver = (x) => ['done', 'cancelled'].includes(x.status);
 let statusShown = 'all';
+let earlier = []; // closed longer ago than the state goes back
+let moreEarlier = true;
+const allTasks = () => [...state.tasks, ...earlier.filter((x) => !state.tasks.some((y) => y.id === x.id))];
+const byEnd = (a, b) => new Date(b.updated_at) - new Date(a.updated_at) || b.id - a.id;
+async function loadEarlier(query) {
+  const asked = project;
+  const r = await api(inProject(`/past-tasks?${query}`));
+  if (asked !== project) return;
+  earlier = [...earlier, ...r.list.filter((x) => !earlier.some((y) => y.id === x.id))].sort(byEnd);
+  moreEarlier = r.more;
+}
 PAGES.tasks = {
   title: () => t('任务'),
   count: () => state.tasks.filter((x) => !isOver(x)).length,
+  // a task, or 'later': the list for another time
   open(id) {
     if (!id) return;
-    statusShown = 'all';
-    opened.add(`task-${id}`);
+    statusShown = id === 'later' ? 'later' : 'all';
+    if (id !== 'later') opened.add((this.wanted = `task-${id}`));
+  },
+  async load() {
+    const id = Number(this.wanted?.slice(5));
+    this.wanted = null;
+    if (!id || allTasks().some((x) => x.id === id)) return;
+    await loadEarlier(`until=${id}`);
+    Settings.draw(true);
+    $(`#set-body [data-v="task-${id}"]`)?.scrollIntoView({ block: 'center' });
   },
   html() {
-    const count = (st) => state.tasks.filter((x) => st === 'all' || x.status === st).length;
-    const shown = ['all', ...STATUSES].filter((st) => count(st) || st === 'all' || st === 'doing' || st === statusShown);
-    const list = state.tasks.filter((x) => statusShown === 'all' || x.status === statusShown)
-      .sort((a, b) => STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || (isOver(a) ? new Date(b.updated_at) - new Date(a.updated_at) : a.id - b.id));
+    const all = allTasks();
+    const count = (st) => st === 'later' ? state.later.length : all.filter((x) => st === 'all' || x.status === st).length;
+    const shown = ['all', ...STATUSES, 'later'].filter((st) => count(st) || st === 'all' || st === 'doing' || st === statusShown);
+    const list = all.filter((x) => statusShown === 'all' || x.status === statusShown)
+      .sort((a, b) => STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || (isOver(a) ? byEnd(a, b) : a.id - b.id));
     const row = (x) => {
       const owner = agentById(x.owner_agent_id);
       const who = owner ? titleOf(owner) : x.owner_name ? word(x.owner_name) : t('未分配');
       const at = isOver(x) ? '' : `${bar(x.progress_pct / 100)}<code>${x.progress_pct}%</code>`;
       const line = `<span class="t"><b>${esc(x.title)}</b><small>${esc([who, x.last_note].filter(Boolean).join(' · '))}</small></span>${at}<em lang="en">${esc(x.status)}</em>`;
       return folded(`task-${x.id}`, line, () => `<dl>
-        <dt>${t('说明')}</dt><dd>${esc(x.brief)}</dd><dt>${t('验收标准')}</dt><dd>${esc(x.acceptance)}</dd>${x.last_note ? `<dt>${t('最近进展')}</dt><dd>${esc(x.last_note)}</dd>` : ''}<dt>${t('更新时间')}</dt><dd>${when(x.updated_at)}</dd></dl>`);
+        <dt>${t('说明')}</dt><dd>${esc(x.brief)}</dd><dt>${t('验收标准')}</dt><dd>${esc(x.acceptance)}</dd>${x.last_note ? `<dt>${t('最近进展')}</dt><dd>${esc(x.last_note)}</dd>` : ''}<dt>${t('更新时间')}</dt><dd>${when(x.updated_at)}</dd></dl>${isOver(x) ? '' : `<div class="s-mix">${btn('change-task', t('修改'), x.id)}${btn('stop-task', t('停止'), x.id)}</div>`}`);
     };
-    const WORKER = { queued: t('排队中'), running: t('运行中'), done: t('已完成') };
-    const helper = (w) => folded(`worker-${w.id}`, `<span class="t"><b>${esc(w.title)}</b><small>${esc([subName(w.runtime), w.model, w.lead && titleOf(agentByName(w.lead))].filter(Boolean).join(' · '))}</small></span><span>${WORKER[w.status] ?? esc(w.status)}</span><time>${when(w.started_at ?? w.created_at)}</time>`, () => `${w.route ? `<p class="s-note">${esc(routeText(w))}</p>` : ''}${logs.html(`worker-${w.id}`)}`);
-    return heading(t('任务'), pickOne('status', shown.map((st) => [st, `<span lang="en">${st}</span> <i>${count(st)}</i>`]), statusShown, t('状态')))
-      + (list.map(row).join('') || none(t('暂无任务')))
+    const later = (x) => `<div class="s-line"><span class="t wrap"><b>${esc(x.text)}</b>${filesHtml(x.files)}<small>${when(x.created_at)}</small></span>${btn('start-later', t('开始'), x.id)}${btn('drop-later', t('删除'), x.id, 'quiet')}</div>`;
+    const WORKER = { queued: t('排队中'), running: t('运行中'), done: t('已完成'), killed: t('已停止'), failed: t('出错') };
+    const helper = (w) => folded(`worker-${w.id}`, `<span class="t"><b>${esc(w.title)}</b><small>${esc([subName(w.runtime), w.model, w.lead && titleOf(agentByName(w.lead))].filter(Boolean).join(' · '))}</small></span><span>${WORKER[w.status] ?? esc(w.status)}</span><time>${when(w.started_at ?? w.created_at)}</time>`, () => `${w.route ? `<p class="s-note">${esc(routeText(w))}</p>` : ''}${logs.html(`worker-${w.id}`)}${['queued', 'running'].includes(w.status) && w.purpose !== 'review' ? `<div class="s-mix">${btn('stop-worker', t('停止'), w.id)}</div>` : ''}`);
+    return heading(t('任务'), pickOne('status', shown.map((st) => [st, `<span lang="en">${st}</span>${st === 'all' && moreEarlier ? '' : ` <i>${count(st)}</i>`}`]), statusShown, t('状态')))
+      + (statusShown === 'later' ? state.later.map(later).join('') || none(t('暂无任务')) : (list.map(row).join('') || none(t('暂无任务'))) + (moreEarlier && ['all', 'done', 'cancelled'].includes(statusShown) ? `<div class="s-more">${btn('earlier', t('显示更早的任务'), '', 'quiet')}</div>` : ''))
       + (state.workers.length ? `<h2>${t('临时 agent')}</h2>${state.workers.map(helper).join('')}` : '');
   },
 };
 DO.status = (st) => void (statusShown = st);
+DO.earlier = () => {
+  const last = allTasks().filter(isOver).sort(byEnd).at(-1);
+  return loadEarlier(last ? `before=${last.id}` : '');
+};
+// what a task is to be instead is said to the main agent, in the conversation
+DO['change-task'] = (id) => {
+  Settings.close();
+  writeAbout(allTasks().find((x) => x.id === Number(id)));
+};
+DO['stop-task'] = async (id) => {
+  const x = allTasks().find((y) => y.id === Number(id));
+  if (!confirm(t('停止“{title}”？它的下级任务和临时 agent 一起停止，已提交的改动保留。', { title: briefly(x) }))) return;
+  await api(`/tasks/${id}/stop`, {});
+  toast(t('已停止'));
+  await refresh();
+};
+DO['stop-worker'] = async (id) => {
+  if (!confirm(t('停止“{title}”？', { title: briefly(state.workers.find((w) => w.id === Number(id))) }))) return;
+  await api(`/workers/${id}/stop`, {});
+  toast(t('已停止'));
+  await refresh();
+};
+DO['start-later'] = async (id) => {
+  await api(inProject(`/later/${id}/start`), {});
+  stick = true;
+  Settings.close();
+  await Promise.all([refresh(), loadFeed()]);
+};
+DO['drop-later'] = async (id) => {
+  if (!confirm(t('删除这一条？'))) return;
+  await api(inProject(`/later/${id}/drop`), {});
+  await refresh();
+};
+
+// ---- the reports of the main agent ----
+let reported = null; // { list, more }, the latest first
+PAGES.reports = {
+  title: () => t('汇报'),
+  open(id) {
+    if (id) opened.add(`report-${id}`);
+  },
+  async load() {
+    const asked = project;
+    const r = await api(inProject('/reports'));
+    if (asked !== project) return;
+    const known = reported?.list.filter((x) => x.id < (r.list.at(-1)?.id ?? 0)) ?? [];
+    reported = { list: [...r.list, ...known], more: known.length ? reported.more : r.more };
+  },
+  html() {
+    if (!reported) return heading(t('汇报')) + none(t('正在读取…'));
+    return heading(t('汇报')) + (reported.list.map((r) => folded(`report-${r.id}`, `<span class="t"><b>${esc(gist(r.text))}</b></span><time>${when(r.at)}</time>`, () => reportHtml(r))).join('') || none(t('暂无汇报')))
+      + (reported.more ? `<div class="s-more">${btn('more-reports', t('显示更早的汇报'), '', 'quiet')}</div>` : '');
+  },
+};
+DO['more-reports'] = async () => {
+  const r = await api(inProject(`/reports?before=${reported.list.at(-1).id}`));
+  reported = { list: [...reported.list, ...r.list], more: r.more };
+};
 
 // ---- the shared context ----
 let memory = null;
@@ -299,10 +382,12 @@ function canHtml(s, words) {
   return `<span class="cans"${words ? '' : ' aria-hidden="true"'}>${Object.keys(KINDS).map(one).join('')}</span>`;
 }
 const CREW = 4;
+// the main agent goes from one to the next, so it is with the one it is on now
+const crewOf = (s) => [...(state.main.now === s.id ? [director()] : []), ...usersOf(s)];
 function crewHtml(s) {
-  const all = usersOf(s);
+  const all = crewOf(s);
   const seen = all.length > CREW ? all.slice(0, CREW - 1) : all;
-  return `<span class="crew" title="${esc(namesOf(s))}">${seen.map((a) => (a.role === 'director' ? `<span class="ring">${RING}</span>` : face(lookOf(a)))).join('')}${all.length > seen.length ? `<i>+${all.length - seen.length}</i>` : ''}</span>`;
+  return `<span class="crew" title="${esc(all.map(titleOf).join(COMMA))}">${seen.map((a) => (a.role === 'director' ? `<span class="ring">${RING}</span>` : face(lookOf(a)))).join('')}${all.length > seen.length ? `<i>+${all.length - seen.length}</i>` : ''}</span>`;
 }
 // what was passed over before a one-shot agent got the subscription it runs on, and why
 const SKIPPED = {
@@ -345,7 +430,7 @@ PAGES.subs = {
         ${setting(t('用途'), pickOne(`use:${s.id}`, uses, s.use, t('用途')))}
         ${limits.map((w) => limitHtml(s, w)).join('')}
         ${setting(t('能力'), canHtml(s, true))}
-        ${s.agents.length ? setting(t('成员'), `<span class="many">${esc(namesOf(s))}</span>`) : ''}
+        ${crewOf(s).length ? setting(t('成员'), `<span class="many">${esc(crewOf(s).map(titleOf).join(COMMA))}</span>`) : ''}
         ${s.extra ? `<div class="s-end">${btn('remove-sub', t('移除账号'), s.id)}</div>` : ''}</div>`;
       return `<section class="o-row${top.includes(s) ? ' top' : ''}${rest ? ' off' : ''}" data-id="${esc(s.id)}"${s.use === 'off' ? '' : ' data-on'}>${all.length > 1 ? `<button type="button" class="grip" data-grip="${esc(s.id)}" title="${t('拖动排序')}" aria-label="${esc(t('调整 {name} 的顺序：第 {i} 位，共 {n} 位，按上下键移动', { name: s.name, i: i + 1, n: all.length }))}">${ic('grip')}</button>` : '<span></span>'}<button type="button" data-do="fold" data-v="${esc(key)}" aria-expanded="${opened.has(key)}"><span class="o-dial">${dialSvg(win)}</span><span><b>${esc(s.name)}${vendorOf(s).untried ? `<i>${t('实验性')}</i>` : ''}</b><small>${esc(facts)}</small></span>${canHtml(s)}${crewHtml(s)}</button>${inside}</section>`;
     };

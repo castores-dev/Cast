@@ -11,17 +11,22 @@ Object.assign(EN, {
   // the conversation
   '给 {name} 发送需求、想法、图片或文件': 'Send {name} a request, an idea, pictures or files', '发送需求或想法': 'A request or an idea', '发送': 'Send', '添加附件': 'Attach files',
   '还没有对话。在下方输入需求、想法，或添加图片和文件。': 'No conversation yet. Type a request or an idea below, or add pictures and files.', '回到最新': 'Back to the latest', '正在读取更早的记录…': 'Loading earlier entries…',
-  '已发送，等待处理': 'Sent, waiting to be read', '撤下': 'Withdraw', '已撤下': 'Withdrawn', '撤下这条消息？还没有处理，撤下后不再处理。': 'Withdraw this message? It has not been read yet and will not be acted on.',
-  '需要确认': 'Needs confirmation', '由你处理': 'Yours to do', '进度汇报': 'Progress report', '创建 {n} 个任务': 'Tasks created: {n}', '完成 {n} 个任务': 'Tasks done: {n}', '创建': 'Created', '完成': 'Done',
+  '撤下': 'Withdraw', '已撤下': 'Withdrawn', '撤下这条消息？还没有处理，撤下后不再处理。': 'Withdraw this message? It has not been read yet and will not be acted on.',
   '全部继续': 'Resume all', '已继续': 'Resumed', '暂停全部任务？正在运行的步骤会立即中断，进度保留，继续后接着做。': 'Pause all tasks? Steps that are running stop at once. Progress is kept and work continues when you resume.',
   '{name} 已停用，{who}暂停运行。可在“设置 · 订阅”中启用。': '{name} is off, so these are paused: {who}. Turn it on in Settings · Subscriptions.', '{name} 用量已用完，{time} 重新检查。': '{name} is used up. Next check {time}.', '{name} 已到你设置的上限（{window} {at}），{time} 重置后继续。': '{name} has reached the limit you set ({window} {at}). Continues after the reset {time}.',
+  '收起': 'Show less', '开始': 'Start', '删除': 'Delete', '展开全文': 'Show all', '等待处理': 'Waiting to be read', '正在处理': 'Working', '停止': 'Stop', '已停止': 'Stopped', '主 agent 改用 {name}': 'The main agent goes on with {name}',
+  '没有可用于“{kind}”的订阅': 'No subscription available for: {kind}', '管理订阅': 'Manage subscriptions', '以后再做': 'For later', '已加入“以后再做”': 'Added to “For later”',
+  // beside it
+  '进展': 'Progress', '收起进展': 'Hide progress', '展开进展': 'Show progress', '进行中': 'In progress', '另有 {n} 个': '{n} more', '受阻': 'Blocked', '等待上线': 'Waiting to go live', '未开始': 'Not started', '最近完成': 'Recently done', '最近汇报': 'Latest report', '已定的决策': 'Decisions taken',
   // decisions
-  '决策': 'Decisions', '搜索决策': 'Search decisions', '收起决策': 'Hide decisions', '展开决策': 'Show decisions', '没有匹配的决策': 'No matching decisions', '暂无决策': 'No decisions yet', '显示更早的决策': 'Show earlier decisions',
+  '搜索决策': 'Search decisions', '没有匹配的决策': 'No matching decisions', '暂无决策': 'No decisions yet', '显示更早的决策': 'Show earlier decisions',
   '另有 {n} 项待确认': '{n} more to confirm', '{time} 前未确认，按默认选项执行': 'The default applies if not confirmed by {time}', '把握：高': 'Confidence: high', '把握：中': 'Confidence: medium', '把握：低': 'Confidence: low',
   '不可撤销': 'Cannot be undone', '回答': 'Answer', '其他回答或补充说明': 'Another answer, or a comment', '确认': 'Confirm', '选择': 'Choose', '对比': 'Compare', '要求补充': 'Ask for more', '需要补充什么？': 'What is missing?', '退回补充': 'Send back',
   '请先填写回答': 'Write an answer first', '请先选择一项': 'Choose an option first', '还没有选择：{question}': 'Not chosen yet: {question}', '请写明需要补充什么': 'Say what is missing', '已确认': 'Confirmed', '已批准发布 {commit}': 'Release of {commit} approved',
   '已退回补充': 'Sent back', '超时，按默认执行': 'not answered in time, default applied', '已选择': 'chosen', '要求补充：': 'Asked for: ',
-  // settings: tasks and context
+  // settings: tasks, reports and context
+  '停止“{title}”？它的下级任务和临时 agent 一起停止，已提交的改动保留。': 'Stop “{title}”? The tasks and one-off agents below it stop too. Committed changes are kept.', '停止“{title}”？': 'Stop “{title}”?', '删除这一条？': 'Delete this entry?', '显示更早的任务': 'Show earlier tasks',
+  '汇报': 'Reports', '暂无汇报': 'No reports yet', '显示更早的汇报': 'Show earlier reports',
   '状态': 'Status', '正在读取…': 'Loading…', '暂无任务': 'No tasks', '未分配': 'Not assigned', '说明': 'Brief', '验收标准': 'Acceptance', '最近进展': 'Latest note', '更新时间': 'Updated', '临时 agent': 'One-off agents', '已完成': 'Done', '暂无记录': 'Nothing recorded',
   '上下文': 'Context', '全面压缩': 'Full compression', '全面整理': 'Full review', '文件': 'File', '暂无共享上下文': 'No shared context yet',
   '你的决策': 'Your decisions', '决策原文': 'Decisions, word for word', '待审核': 'To review', '未填写原因': 'No reason given', '审核记录': 'Reviewed', '修改上下文': 'Change the context', '例如：删除关于旧账号表的条目': 'For example: remove the entries on the old accounts table', '请输入修改内容': 'Say what to change', '已发送': 'Sent',
@@ -45,7 +50,7 @@ Object.assign(EN, {
   '等待 {n} 个 agent 完成当前步骤': 'Waiting for the current step of agents: {n}', '更新并重启': 'Update and restart', '重启': 'Restart',
   '立即重启？正在运行的步骤会中断，重启后重新排队继续。': 'Restart now? Steps that are running are stopped and queued again.', '重启？不再开始新的步骤，等待正在运行的步骤完成后重启。': 'Restart? No new steps start; it restarts once the running ones are done.', '已开始重启': 'Restarting',
   // the team
-  '主 agent': 'Main agent', '新成员': 'New member', '添加下级': 'Add a member below', '新增': 'new', '已修改': 'changed', '将被移除': 'Will be removed', '恢复': 'Restore', '团队模板': 'Team templates',
+  '自动（{name}）': 'Automatic ({name})',   '主 agent': 'Main agent', '新成员': 'New member', '添加下级': 'Add a member below', '新增': 'new', '已修改': 'changed', '将被移除': 'Will be removed', '恢复': 'Restore', '团队模板': 'Team templates',
   '{n} 名成员有未应用的修改': 'Members with changes not applied: {n}', '预览影响': 'Preview the effects', '移除成员': 'Remove member', '更换订阅后开启新会话，并交接未完成的工作。': 'Changing the subscription starts a new session, with a handover of unfinished work.', '其他模型名称': 'Another model name', '上级': 'Reports to',
   '访问网络': 'Network access', '不允许': 'Off', '允许': 'On', '网页可能包含误导 agent 的指令。': 'Web pages can contain instructions that mislead an agent.', '同时运行的临时 agent': 'One-off agents at once', '职责': 'Duties', '例如：测试': 'For example: Testing', '简介': 'Summary', '每行一条': 'One per line', '分工': 'Role', '负责的文件': 'Files', '补充要求': 'More instructions',
   '头像 {n}': 'Portrait {n}', '重新生成': 'Generate again', '描述要生成的头像': 'Describe a portrait to generate', '正在生成…': 'Generating…', '生成': 'Generate', '上传图片': 'Upload a picture', '约需 10 秒，计入订阅用量': 'Takes about 10 seconds and counts towards a subscription', '头像已更新': 'Portrait updated', '请描述要生成的头像': 'Describe the portrait first', '生成失败，请重试': 'That did not work. Try again',
@@ -58,7 +63,7 @@ Object.assign(EN, {
   '不转交，任务取消，代码保留': 'Nobody: tasks are cancelled, code is kept', '移除“{who}”。已完成的工作和记录保留。': '{who} is removed. Finished work and records are kept.', '未完成的工作转交给': 'Unfinished work goes to', '接手的成员': 'Who takes over', '需要修改后才能应用': 'Not ready to apply', '返回修改': 'Back to editing', '应用': 'Apply', '已应用': 'Applied',
   // projects
   '项目': 'Projects',   '新建或导入': 'Add project', '当前': 'Current', '位置': 'Location', '需求': 'Goal', '来源': 'Source', 'Git 仓库': 'Git repository', '本机文件夹': 'Local folder', '新建': 'New', '项目名称': 'Project name', '暂无项目': 'No projects yet', '没有子文件夹': 'No folders in here', '继续': 'Continue',
-  '请输入仓库地址': 'Enter the address of the repository', '请选择文件夹': 'Choose a folder', '请输入项目名称': 'Enter a name', '近 90 天 {n} 次提交': 'commits in 90 days: {n}',
+  '新建文件夹': 'New folder', '文件夹名称': 'Name of the folder', '请输入文件夹名称': 'Enter a name for the folder', '创建': 'Create', '选择其他文件夹': 'Choose another folder', '请输入仓库地址': 'Enter the address of the repository', '请选择文件夹': 'Choose a folder', '请输入项目名称': 'Enter a name', '近 90 天 {n} 次提交': 'commits in 90 days: {n}',
   '{n} 个文件未提交': 'uncommitted files: {n}', '{n} 个提交未推送': 'commits not pushed: {n}', '团队无法看到：{what}': 'The team cannot see: {what}', '目标': 'Goal', '例如：增加登录页，并适配手机': 'For example: add a sign-in page and make it work on phones', '不能出错的部分': 'What must not go wrong', '例如：付款、用户数据': 'For example: payments, user data',
   '速度': 'Pace', '节省用量': 'Save usage', '标准': 'Standard', '更快': 'Faster', '团队使用的语言': 'Language of the team',
   '正在分析…': 'Analysing…', '推荐团队': 'Suggest a team', '用量已到上限，未生成推荐': 'The usage limit is reached, so no suggestion was made', '无法生成推荐，请检查 CLI 登录和网络': 'No suggestion could be made. Check the CLI sign-in and the network',

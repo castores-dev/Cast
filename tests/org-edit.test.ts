@@ -53,6 +53,7 @@ const { createApp } = await import('../src/server.ts');
 const { Scheduler } = await import('../src/scheduler.ts');
 const { FakeRuntime } = await import('../src/runtimes/fake.ts');
 const store = await import('../src/store.ts');
+const { addSubscription } = await import('../src/subscriptions.ts');
 
 const db = createPool(config.testDatabaseUrl);
 const server = createServer();
@@ -171,8 +172,7 @@ test('what makes no sense is refused in plain words before anything happens', as
   await bad(add({ name: 'ceo' }), /系统保留/);
   await bad(add({ title: ' ' }), /每个人都要有职位名称/);
   await bad(add({ runtime: 'claude-nobody' }), /没有这个订阅/);
-  await bad(add({ runtime: 'codex' }), /只能当 Worker 和审查员，不能担任 测试主任/);
-  await bad((d) => void (d.leads = []), /至少要留一个/);
+  await bad(add({ runtime: addSubscription('copilot', '') }), /只能做一次性任务和审查，不能担任 测试主任/);
   await bad((d) => without(d, 'backend'), /payments 的上级 backend 不存在/);
   await bad((d) => void (person(d, 'backend').reports_to = 'payments'), /绕成了一圈/);
   await assert.rejects(planOrg(db, 'shop', draft((d) => void (person(d, 'web').title = '长'.repeat(41)))), /超过了 40 个字/);

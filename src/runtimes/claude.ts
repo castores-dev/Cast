@@ -54,6 +54,7 @@ export class ClaudeCodeRuntime implements Runtime {
       else child.kill('SIGTERM');
     };
     req.signal.addEventListener('abort', kill, { once: true });
+    if (req.signal.aborted) kill(); // while it was being prepared
 
     const out: RunOutcome = { sessionId: req.sessionId, resultText: null, isError: false };
     let stderr = '';

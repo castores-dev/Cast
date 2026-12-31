@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
@@ -149,6 +149,20 @@ test('from scratch: an ordinary folder with a first commit, and the rules of the
   assert.match(readFileSync(join(at, 'README.md'), 'utf8'), /# 我的网店\n\n卖东西/);
   assert.equal(sh(at, 'log', '--format=%s', 'main'), '项目开始');
   assert.match((await look('new', '我的网店')).error, /已经有东西/);
+
+  // the same in a folder that was made while choosing where
+  mkdirSync(join(dir, 'home'), { recursive: true });
+  const { path } = await call('/folders', { at: join(dir, 'home'), name: 'blog' });
+  const b = await look('folder', path);
+  assert.deepEqual([b.isNew, b.name], [true, 'blog']);
+  writeFileSync(join(path, 'mine.txt'), 'x');
+  assert.match((await call(`/new-project/${b.id}/create`, { ...agreed(team), name: 'blog' })).error, /已经有东西/);
+  assert.deepEqual(readdirSync(path), ['mine.txt']);
+  rmSync(join(path, 'mine.txt'));
+  const again = await look('folder', path);
+  assert.equal((await call(`/new-project/${again.id}/create`, { ...agreed(team), name: 'blog' })).id, 'blog');
+  assert.equal(sh(path, 'log', '--format=%an', '--name-only', 'main').includes('README.md'), true);
+  assert.deepEqual(Object.values<any>(await call('/overview')).find((p) => p?.id === 'blog').place.name, 'blog');
 });
 
 test('without quota the smallest ready-made team comes at once', async () => {

@@ -5,6 +5,10 @@ export type RunRequest = {
   name: string; // who runs: an agent's name, or 'worker' / 'reviewer'
   kind?: Kind; // of a one-shot agent. 'search' is the only one that goes online: with no files, no commands. 'image' hands back pictures
   token?: string; // the agent's MCP token (workers have none: they get no coordinator tools)
+  // Where the coordinator's tools are, for runtimes that do not read mcpConfigPath: an MCP server over HTTP that takes
+  // `token` as a bearer token and offers nothing else. Set together with `token`.
+  toolsUrl?: string;
+  images?: string[]; // files of pictures that go with the prompt, for runtimes that take them; the prompt names their paths, too
   cwd: string;
   prompt: string;
   roleFile: string; // role instructions and team memory, appended to the system prompt
@@ -52,6 +56,8 @@ export type Account = {
   plan: string | null; // as the vendor names it, e.g. 'max'
   info?: RateLimitInfo; // usage numbers, where the vendor gives them without calling a model
   can?: Can; // what it can do on its plan, as far as it says so
+  standing?: boolean; // whether it can carry an agent of the team: it takes the coordinator's tools (toolsUrl)
+  sees?: boolean; // whether it can look at pictures
   trouble?: string; // why it cannot be used although it is installed
 };
 

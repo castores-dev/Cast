@@ -120,7 +120,7 @@ function takeOut(name) {
 const inLanguage = ({ en, ...p }, language) => (language === 'en' ? { ...p, ...en } : { ...p, en });
 function takeTemplate(x) {
   const free = accountChoices().find((c) => (c.vendor ?? 'claude') === 'claude' && (c.use ?? 'work') === 'work')?.id ?? 'claude';
-  team.leads = x.leads.map((l) => beforeOf(l.name) ? { ...structuredClone(beforeOf(l.name)), reports_to: l.reports_to } : { ...inLanguage(structuredClone(l), team.language ?? LANG), runtime: team.fresh ? team.director.runtime : free });
+  team.leads = x.leads.map((l) => beforeOf(l.name) ? { ...structuredClone(beforeOf(l.name)), reports_to: l.reports_to } : { ...inLanguage(structuredClone(l), team.language ?? LANG), runtime: team.fresh ? team.archivist.runtime : free });
   renderTree();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -149,9 +149,9 @@ function freeName() {
 function editMember(name, boss) {
   const isNew = name === null;
   const lead = isNew || !headOf(name);
-  const like = isNew && (reportsTo(boss)[0] ?? (boss === 'director' ? team.leads[0] : memberOf(boss)) ?? team.director);
+  const like = isNew && (reportsTo(boss)[0] ?? (boss === 'director' ? team.leads[0] : memberOf(boss)) ?? team.archivist);
   const p = isNew
-    ? { name: freeName(), title: '', reports_to: boss, intro: '', duties: [], owns: [], notes: '', allow_network: false, max_workers: 2, runtime: like.runtime, model: like.model, effort: like.effort }
+    ? { name: freeName(), title: '', reports_to: boss, intro: '', duties: [], owns: [], notes: '', allow_network: false, max_workers: 2, runtime: like.runtime ?? team.archivist.runtime, model: like.model, effort: like.effort }
     : memberOf(name);
   const fresh = isNew || (lead && !beforeOf(name)); // the internal name is only fixed once the team is saved
   const area = (key, label, rows, hint) => `<label class="wide">${label}<textarea name="${key}" rows="${rows}">${esc(shown(p[key]))}</textarea>${hint ? `<span class="s">${hint}</span>` : ''}</label>`;
@@ -170,7 +170,7 @@ function editMember(name, boss) {
     <div class="row"><button class="btn primary" type="submit">${isNew ? t('加进来') : t('改好了')}</button>${lead && !isNew ? `<button class="btn danger" type="button" id="take-out">${t('撤掉这个人')}</button>` : ''}</div>
   </form>`);
   const form = $('#member');
-  fillRunFields(form, p);
+  fillRunFields(form, p, name === 'director');
   if (lead) {
     const mine = isNew ? [] : [name, ...below(name)];
     const deep = isNew ? 1 : 1 + height(name);
@@ -195,7 +195,7 @@ function editMember(name, boss) {
     e.preventDefault();
     const f = form.elements;
     if (!f.title.value.trim()) return toast(t('先写职位'));
-    const next = { ...p, title: rewritten(p.title, f.title), runtime: f.runtime.value, model: f.model.value.trim() || null, effort: f.effort.value || null };
+    const next = { ...p, title: rewritten(p.title, f.title), runtime: f.runtime.value || null, model: f.model.value.trim() || null, effort: f.effort.value || null };
     if (lead) {
       Object.assign(next, { reports_to: f.reports_to.value, allow_network: Boolean(f.allow_network.value), max_workers: Number(f.max_workers.value) });
       for (const key of ['intro', 'duties', 'owns', 'notes']) next[key] = rewritten(p[key], f[key]);

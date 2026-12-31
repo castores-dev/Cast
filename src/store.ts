@@ -32,6 +32,7 @@ export type Task = {
   owner_agent_id: number | null;
   created_by: number | null;
   title: string;
+  short: string | null; // the title in a few words (short-names.ts)
   brief: string;
   acceptance: string;
   questions: string[]; // to be answered when the task is handed in
@@ -193,12 +194,17 @@ export async function leadsEver(db: Db, projectId: string): Promise<string[]> {
 // Wakes an agent now, or within `delayMinutes` (an earlier pending wake always wins).
 export async function requestWake(db: Db, agentId: number, reason: string, delayMinutes = 0): Promise<void> {
   const { rows } = await db.query(
-    `UPDATE agents SET wake_requested_at = LEAST(COALESCE(wake_requested_at, 'infinity'), now() + make_interval(mins => $3)),
+    `UPDATE agents SET wake_requested_at = LEAST(COALESCE(wake_requested_at, 'infinity'), now() + make_interval(secs => 60 * $3::float8)),
        wake_reasons = array_append(wake_reasons, $2)
      WHERE id = $1 RETURNING project_id`,
     [agentId, reason, delayMinutes],
   );
   if (rows[0]) emitChange({ projectId: rows[0].project_id, type: 'wake', agentId });
+}
+
+// Something the agent has to know when it is woken next, which is no reason to wake it.
+export async function noteReason(db: Db, agentId: number, reason: string): Promise<void> {
+  await db.query('UPDATE agents SET wake_reasons = array_append(wake_reasons, $2) WHERE id = $1', [agentId, reason]);
 }
 
 // Atomically claims a woken idle agent for a run. Returns undefined if someone else got it.
@@ -229,6 +235,9 @@ export async function resetSession(db: Db, agentId: number): Promise<void> {
 
 // Agents left 'running' by a crash are put back to idle (and woken, so they pick up where they left off).
 export async function recoverStaleRuns(db: Db): Promise<void> {
+  await db.query(`UPDATE workers SET status = 'queued', started_at = NULL WHERE status = 'running'`);
+  // what the CEO said to a run that was cut off goes to the next one
+  await db.query(`UPDATE talk SET seen_at = NULL, run_id = NULL WHERE who = 'ceo' AND answered_at IS NULL AND run_id IN (SELECT id FROM runs WHERE status = 'running')`);
   await db.query(`UPDATE runs SET status = 'killed', finished_at = now(), error = 'coordinator restarted'
                   WHERE status = 'running'`);
   await db.query(`UPDATE agents SET status = 'idle', wake_requested_at = now(),
@@ -346,6 +355,7 @@ export async function createTask(
     ownerAgentId: number | null;
     createdBy: number | null;
     title: string;
+    short?: string | null; // short-names.ts
     brief: string;
     acceptance: string;
     questions?: string[];
@@ -353,9 +363,9 @@ export async function createTask(
   },
 ): Promise<Task> {
   const { rows } = await db.query(
-    `INSERT INTO tasks (project_id, owner_agent_id, created_by, title, brief, acceptance, questions, parent_task_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
-    [t.projectId, t.ownerAgentId, t.createdBy, t.title, t.brief, t.acceptance, JSON.stringify(t.questions ?? []), t.parentTaskId ?? null],
+    `INSERT INTO tasks (project_id, owner_agent_id, created_by, title, brief, acceptance, questions, parent_task_id, short)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+    [t.projectId, t.ownerAgentId, t.createdBy, t.title, t.brief, t.acceptance, JSON.stringify(t.questions ?? []), t.parentTaskId ?? null, t.short ?? null],
   );
   await logEvent(db, t.projectId, t.createdBy, 'task.created', { id: rows[0].id, owner: t.ownerAgentId });
   emitChange({ projectId: t.projectId, type: 'task' });
@@ -509,7 +519,7 @@ export async function addIdea(
 export async function listIdeas(db: Db, projectId: string, onlyNew = false): Promise<any[]> {
   return (await db.query(
     `SELECT i.*, d.status AS card_status FROM ideas i LEFT JOIN decisions d ON d.id = i.decision_id
-      WHERE i.project_id = $1 AND (NOT $2 OR i.status = 'new') ORDER BY i.id DESC LIMIT 50`,
+      WHERE i.project_id = $1 AND i.status <> 'later' AND (NOT $2 OR i.status = 'new') ORDER BY i.id DESC LIMIT 50`,
     [projectId, onlyNew],
   )).rows;
 }
@@ -570,6 +580,10 @@ export async function latestBriefing(db: Db, projectId: string): Promise<any | u
 export async function startRun(db: Db, agentId: number, reasons: string[]): Promise<number> {
   const { rows } = await db.query('INSERT INTO runs (agent_id, reasons) VALUES ($1, $2) RETURNING id', [agentId, reasons]);
   return rows[0].id;
+}
+
+export async function currentRun(db: Db, agentId: number): Promise<number | null> {
+  return (await db.query(`SELECT max(id) AS id FROM runs WHERE agent_id = $1 AND status = 'running'`, [agentId])).rows[0].id;
 }
 
 export async function finishRun(
@@ -640,6 +654,16 @@ export async function latestHandoff(db: Db, agentId: number): Promise<string | n
     [agentId],
   );
   return rows[0]?.text ?? null;
+}
+
+// Whether the agent's last run ended without a note of where things stand.
+export async function leftNoHandoff(db: Db, agentId: number): Promise<boolean> {
+  const { rows } = await db.query(
+    `SELECT NOT EXISTS (SELECT 1 FROM notebook_entries n WHERE n.agent_id = $1 AND n.kind = 'handoff' AND n.created_at >= r.started_at) AS none
+     FROM runs r WHERE r.agent_id = $1 ORDER BY r.id DESC LIMIT 1`,
+    [agentId],
+  );
+  return Boolean(rows[0]?.none);
 }
 
 // Marks the agent's own, not yet submitted entries for review. Returns how many were submitted.
@@ -776,4 +800,23 @@ export async function openTasksOf(db: Db, agentId: number): Promise<string[]> {
     [agentId],
   );
   return rows.map((t) => `#${t.id} ${t.title}（${t.status} ${t.progress_pct}%）${t.last_note ? `：${t.last_note.slice(0, 120)}` : ''}`);
+}
+
+// What is under way in the whole project: the tasks the main agent has handed out or does itself, its sub agents,
+// and the cards that wait for the CEO.
+export async function openWorkOf(db: Db, main: Agent): Promise<string[]> {
+  const [tasks, workers, cards] = await Promise.all([
+    db.query(
+      `SELECT t.id, t.title, t.status, t.progress_pct, t.last_note, a.name AS owner FROM tasks t LEFT JOIN agents a ON a.id = t.owner_agent_id
+       WHERE t.project_id = $1 AND t.status NOT IN ('done', 'cancelled') AND (t.created_by = $2 OR t.created_by IS NULL OR t.owner_agent_id = $2) ORDER BY t.id`,
+      [main.project_id, main.id],
+    ),
+    db.query(`SELECT id, title, status, task_id FROM workers WHERE lead_id = $1 AND (status IN ('queued', 'running') OR (status = 'done' AND branch IS NOT NULL AND result->>'merged' IS NULL AND finished_at > now() - interval '3 days')) ORDER BY id`, [main.id]),
+    db.query(`SELECT id, title FROM decisions WHERE project_id = $1 AND level = 'ceo' AND status = 'open' ORDER BY id`, [main.project_id]),
+  ]);
+  return [
+    ...tasks.rows.map((t) => `#${t.id} ${t.title}（${t.owner === main.name ? '你自己' : (t.owner ?? 'CEO')}，${t.status} ${t.progress_pct}%）${t.last_note ? `：${t.last_note.slice(0, 120)}` : ''}`),
+    ...workers.rows.map((w) => `子 agent #${w.id} ${w.title}（${w.status === 'done' ? '做完了，还没合并或丢弃' : w.status}${w.task_id ? `，属于 #${w.task_id}` : ''}）`),
+    ...cards.rows.map((c) => `决策卡 #${c.id} ${c.title}（等 CEO 答复）`),
+  ];
 }

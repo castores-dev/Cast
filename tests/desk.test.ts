@@ -19,7 +19,7 @@ const { initProject, loadOrg, paths } = await import('../src/project.ts');
 const { createApp } = await import('../src/server.ts');
 const { chosen } = await import('../src/history.ts');
 const { nowIn } = await import('../src/progress.ts');
-const { createWorker, updateWorker } = await import('../src/workers.ts');
+const { createWorker, getWorker, updateWorker } = await import('../src/workers.ts');
 const store = await import('../src/store.ts');
 
 const db = createPool(config.testDatabaseUrl);
@@ -67,7 +67,7 @@ test('the page at /desk/ is served, with everything it asks for', async () => {
   assert.equal((await fetch(`${base}/desk/img/c01.jpg`)).status, 200);
 });
 
-test('the conversation holds what was written, decided, reported and done, in order, page by page', async () => {
+test('the conversation holds what was said and decided, in order, page by page; reports and tasks stay beside it', async () => {
   const task = await store.createTask(db, { projectId: 'demo', ownerAgentId: web.id, createdBy: director.id, title: '导出', brief: 'x', acceptance: 'y' });
   await store.updateTask(db, task.id, { status: 'doing', progressPct: 50 }, web.id);
   await store.updateTask(db, task.id, { status: 'done', progressPct: 100, note: '测试通过' }, web.id);
@@ -79,12 +79,17 @@ test('the conversation holds what was written, decided, reported and done, in or
   const id = await decided('月报', 1, { answers: { Q1: { option: 'B' } }, files: [{ id: 7, name: 'a.png', path: '/secret/a.png' }] });
 
   const { items, older } = await get('/projects/demo/feed');
-  assert.deepEqual(items.map((x: any) => (x.kind === 'task' ? x.what : x.kind)), ['decision', 'created', 'done', 'idea', 'reply', 'report']);
+  assert.deepEqual(items.map((x: any) => x.kind), ['decision', 'idea', 'reply']);
   assert.equal(older, null);
   assert.equal(items[0].decision.id, id);
   assert.deepEqual(items[0].decision.answer.files, [{ id: 7, name: 'a.png' }], 'not where it lies on this computer');
-  assert.deepEqual(items[4].task, { id: task.id, title: '导出' });
-  assert.equal(items[2].note, '测试通过');
+  assert.deepEqual(items[2].task, { id: task.id, title: '导出', short: null });
+  const over = await get('/projects/demo/past-tasks');
+  assert.deepEqual([over.list.map((x: any) => [x.id, x.last_note]), over.more], [[[task.id, '测试通过']], false]);
+  assert.deepEqual((await get(`/projects/demo/past-tasks?until=${task.id}`)).list.map((x: any) => x.id), [task.id]);
+  const { list } = await get('/projects/demo/reports');
+  assert.deepEqual(list.map((x: any) => [x.text, x.question]), [['进行中', null]]);
+  assert.deepEqual((await get(`/projects/demo/reports?before=${list[0].id}`)).list, []);
   assert.ok(!items.some((x: any) => [open.id, inside.id].includes(x.decision?.id)), 'only what the user has decided');
   assert.deepEqual((await get('/projects/other/feed')).items, []);
 
@@ -94,7 +99,7 @@ test('the conversation holds what was written, decided, reported and done, in or
   const second = await get(`/projects/demo/feed?before=${encodeURIComponent(first.older)}`);
   assert.equal(second.older, null);
   const keys = [...second.items, ...first.items].map((x: any) => x.key);
-  assert.equal(new Set(keys).size, 76, 'nothing twice, nothing left out');
+  assert.equal(new Set(keys).size, 73, 'nothing twice, nothing left out');
 
   const old = second.items[5].decision.id;
   const back = await get(`/projects/demo/feed?decision=${old}`);
@@ -168,4 +173,8 @@ test('who is at work, in one project and in all of them', async () => {
 
   const all = await get('/overview');
   assert.deepEqual(all.map((p: any) => [p.id, p.waiting, p.running, p.paused]), [['demo', 1, 2, false], ['other', 0, 0, false]]);
+
+  // a coordinator that went down in the middle: nobody is at work any more, and the sub agent starts again
+  await store.recoverStaleRuns(db);
+  assert.equal((await getWorker(db, worker))!.status, 'queued');
 });

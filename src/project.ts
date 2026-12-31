@@ -7,11 +7,12 @@ import { config } from './config.ts';
 import type { Db } from './db/pool.ts';
 import { ensureClone } from './git.ts';
 import { specOf } from './runtimes/catalog.ts';
+import { mainOrder, mainSettings } from './main-agent.ts';
 import { ensureMemory } from './memory.ts';
 import { openBranch } from './org-code.ts';
 import { DIRECTOR, orgProblems, superiorsOf } from './org-tree.ts';
 import { canStart, type PauseLimits, type QuotaRow } from './quota.ts';
-import { isSignedIn, isSubscriptionId, listSubscriptions, looksLikeId, nameOf, vendorOf } from './subscriptions.ts';
+import { canLead, isSignedIn, isSubscriptionId, listSubscriptions, looksLikeId, nameOf, vendorOf } from './subscriptions.ts';
 import { keepLayout } from './yaml-layout.ts';
 import { disableAgentsExcept, getAgentByName, requestWake, upsertAgent, upsertProject, type Agent } from './store.ts';
 
@@ -115,6 +116,8 @@ const orgSchema = z.object({
     title: z.string().default('总监'),
     ...roleText('唯一直接向你汇报的人，带着主任们推进项目，自己不写代码。', ['把想法变成任务', '派活和协调', '审阅成果', '整理要你决定的事', '写汇报']),
     ...runSettings,
+    runtime: subscriptionId.optional(), // none: the one on top of the CEO's list (main-agent.ts)
+    max_workers: z.number().int().min(0).default(4), // one-shot sub agents it may have at work at once
   }),
   // Keeps the shared memory (AGENTS.md): reviews what agents submit from their notebooks.
   archivist: z
@@ -126,7 +129,7 @@ const orgSchema = z.object({
       review_after_hours: z.number().positive().default(4), // …or the oldest has waited this long
     })
     .prefault({ model: 'claude-opus-5-6' }),
-  leads: z.array(leadSchema).min(1),
+  leads: z.array(leadSchema).default([]),
 }).superRefine((org, ctx) => {
   for (const message of orgProblems(org)) ctx.addIssue({ code: 'custom', path: ['leads'], message });
 });
@@ -181,9 +184,10 @@ export function mayStart(org: Org, runtime: string, quota: QuotaRow | undefined,
   return (use === 'full' || use === what) && canStart(quota, pauseLimits(org, runtime));
 }
 
-// The titles of the agents that run on this runtime: they rest while it is switched off.
+// The titles of the agents that run on this runtime and rest while it is switched off. The main agent is not one of
+// them: it goes on with another one.
 export function agentsOn(org: Org, runtime: string): string[] {
-  return [org.director, ...org.leads, org.archivist].filter((a) => a.runtime === runtime).map((a) => a.title);
+  return [...org.leads, org.archivist].filter((a) => a.runtime === runtime).map((a) => a.title);
 }
 
 export type SubscriptionSettings = { use?: RuntimeUse; five_hour?: number; seven_day?: number };
@@ -235,28 +239,30 @@ export function roleWords(org: Org): { en: Record<string, string> } {
   return { en: Object.fromEntries(en.filter((e): e is [string, string] => Boolean(e[0] && e[1]))) };
 }
 
-export type AgentSettings = { runtime: string; model: string | null; effort: string | null };
+// `runtime` null, for the main agent only: whichever subscription is on top.
+export type AgentSettings = { runtime: string | null; model: string | null; effort: string | null };
 
 export function agentSettings(org: Org, name: string): AgentSettings {
   const a = name === 'director' ? org.director : name === 'archivist' ? org.archivist : org.leads.find((l) => l.name === name);
   if (!a) throw new Error(`${org.id} has no agent named ${name}`);
-  return { runtime: a.runtime, model: a.model ?? null, effort: a.effort ?? null };
+  return { runtime: a.runtime ?? null, model: a.model ?? null, effort: a.effort ?? null };
 }
 
 // Throws what is wrong with these run settings for the standing agent `name`.
 export function checkRunSettings(org: Org, name: string, s: AgentSettings): void {
-  if (!isSubscriptionId(s.runtime)) throw new Error('没有这个订阅');
-  const rt = specOf(vendorOf(s.runtime));
-  // Proposal 001 A2: other vendors start out as workers and reviewers only.
-  if (!rt.standing) throw new Error(`${rt.label} 目前只能当 Worker 和审查员，不能担任 ${name}`);
-  if (runtimeUse(org, s.runtime) === 'review') throw new Error(`${nameOf(s.runtime)} 现在只做审查，先在设置里改成正常使用`);
-  if (s.effort && !rt.efforts.includes(s.effort))
-    throw new Error(`${rt.label} 不支持思考强度 ${s.effort}`);
+  if (s.runtime !== null) {
+    if (!isSubscriptionId(s.runtime)) throw new Error('没有这个订阅');
+    const rt = specOf(vendorOf(s.runtime));
+    if (!canLead(s.runtime)) throw new Error(`${rt.label} 只能做一次性任务和审查，不能担任 ${name}`);
+    if (runtimeUse(org, s.runtime) === 'review') throw new Error(`${nameOf(s.runtime)} 现在只做审查，先在设置里改成正常使用`);
+    if (s.effort && !rt.efforts.includes(s.effort)) throw new Error(`${rt.label} 不支持思考强度 ${s.effort}`);
+  }
   if (s.model !== null && !/^[\w.:/-]{1,80}$/.test(s.model)) throw new Error('模型名不合法');
 }
 
 // Writes one agent's run settings back into the org file.
 export function saveAgentSettings(projectId: string, name: string, s: AgentSettings): void {
+  if (s.runtime === null && name !== DIRECTOR) throw new Error('请选一个订阅');
   checkRunSettings(loadOrg(projectId), name, s);
   let path: (string | number)[];
   if (name === 'director' || name === 'archivist') path = [name];
@@ -316,14 +322,10 @@ export async function initProject(db: Db, org: Org): Promise<void> {
   await upsertProject(db, { id: org.id, name: org.name, repoUrl: org.repo, goal: org.goal });
   await ensureClone(org.repo, p.repo);
 
-  await upsertAgent(db, {
-    projectId: org.id,
-    role: 'director',
-    name: 'director',
-    title: org.director.title,
-    runtime: org.director.runtime,
-    model: org.director.model ?? null,
-  });
+  // the main agent may be on another subscription than the first one for now; changing that is a handover (scheduler.ts)
+  const runtime = (await getAgentByName(db, org.id, DIRECTOR))?.runtime ?? mainOrder(org)[0] ?? listSubscriptions()[0].id;
+  await upsertAgent(db, { projectId: org.id, role: 'director', name: DIRECTOR, title: org.director.title, runtime, model: mainSettings(org, runtime).model });
+  await openBranch(org.id, org, DIRECTOR);
   // superiors first: a branch starts from the one above it
   const depth = (name: string) => superiorsOf(org, name).length;
   for (const lead of [...org.leads].sort((a, b) => depth(a.name) - depth(b.name))) {

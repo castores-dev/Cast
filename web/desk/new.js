@@ -18,12 +18,22 @@ DO['open-project'] = (id) => {
   Settings.close();
   if (id !== project) return openProject(id);
 };
-DO['new-project'] = async () => {
+async function newProject(kind = 'repo') {
   const basics = await api('/new-project');
-  setup = { step: 1, kind: 'repo', where: { repo: '', folder: '', new: '' }, wishes: { goal: '', careful: '', pace: 'normal', language: LANG }, basics };
+  setup = { step: 1, kind, naming: null, where: { repo: '', folder: '', new: '' }, wishes: { goal: '', careful: '', pace: 'normal', language: LANG }, basics };
+  if (kind === 'folder') await readFolders('');
   Settings.top();
   setTimeout(() => $('[data-bind="where"]')?.focus());
-};
+}
+DO['new-project'] = () => newProject();
+// from outside of the settings: one that is being set up already goes on
+const startProject = (kind) => attempt(async () => {
+  Settings.show('projects');
+  if (!setup) await newProject(kind);
+  else if (kind && setup.step === 1) await DO.source(kind);
+  Settings.draw(true);
+});
+$('#new').addEventListener('click', () => startProject());
 
 function wizardHtml() {
   const names = [t('位置'), t('需求'), t('团队')];
@@ -45,9 +55,9 @@ DO['step-back'] = () => {
 
 // ---- step 1: where it is ----
 function whereHtml() {
-  const { kind, where, error, busy, basics, folders } = setup;
+  const { kind, where, error, busy, basics, folders, naming } = setup;
   const hint = { repo: 'https://github.com/…', folder: '~/…', new: t('项目名称') }[kind];
-  const list = kind !== 'folder' || !folders ? '' : `<div class="s-dirs scroll">${folders.up ? `<button type="button" data-do="folder" data-v="${esc(folders.up)}"><code>..</code><span>${esc(folders.shown)}</span></button>` : ''}${folders.folders.map((f) => `<button type="button" data-do="${f.git ? 'take-folder' : 'folder'}" data-v="${esc(f.path)}" ${f.git ? pressed(where.folder === f.path) : ''}><code>${esc(f.name)}</code><span>${f.git ? 'Git' : ''}</span></button>`).join('') || (folders.up ? '' : none(t('没有子文件夹')))}</div>`;
+  const list = kind !== 'folder' || !folders ? '' : `<div class="s-dirs"><div class="scroll">${folders.up ? `<button type="button" data-do="folder" data-v="${esc(folders.up)}"><code>..</code><span>${esc(folders.shown)}</span></button>` : ''}${folders.folders.map((f) => `<button type="button" data-do="${f.git ? 'take-folder' : 'folder'}" data-v="${esc(f.path)}" ${f.git || where.folder === f.path ? pressed(where.folder === f.path) : ''}><code>${esc(f.name)}</code><span>${f.git ? 'Git' : ''}</span></button>`).join('') || (folders.up ? '' : none(t('没有子文件夹')))}</div>${naming === null ? `<button type="button" class="add" data-do="name-folder" data-v=""><span>${ic('plus')}</span>${t('新建文件夹')}</button>` : `<div class="s-mix"><code>${esc(folders.shown)}/</code>${input('folder-name', naming, t('文件夹名称'), t('文件夹名称'), 'maxlength="60" data-enter="add-folder" spellcheck="false"')}${btn('add-folder', t('创建'))}</div>`}</div>`;
   return `<div class="s-form">${pickOne('source', SOURCES(), kind, t('来源'))}<div class="s-mix">${kind === 'new' ? `<code>${esc(basics.folder)}/</code>` : ''}${input('where', where[kind], hint, t('位置'), 'maxlength="400" data-enter="look" autocapitalize="none" spellcheck="false"')}</div>${list}
     ${error ? `<p class="s-bad" role="alert">${esc(error)}</p>` : ''}<div class="s-end"><button type="button" class="btn main" data-do="look" data-v=""${busy ? ' disabled' : ''}>${busy ? t('正在读取…') : t('继续')}</button></div></div>`;
 }
@@ -56,7 +66,30 @@ DO.source = (kind) => {
   Object.assign(setup, { kind, error: '' });
   if (kind === 'folder' && !setup.folders) return readFolders('');
 };
-DO.folder = (path) => readFolders(path);
+DO.folder = async (path) => {
+  await readFolders(path);
+  Object.assign(setup, { naming: null });
+  setup.where.folder = setup.folders.shown; // where a new one would go, too
+};
+DO['name-folder'] = () => {
+  setup.naming = '';
+  setTimeout(() => $('[data-bind="folder-name"]')?.focus());
+};
+BIND['folder-name'] = (v) => (setup.naming = v);
+DO['add-folder'] = async () => {
+  if (!setup.naming.trim()) return toast(t('请输入文件夹名称'));
+  const { path } = await api('/folders', { at: setup.folders.at, name: setup.naming });
+  await readFolders(setup.folders.at);
+  setup.naming = null;
+  setup.where.folder = path;
+  setTimeout(() => $('.s-dirs [aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' }));
+};
+$('#set-body').addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || e.isComposing || e.target.dataset.bind !== 'folder-name') return;
+  e.stopPropagation(); // back to the list, not out of the settings
+  setup.naming = null;
+  Settings.draw(true);
+});
 DO['take-folder'] = (path) => void (setup.where.folder = path);
 BIND.where = (v) => (setup.where[setup.kind] = v);
 DO.look = async () => {
@@ -138,7 +171,7 @@ function teamHtmlNew() {
   const free = basics.kits.filter((k) => !kits.includes(k.id));
   const target = `<code>${esc(d.to)}${d.folder ? '' : ' main'}</code>`;
   return `<div class="s-form"><label>${t('项目名称')}${input('project-name', name, '', t('项目名称'), 'maxlength="60"')}</label></div>
-    ${setting(t('主 agent 使用的订阅'), menu('main-runtime', standing(all.director.runtime).map((x) => [x.id, x.name]), all.director.runtime, t('主 agent 使用的订阅')))}
+    ${setting(t('主 agent 使用的订阅'), menu('main-runtime', mainChoices(all.director.runtime), all.director.runtime ?? '', t('主 agent 使用的订阅')))}
     <h2>${s.by === 'model' ? t('推荐的团队') : t('团队')}</h2><p class="s-note">${esc(why)}</p>${rowsHtml()}${templatesHtml()}
     ${wishes.careful.trim() ? `<h2>${t('不能出错的部分')}</h2>${protect.map((p) => setting(`<code>${esc(p)}</code>`, btn('unprotect', t('移除'), p, 'quiet'))).join('')}${protect.length ? '' : none(t('未识别到具体文件，已写入团队规则'))}` : ''}
     <h2>${t('允许在本机运行的命令')}</h2>
@@ -150,9 +183,10 @@ function teamHtmlNew() {
 BIND['project-name'] = (v) => (setup.name = v);
 // the archivist, who keeps the context, goes with the main agent
 DO['main-runtime'] = (id) => {
-  for (const p of [setup.team.director, setup.team.archivist]) {
+  const { director: main, archivist } = setup.team;
+  for (const [p, to] of [[main, id || null], [archivist, id || itsOwn({ runtime: null })]]) {
     const before = runtimeOf(p);
-    p.runtime = id;
+    p.runtime = to;
     if (runtimeOf(p) !== before) Object.assign(p, { model: null, effort: null });
   }
 };

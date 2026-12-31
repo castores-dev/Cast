@@ -99,7 +99,7 @@ test('each subscription has its own limits and use; without any it goes by the p
 test('subscription settings that make no sense are refused and the file is left alone', () => {
   writeOrg('demo', 'unused');
   const before = readFileSync(file, 'utf8');
-  assert.throws(() => saveSubscription('demo', 'claude', { use: 'review' }), /总监、看板主任、档案员.*不能只做审查/);
+  assert.throws(() => saveSubscription('demo', 'claude', { use: 'review' }), /^Error: 看板主任、档案员 .*不能只做审查/);
   assert.throws(() => saveSubscription('demo', 'codex', { use: 'sometimes' as any }), /full/);
   for (const n of [0, 0.05, 1.2, NaN, '0.5' as any, null as any]) assert.throws(() => saveSubscription('demo', 'codex', { five_hour: n }), /10% 到 100%/, String(n));
   assert.throws(() => saveSubscription('demo', 'constructor' as any, { use: 'off' }), /unknown runtime/);

@@ -9,9 +9,9 @@ import type { Agent } from './store.ts';
 // {{name}} is replaced; the lines from {{#name}} to {{/name}} stay only when `name` is not empty, those
 // from {{^name}} only when it is.
 function fill(template: string, vars: Record<string, string>): string {
-  return template
-    .replace(/^\{\{([#^])(\w+)\}\}\n([\s\S]*?)^\{\{\/\2\}\}\n/gm, (_, kind, k, body) => ((kind === '#') === Boolean(vars[k]) ? body : ''))
-    .replace(/\{\{(\w+)\}\}/g, (_, k) => vars[k] ?? `{{${k}}}`);
+  const sections = (text: string): string =>
+    text.replace(/^\{\{([#^])(\w+)\}\}\n([\s\S]*?)^\{\{\/\2\}\}\n/gm, (_, kind, k, body) => ((kind === '#') === Boolean(vars[k]) ? sections(body) : ''));
+  return sections(template).replace(/\{\{(\w+)\}\}/g, (_, k) => vars[k] ?? `{{${k}}}`);
 }
 
 function bullet(items: string[], empty = '（无）'): string {
@@ -46,6 +46,7 @@ export function renderRole(agent: Agent, org: Org): string {
     rules: org.rules.trim() || '（无）',
     protected_paths: bullet(org.protected_paths),
     team: teamList(reportsOf(org, agent.name)),
+    team_word: reportsOf(org, agent.name).length ? '和主任' : '',
     manager,
     manager_title: titleOf(org, manager),
     deploys: manager === DIRECTOR ? 'yes' : '', // goes live on its own, not with its superior
@@ -114,15 +115,19 @@ export function renderSystem(role: string, memory: string | null): string {
 export function renderWake(
   agent: Agent,
   reasons: string[],
-  ctx: { freshSession: boolean; handoff: string | null; memory?: { core: string | null; update: string | null; recent: string | null }; tasks?: string[] },
+  ctx: {
+    freshSession: boolean; handoff: string | null; memory?: { core: string | null; update: string | null; recent: string | null }; tasks?: string[];
+    talk?: { before: string; now: string }; // the main agent's conversation with the CEO: how it went so far, and what is new
+  },
   org: Org,
 ): string {
   const now = new Date().toLocaleString('zh-CN', { timeZone: 'America/Los_Angeles', hour12: false });
   const parts = [
     `[协调器] 你被唤醒了。时间：${now}（America/Los_Angeles）`,
-    `唤醒原因：\n${reasons.map((r) => `- ${r}`).join('\n') || '- （未注明）'}`,
+    ...(reasons.length || !ctx.talk?.now ? [`唤醒原因：\n${reasons.map((r) => `- ${r}`).join('\n') || '- （未注明）'}`] : []),
   ];
   if (ctx.freshSession && ctx.handoff) parts.push(`这是一个新会话。下面是你上次留下的交接记录：\n\n${ctx.handoff}`);
+  if (ctx.talk?.before) parts.push(`## 你和 CEO 最近的对话（已经处理过，供你接上）\n\n${ctx.talk.before}`);
   if (ctx.freshSession && ctx.tasks?.length) parts.push(`你手上没做完的任务：\n${ctx.tasks.map((t) => `- ${t}`).join('\n')}`);
   if (ctx.memory?.core) parts.push(`## 团队共同记忆（只读；这是更新后的版本，替换你之前读到的）\n\n${ctx.memory.core}`);
   if (ctx.memory?.update)
@@ -131,7 +136,13 @@ export function renderWake(
     parts.push(`## CEO 的新决定（原文，还没整理进共同记忆的规则；这是目前的完整列表，和旧规则冲突时以这里为准）\n\n${ctx.memory.recent}`);
   parts.push(
     agent.role === 'director'
-      ? `先调用 get_inbox；如果原因里有想法（idea），再调用 list_ideas。处理完后，如果局面有变化，用 publish_briefing 更新汇报。${CLOSE}`
+      ? [
+          ctx.talk?.now && `## CEO 刚对你说\n\n${ctx.talk.now}\n\n先用 reply 回答他：听懂了什么、怎么做。要花时间的事先说一句再动手，做完再用 reply 说结果。`,
+          reasons.length && '先调用 get_inbox；如果原因里有想法（idea），再调用 list_ideas。',
+          '局面有变化时用 publish_briefing 更新汇报，并用 note_append 写一条 handoff（在做的事、已定的决定、下一步、注意事项）；只是回答一句话就不用写。然后结束本轮：子 agent 和主任做完会叫醒你，不要等他们。',
+        ]
+          .filter(Boolean)
+          .join('\n\n')
       : agent.role === 'archivist'
         ? '先调用 get_inbox，再 list_submissions，按你的角色说明审阅、改共同记忆的文件、publish_memory、逐条 review_submission，然后结束本轮。'
         : `先调用 get_inbox。按任务推进工作，进度变化时 update_task，阶段性结果用 send_message 向 ${managerOf(org, agent.name)} 汇报。${CLOSE}`,

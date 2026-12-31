@@ -63,7 +63,7 @@ const taskOf = (a) => {
 };
 // why somebody does not work right now
 function restOf(a) {
-  const sub = subscription(state.settings[a.name]?.runtime);
+  const sub = subscription(state.settings[a.name]?.runtime ?? state.main.now);
   if (state.decisions.some((d) => d.raised_by === a.id)) return t('待确认');
   if (state.project.paused) return t('已暂停');
   if (sub?.use === 'off') return t('{name} 已停用', { name: sub.name });
@@ -76,17 +76,18 @@ function agentRow(a, depth) {
   const task = taskOf(a);
   const running = a.status === 'running';
   const waits = state.decisions.some((d) => d.raised_by === a.id);
-  const line = running ? stepText(now.agents[a.id]) : restOf(a) || (task ? task.status : t('空闲'));
+  const line = running ? t('运行中') : restOf(a) || (task ? task.status : t('空闲'));
   const name = titleOf(a);
+  const more = running ? stepText(now.agents[a.id]) : line; // what it does at this very moment, for whoever points at it
   return `<li class="job${waits ? ' wait' : ''}${running || task || waits ? '' : ' idle'}" data-key="a${a.id}" style="--d:${depth}">${faceWith(lookOf(a), task?.progress_pct)}
-    <div><b title="${esc(task ? `${name} · ${task.title}` : name)}">${esc(task ? task.title : name)}</b><small title="${esc(line)}">${esc(task ? `${name} · ${line}` : line)}</small></div>${task ? `<span class="n">${task.progress_pct}<i>%</i></span>` : ''}</li>`;
+    <div title="${esc([name, task?.title, more].filter(Boolean).join('\n'))}"><b>${esc(task ? briefly(task) : name)}</b><small>${esc(task ? `${name} · ${line}` : line)}</small></div>${task ? `<span class="n">${task.progress_pct}<i>%</i></span>` : ''}</li>`;
 }
 function workerRow(w, depth) {
   const n = now.workers[w.id];
-  const line = w.status === 'running' ? stepText(n) : t('排队中');
+  const running = w.status === 'running';
   const share = n?.plan ? Math.round((100 * n.plan.done) / n.plan.total) : null;
   return `<li class="job one" data-key="w${w.id}" style="--d:${depth}">${faceWith(workerLook(w), share)}
-    <div><b title="${esc(w.title)}">${esc(w.title)}</b><small title="${esc(line)}">${esc(`${subName(w.runtime)} · ${line}`)}</small></div>${share == null ? '' : `<span class="n">${share}<i>%</i></span>`}</li>`;
+    <div title="${esc(`${w.title}\n${running ? stepText(n) : t('排队中')}`)}"><b>${esc(briefly(w))}</b><small>${esc(`${subName(w.runtime)} · ${running ? t('运行中') : t('排队中')}`)}</small></div>${share == null ? '' : `<span class="n">${share}<i>%</i></span>`}</li>`;
 }
 // The whole team below the main agent: who reports to whom shows in how far in a row stands. The archivist, who works for
 // everybody, only has a row while at work.

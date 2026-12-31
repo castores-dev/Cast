@@ -142,7 +142,7 @@ The same page on your phone, over your own Tailscale network. Send a request, ch
 | Agent | Main agent and team | One-off tasks | Release review |
 |---|:---:|:---:|:---:|
 | [Claude Code](https://code.claude.com) (required) | ✓ | ✓ | |
-| [Codex](https://developers.openai.com/codex) (optional) | | ✓ | ✓ |
+| [Codex](https://developers.openai.com/codex) (optional) | ✓ | ✓ | ✓ |
 | More CLIs | planned | planned | planned |
 
 ## Before You Start

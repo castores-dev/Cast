@@ -49,10 +49,11 @@ const personSchema = z.object({
 });
 export type Person = z.infer<typeof personSchema>;
 const headSchema = z.object({ title: words(40), ...runs });
+const directorSchema = headSchema.extend({ runtime: z.string().nullish() }); // null: whichever subscription is on top
 // Who takes over what somebody who leaves has not finished; null = it is dropped.
 const draftSchema = z.object({
   rev: z.string(),
-  director: headSchema,
+  director: directorSchema,
   archivist: headSchema,
   leads: z.array(personSchema).max(40, '最多 40 个人'),
   heirs: z.record(z.string(), z.string().nullable()).default({}),
@@ -94,7 +95,7 @@ const person = (l: LeadConfig): Person => ({
   name: l.name, title: l.title, reports_to: l.reports_to, intro: l.intro, duties: l.duties, owns: l.owns, notes: l.notes.trim(),
   allow_network: l.allow_network, max_workers: l.max_workers, runtime: l.runtime, model: l.model ?? null, effort: l.effort ?? null, ...(l.en && { en: l.en }),
 });
-const head = (a: Org['director'] | Org['archivist']) => ({ title: a.title, runtime: a.runtime, model: a.model ?? null, effort: a.effort ?? null });
+const head = (a: Org['director'] | Org['archivist']) => ({ title: a.title, runtime: a.runtime ?? null, model: a.model ?? null, effort: a.effort ?? null });
 
 export type OrgTemplate = { id: string; name: string; about: string; en: { name: string; about: string }; leads: Person[] };
 export function orgTemplates(): OrgTemplate[] {
@@ -121,7 +122,7 @@ const readDraft = (input: unknown): Draft => {
 };
 
 function targetOf(now: Org, draft: Draft): Org {
-  const run = (a: { runtime: string; model?: string | null; effort?: string | null }) => ({ runtime: a.runtime, model: a.model || undefined, effort: a.effort || undefined });
+  const run = <R extends string | undefined>(a: { runtime: R; model?: string | null; effort?: string | null }) => ({ runtime: a.runtime, model: a.model || undefined, effort: a.effort || undefined });
   const leads = draft.leads.map((p) => {
     const old = now.leads.find((l) => l.name === p.name);
     // a newcomer's workers run on the cheaper model unless the lead picks another
@@ -129,7 +130,7 @@ function targetOf(now: Org, draft: Draft): Org {
   });
   return {
     ...now,
-    director: { ...now.director, title: draft.director.title, ...run(draft.director) },
+    director: { ...now.director, title: draft.director.title, ...run({ ...draft.director, runtime: draft.director.runtime ?? undefined }) },
     archivist: { ...now.archivist, title: draft.archivist.title, ...run(draft.archivist) },
     leads,
   };
@@ -146,7 +147,6 @@ function englishOf(old: LeadConfig | undefined, p: Person): Person['en'] {
 
 function problemsOf(now: Org, target: Org): string[] {
   const out: string[] = [];
-  if (!target.leads.length) out.push('至少要留一个干活的人：总监自己不写代码');
   for (const a of [target.director, target.archivist, ...target.leads]) if (!a.title) out.push('每个人都要有职位名称');
   for (const l of target.leads) {
     if (now.leads.some((o) => o.name === l.name)) continue;
@@ -157,8 +157,8 @@ function problemsOf(now: Org, target: Org): string[] {
   if (!out.length) out.push(...orgProblems(target));
   const before = (name: string) => (name === DIRECTOR ? now.director : name === ARCHIVIST ? now.archivist : now.leads.find((l) => l.name === name));
   for (const [name, a] of [[DIRECTOR, target.director], [ARCHIVIST, target.archivist], ...target.leads.map((l) => [l.name, l])] as [string, LeadConfig][]) {
-    const [was, is] = [before(name), { runtime: a.runtime, model: a.model ?? null, effort: a.effort ?? null }];
-    if (was && isDeepStrictEqual({ runtime: was.runtime, model: was.model ?? null, effort: was.effort ?? null }, is)) continue;
+    const [was, is] = [before(name), { runtime: a.runtime ?? null, model: a.model ?? null, effort: a.effort ?? null }];
+    if (was && isDeepStrictEqual({ runtime: was.runtime ?? null, model: was.model ?? null, effort: was.effort ?? null }, is)) continue;
     try {
       checkRunSettings(target, a.title, is);
     } catch (e: any) {
@@ -291,7 +291,7 @@ function writeTeam(doc: Document, now: Org, target: Org): void {
     else doc.setIn([...path, key], Array.isArray(is) ? doc.createNode(is, { flow: key === 'duties' }) : is);
   };
   const run = (path: (string | number)[], a: Partial<LeadConfig>, b: Partial<LeadConfig>) => {
-    if (a.runtime !== b.runtime) doc.setIn([...path, 'runtime'], b.runtime);
+    put(path, 'runtime', a.runtime, b.runtime, undefined);
     put(path, 'model', a.model, b.model, undefined);
     put(path, 'effort', a.effort, b.effort, undefined);
   };
@@ -348,8 +348,11 @@ export function applyOrg(db: Db, projectId: string, input: unknown, dismiss: (ag
       if (!old || old.title !== l.title || runChanged(old, l))
         await upsertAgent(db, { projectId, role: 'lead', name: l.name, title: l.title, runtime: l.runtime, model: l.model ?? null });
     }
-    for (const [role, a, b] of [[DIRECTOR, now.director, target.director], [ARCHIVIST, now.archivist, target.archivist]] as const)
-      if (a.title !== b.title || runChanged(a, b)) await upsertAgent(db, { projectId, role, name: role, title: b.title, runtime: b.runtime, model: b.model ?? null });
+    const { archivist: keeper, director: main } = target;
+    if (now.archivist.title !== keeper.title || runChanged(now.archivist, keeper))
+      await upsertAgent(db, { projectId, role: ARCHIVIST, name: ARCHIVIST, title: keeper.title, runtime: keeper.runtime, model: keeper.model ?? null });
+    // on which subscription it goes on is settled, with a handover, when it is woken next
+    if (now.director.title !== main.title) await db.query('UPDATE agents SET title = $3 WHERE project_id = $1 AND name = $2', [projectId, DIRECTOR, main.title]);
 
     const news = new News(db, projectId);
     for (const l of joined) news.tell(l.reports_to, `${l.title}（${l.name}）加入，归你管。${areaOf(l).length ? `负责：${areaOf(l).join('、')}。` : ''}适合他的活可以派过去`);

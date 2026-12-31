@@ -13,9 +13,11 @@
 
 ## Projects
 
-Add a Git address, a local folder or an empty project on the dashboard. Claude proposes a team based on folder names, sizes and commit history. Edit it before you start. The main branch must be named `main`.
+Add a Git address, a local folder or an empty project with **New** on the dashboard. A new folder can be made while choosing one. Claude proposes a team based on folder names, sizes and commit history. Edit it before you start. The main branch must be named `main`.
 
 The main agent reads the repository and publishes a first report. No code changes until you make a request. Agents follow the `CLAUDE.md` or `AGENTS.md` in your repository.
+
+Send a request at any time, also while the main agent is at work: it gets it with its next step. **Later** keeps an idea on a list without starting it. A task can be changed or stopped from its page or in the conversation.
 
 On the command line, with a ready-made team (`solo`, `standard` or `layered`):
 
@@ -74,6 +76,7 @@ Report vulnerabilities through [SECURITY.md](../SECURITY.md).
 - Cast runs the official, unmodified CLIs. You sign in with each vendor directly.
 - Cast does not read, store or forward credentials. Additional accounts use separate sign-in folders under `~/.castores`.
 - Drag the subscriptions into order under **Settings → Subscriptions**. A one-off task goes to the first one that can do it and has quota left. When it runs out half-way, the next one goes on in the same branch. The task lists the subscriptions that were passed over, and why.
+- The main agent runs on the first subscription that can carry it, or on the one chosen under **Settings → Members**. When that one reaches its limit or is switched off, the next takes over with a handoff note and the recent conversation, while the other agents keep working.
 - What a subscription can do (code, reviews, research, web search, pictures) is read from its CLI, or found out on first use.
 - Web pages are read by a separate one-off agent that sees only its instructions: no files, no commands. The agent that asked gets the result.
 - New projects stop at 80% of the 5-hour and 7-day limits. Change this under **Settings → Subscriptions**.
@@ -81,7 +84,7 @@ Report vulnerabilities through [SECURITY.md](../SECURITY.md).
 
 ### Other CLIs
 
-**Experimental, macOS only.** Any CLI that speaks the [Agent Client Protocol](https://agentclientprotocol.com) can be added under **Add an account**: choose it from the list, or enter the command that starts it as an ACP agent. It takes one-off tasks and reviews inside a macOS sandbox: of your files it can read only the worktree and write only its own branch, and its commands have no network. None of these CLIs has been tried with a real account yet, and they report no usage.
+**Experimental, macOS only.** Any CLI that speaks the [Agent Client Protocol](https://agentclientprotocol.com) can be added under **Add an account**: choose it from the list, or enter the command that starts it as an ACP agent. It takes one-off tasks and reviews, and can be the main agent if it can resume sessions and reach the agent tools. It runs inside a macOS sandbox: of your files it can read only the worktree and write only its own branch, and its commands have no network. None of these CLIs has been tried with a real account yet, and they report no usage.
 
 Cast is not affiliated with, endorsed by or supported by any of these vendors.
 
@@ -107,7 +110,7 @@ Cast is not affiliated with, endorsed by or supported by any of these vendors.
 Cast 0.1 is an early release, used daily on macOS with one production project.
 
 - Releases push to `main`. Pull requests are planned.
-- The main agent and the team run on Claude Code. Codex takes one-off tasks and reviews; on Linux it does not write code.
+- On Linux, Codex does not write code or commit: team members that do need Claude Code there.
 - Other CLIs are experimental and work on macOS only.
 - Role prompts and tool responses are in Chinese. Agents write in the project language.
 - Linux is covered by automated tests only. Windows is untested.

@@ -1,3 +1,5 @@
+import { once } from 'node:events';
+import type { AddressInfo } from 'node:net';
 import { config, RESTART_EXIT_CODE, ROOT } from './config.ts';
 import { migrate } from './db/migrate.ts';
 import { createPool, waitForDb } from './db/pool.ts';
@@ -9,7 +11,7 @@ import { clearDrafts } from './new-project.ts';
 import { mcpUrl, Scheduler } from './scheduler.ts';
 import { notifierFromEnv } from './notify.ts';
 import { serveOnTailscale } from './remote.ts';
-import { createApp } from './server.ts';
+import { createApp, createToolsDoor } from './server.ts';
 import { recoverStaleRuns } from './store.ts';
 
 const db = createPool(config.databaseUrl);
@@ -27,6 +29,9 @@ if (imported) console.log(`imported ${imported} working-memory file(s) as handof
 const notifier = notifierFromEnv();
 if (!notifier) console.log('push notifications are off (set NOTIFY in .env)');
 const scheduler = new Scheduler(db, runtimeFor, { mcpUrl: mcpUrl(), notifier });
+const door = createToolsDoor(db, scheduler).listen(0, '127.0.0.1');
+await once(door, 'listening');
+scheduler.toolsUrl = `http://127.0.0.1:${(door.address() as AddressInfo).port}/mcp`;
 const headCommit = () => git(ROOT, 'rev-parse', '--short', 'HEAD');
 const commit = await headCommit().catch(() => 'unknown');
 
@@ -47,6 +52,7 @@ async function shutdown(code: number, force = true): Promise<void> {
   await scheduler.stop();
   stopRemote?.();
   server.close();
+  door.close();
   await db.end();
   process.exit(code);
 }

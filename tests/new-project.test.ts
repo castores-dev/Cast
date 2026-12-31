@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { gitIdentity, makeRemote, setupEnv, sh } from './helpers.ts';
 
 const dir = setupEnv();
-const { addressOf, createProject, foldersIn, locate, projectFile } = await import('../src/new-project.ts');
+const { addFolder, addressOf, createProject, foldersIn, locate, placeOf, projectFile } = await import('../src/new-project.ts');
 const { commandsOf, kitsFor, scan } = await import('../src/scan.ts');
 const { suggest } = await import('../src/suggest.ts');
 const { loadOrg, paths } = await import('../src/project.ts');
@@ -98,6 +99,7 @@ test('new-project: only addresses that Git reaches over https or ssh, and none w
 test('new-project: a folder on this computer', async () => {
   const at = join(dir, 'mine');
   mkdirSync(join(at, 'plain'), { recursive: true });
+  writeFileSync(join(at, 'plain', 'notes.txt'), 'x');
   await assert.rejects(locate('folder', join(at, 'plain')), /git init/);
   await assert.rejects(locate('folder', join(at, 'nowhere')), /nowhere/);
 
@@ -124,6 +126,23 @@ test('new-project: a folder on this computer', async () => {
   assert.deepEqual(list.folders.map((f) => [f.name, f.git]), [['own', true], ['plain', false]]);
   assert.equal(list.up, dir);
   assert.throws(() => foldersIn(join(at, 'nowhere')), /nowhere/);
+
+  // a new one, in the folder that is open: a project can start there, even inside of another one
+  const { path } = addFolder(at, ' a/new one ');
+  assert.equal(path, join(at, 'a-new one'));
+  assert.deepEqual(await locate('folder', path), { repo: path, name: 'a-new one', folder: path, isNew: true });
+  assert.equal((await locate('folder', addFolder(own, 'inside').path)).isNew, true);
+  assert.throws(() => addFolder(at, 'a-new one'), /已经存在|already/);
+  assert.throws(() => addFolder(at, '../..'), /名称|name/);
+  await assert.rejects(createProject({ id: 'empty', repo: path, team: 'solo', language: 'en' }), /nothing in this project|还是空的/);
+});
+
+test('where a project is, in short', () => {
+  const at = (repo: string) => { const p = placeOf(repo); return [p.name, p.shown, p.branch, p.url]; };
+  for (const repo of ['https://github.com/you/shop.git', 'git@github.com:you/shop.git', 'ssh://git@github.com:22/you/shop', 'https://me:secret@github.com/you/shop'])
+    assert.deepEqual(at(repo), ['shop', 'you/shop', 'main', 'https://github.com/you/shop/tree/main'], repo);
+  assert.deepEqual(at('https://git.example.com/a/b/shop.git'), ['shop', 'git.example.com/a/b/shop', 'main', null]);
+  assert.deepEqual(at(join(homedir(), 'code', 'shop')), ['shop', '~/code/shop', 'main', null]);
 });
 
 // A repository with these files, one commit for each list.

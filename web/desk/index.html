@@ -19,6 +19,7 @@
   <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><linearGradient id="ring-ink" gradientUnits="userSpaceOnUse" x1="20" y1="80" x2="80" y2="20"><stop offset="0" stop-color="#5d6370"/><stop offset="1" stop-color="#8d94a3"/></linearGradient></defs></svg>
   <div id="app">
     <nav id="side" aria-label="项目">
+      <button type="button" id="new"><i data-ic="plus"></i>New</button>
       <div id="projs"></div>
       <div id="foot">
         <div id="meters"></div>
@@ -32,7 +33,7 @@
       <button type="button" id="all" hidden></button>
       <button type="button" id="fold" aria-expanded="true"></button>
     </header>
-    <h2 id="tabs">决策</h2>
+    <h2 id="tabs">进展</h2>
 
     <main id="talk">
       <p id="notice" role="status" hidden></p>
@@ -44,13 +45,17 @@
           <div id="row">
             <label id="clip" title="添加附件：文本、Markdown、PDF、照片"><i data-ic="clip"></i><input type="file" id="file" multiple accept="image/*,.pdf,.md,.markdown,.txt" aria-label="添加附件"></label>
             <textarea id="in" rows="1" autocomplete="off"></textarea>
+            <button type="button" id="later">以后再做</button>
             <button id="send">发送</button>
           </div>
         </div>
+        <div id="place" hidden></div>
       </form>
     </main>
 
-    <section id="index" aria-label="决策">
+    <section id="index" aria-label="进展">
+      <div id="prog"></div>
+      <h3>已定的决策</h3>
       <input id="q" type="search" placeholder="搜索决策" aria-label="搜索决策" autocomplete="off">
       <div id="list"></div>
     </section>
@@ -66,6 +71,7 @@
   <script src="words.js"></script>
   <script src="base.js"></script>
   <script src="side.js"></script>
+  <script src="progress.js"></script>
   <script src="talk.js"></script>
   <script src="settings.js"></script>
   <script src="team.js"></script>

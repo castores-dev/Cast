@@ -142,7 +142,7 @@ npm start
 | Agent | 主 Agent 和团队成员 | 临时任务 | 上线审查 |
 |---|:---:|:---:|:---:|
 | [Claude Code](https://code.claude.com)（必需） | ✓ | ✓ | |
-| [Codex](https://developers.openai.com/codex)（可选） | | ✓ | ✓ |
+| [Codex](https://developers.openai.com/codex)（可选） | ✓ | ✓ | ✓ |
 | 更多 CLI | 计划中 | 计划中 | 计划中 |
 
 ## 使用前须知

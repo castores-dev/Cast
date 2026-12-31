@@ -23,7 +23,7 @@ export async function applyCeoAnswer(db: Db, d: Decision, a: Answer): Promise<{ 
   try {
     const out = await deployCommit(paths(d.project_id).repo, sha);
     await logEvent(db, d.project_id, null, 'deploy', { decision: d.id, sha });
-    await notify(`部署卡 #${d.id} 已执行：main → ${sha.slice(0, 8)}。CI 会跑测试并部署，确认上线后再开始下一步。\n${out}`);
+    await notify(`部署卡 #${d.id} 已执行：main → ${sha.slice(0, 8)}。CI 会跑测试并部署，确认上线后再开始下一步；仓库没有 CI 的，推送成功就算上线。\n${out}`);
     return { deployed: sha };
   } catch (e: any) {
     const error = String(e?.message ?? e);

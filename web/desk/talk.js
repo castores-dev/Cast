@@ -1,12 +1,13 @@
 'use strict';
 
-// ---- the conversation: what the CEO wrote, what became of it, the decisions, the reports, the tasks in between ----
+// ---- the conversation: what the CEO says, on the right, what the main agent answers, and the decisions. The work goes on beside it (progress.js). ----
 const log = $('#log');
 const field = $('#in');
 let items = []; // the loaded part of the feed, the oldest first
 let older = null; // where the part before it starts; null = that is all there is
 let loadingOlder = false;
-const unfolded = new Set(); // what has been opened by hand: 'd12', 'r4', 'w5-91'
+let loaded = false; // the feed of the open project is there
+const unfolded = new Set(); // what has been opened by hand: 'd12' a decision, '4-7' a long answer
 let stick = true; // stay at the end when something is added
 let quiet = 0; // until then scrolling is ours, not the user's
 
@@ -27,6 +28,7 @@ async function loadFeed() {
     const keys = new Set(page.items.map((x) => x.key));
     items = [...items.filter((x) => x.at <= from && !keys.has(x.key)), ...page.items];
   }
+  loaded = true;
   renderFeed();
 }
 async function loadOlder(query = `?before=${encodeURIComponent(older)}`) {
@@ -47,25 +49,10 @@ async function loadOlder(query = `?before=${encodeURIComponent(older)}`) {
   }
 }
 
-const IDEA = {
-  planned: () => t('已立项'), merged: () => t('已并入'), answered: () => '', clarify: () => t('需要确认'), rejected: () => t('建议不做'), ceo: () => t('由你处理'), closed: () => t('已处理'),
-};
 const SETTLED = { rework: () => t('已退回补充'), withdrawn: () => t('已撤回'), defaulted: () => t('超时，按默认执行') };
 
-// The table of tasks in a report (whose columns are named by its author): the per cent first, then the task, then the rest.
-function progressTable(head, rows) {
-  const col = (re, not) => head.findIndex((h, i) => i !== not && re.test(h));
-  const [done, task] = [col(/\u8fdb\u5ea6|progress/i), col(/\u4efb\u52a1|task/i)];
-  if (task < 0 || done < 0) return null;
-  const mark = col(/\u72b6\u6001|status/i, done);
-  return `<ul class="pcs">${rows.map((r) => {
-    const rest = r.filter((c, i) => c && ![done, task, mark].includes(i)).map(inline).join(' · ');
-    return `<li><code>${inline(r[done] ?? '')}</code><div>${inline(r[task] ?? '')}</div><span>${mark < 0 ? '' : inline(r[mark] ?? '')}</span>${rest ? `<small>${rest}</small>` : ''}</li>`;
-  }).join('')}</ul>`;
-}
-
-// a decision that has been taken: one line that opens to everything there was to choose from
-function pastHtml(d, open) {
+// a decision that has been taken, with everything there was to choose from
+function pastHtml(d) {
   const a = d.answer ?? {};
   const label = SETTLED[d.status]?.();
   const chosen = answerOf(d);
@@ -74,8 +61,8 @@ function pastHtml(d, open) {
     const got = a.answers?.[q.id] ?? {};
     return `${questions.length > 1 || q.question !== d.title ? `<h3>${inline(q.question)}</h3>` : ''}<ul>${q.options.map((o) => `<li${got.option === o.id ? ' class="on"' : ''}><b>${esc(o.label)}</b>${got.option === o.id ? `<em>${t('已选择')}</em> ` : ''}${esc(meaning(o.cost))}</li>`).join('')}${got.other ? `<li class="on"><b>${esc(got.other)}</b></li>` : ''}</ul>`;
   }).join('');
-  const inside = open ? `<div class="in"><div class="md">${md(d.context)}</div>${list || `<h3>${inline(d.card.question ?? '')}</h3>`}${!questions.length && a.text ? `<p>${esc(a.text)}</p>` : ''}${a.rework !== undefined ? `<p>${t('要求补充：')}${esc(a.rework)}</p>` : ''}${filesHtml(a.files)}</div>` : '';
-  return `<section class="was" data-decision="${d.id}"><button type="button" data-open="d${d.id}" aria-expanded="${open}"><span>${esc(d.title)}</span><b>${esc(label ? (chosen && d.status === 'defaulted' ? `${chosen} · ${label}` : label) : chosen)}</b></button>${inside}</section>`;
+  const inside = `<div class="in"><div class="md">${md(d.context)}</div>${list || `<h3>${inline(d.card.question ?? '')}</h3>`}${!questions.length && a.text ? `<p>${esc(a.text)}</p>` : ''}${a.rework !== undefined ? `<p>${t('要求补充：')}${esc(a.rework)}</p>` : ''}${filesHtml(a.files)}</div>`;
+  return `<section class="was" data-decision="${d.id}"><button type="button" data-open="d${d.id}" aria-expanded="true"><span>${esc(d.title)}</span><b>${esc(label ? (chosen && d.status === 'defaulted' ? `${chosen} · ${label}` : label) : chosen)}</b></button>${inside}</section>`;
 }
 // what was decided, in as few words as the card has for it
 function answerOf(d) {
@@ -89,57 +76,72 @@ function answerOf(d) {
 }
 const meaning = (cost) => (/^[\s—–-]*$/.test(cost ?? '') ? '' : cost); // a dash says that there is no cost
 
-// The feed as blocks, each with a key: days, single entries, and tasks that follow each other folded into one line.
+// ---- what is said ----
+// The first sentence of an answer carries it, so it stands out from the rest.
+function answerHtml(text) {
+  const s = text.trim();
+  if (/^(?:[#>|]|```|[-*] |\d+[.)] )/.test(s)) return md(s);
+  const line = s.split('\n')[0];
+  const first = /^.*?(?:[\u3002\uff01\uff1f]|[.!?](?=\s|$))/.exec(line)?.[0] ?? line;
+  const whole = first.split('**').length % 2 && first.split('`').length % 2; // it does not end inside of something
+  if (!whole || first.length > (/[\u4e00-\u9fff]/.test(first) ? 90 : 180)) return md(s);
+  const rest = s.slice(first.length).trim();
+  return `<p class="lead">${inline(first)}</p>${rest ? md(rest) : ''}`;
+}
+const LONG = 260; // characters; beyond that an answer is cut short until it is opened, unless it is the latest
+const about = (task) => `<button type="button" class="to" data-task="${task.id}" title="${esc(task.title)}">${esc(briefly(task))}</button>`;
+function saidHtml(x, text, latest) {
+  const long = text.length > LONG && !latest;
+  const open = unfolded.has(x.key);
+  const under = [long && `<button type="button" class="to" data-open="${x.key}" aria-expanded="${open}">${open ? t('收起') : t('展开全文')}</button>`, x.task && about(x.task)].filter(Boolean).join('');
+  return `<div class="me"><div class="md${long && !open ? ' clip' : ''}">${answerHtml(text)}</div>${under ? `<p class="under">${under}</p>` : ''}</div>`;
+}
+const youHtml = (bubble, over = '', under = '') => `${over ? `<p class="over">${over}</p>` : ''}${bubble}${under ? `<p class="sent">${under}</p>` : ''}`;
+const bubble = (x) => `<div class="you">${esc(x.text)}${filesHtml(x.files)}</div>`;
+
+// what the conversation tells by itself, in one line
+const LEFT = { limit: () => t('{name} 已到上限'), off: () => t('{name} 已停用'), 'signed-out': () => t('{name} 未登录') };
+const HAPPENED = {
+  handover: (h) => esc([t('主 agent 改用 {name}', { name: subName(h.to) }), LEFT[h.why]?.().replace('{name}', subName(h.from))].filter(Boolean).join(' · ')),
+  nobody: (h) => `${esc(t('没有可用于“{kind}”的订阅', { kind: KINDS[h.kind]?.() ?? h.kind }))}<button type="button" class="to" data-subs>${t('管理订阅')}</button>`,
+  stopped: () => t('已停止'),
+};
+// A decision of the CEO is something they said, too: what was asked stands over it. What was settled without them is only a line.
+function decisionHtml(d) {
+  if (unfolded.has(`d${d.id}`)) return pastHtml(d);
+  const chosen = answerOf(d);
+  const open = `data-open="d${d.id}" aria-expanded="false"`;
+  if (['withdrawn', 'defaulted'].includes(d.status)) return `<section class="note" data-decision="${d.id}"><button type="button" ${open}>${[d.title, chosen, SETTLED[d.status]()].filter(Boolean).map(esc).join(' · ')}</button></section>`;
+  const text = esc(d.answer?.rework ?? chosen);
+  return `<section data-decision="${d.id}">${youHtml(`<button type="button" class="you set" ${open}>${text}${filesHtml(d.answer?.files)}</button>`, [d.title, d.status === 'rework' && SETTLED.rework()].filter(Boolean).map(esc).join(' · '))}</section>`;
+}
+function entryHtml(x, latest) {
+  if (x.kind === 'decision') return decisionHtml(x.decision);
+  if (x.kind === 'reply') return saidHtml(x, x.note, latest);
+  if (x.kind === 'idea') {
+    const gone = x.status === 'closed' && !items.some((y) => y.kind === 'reply' && y.id === x.id);
+    return `<div>${youHtml(bubble(x), '', x.status === 'new' ? `<span>${t('等待处理')}</span><button type="button" class="to" data-close="${x.id}">${t('撤下')}</button>` : gone ? t('已撤下') : '')}</div>`;
+  }
+  if (x.who === 'system') return `<p class="note">${HAPPENED[x.happened?.what]?.(x.happened) ?? esc(x.text)}</p>`;
+  return x.who === 'ceo' ? `<div>${youHtml(bubble(x), x.task ? about(x.task) : '', x.waits ? t('等待处理') : '')}</div>` : saidHtml(x, x.text, latest);
+}
+// The feed as blocks, each with a key; a line where a day begins.
 function blocks() {
   const out = [];
   let day = null;
-  let work = null;
-  const lastReport = items.findLast((x) => x.kind === 'report')?.key;
+  const last = items.findLast((x) => x.kind === 'reply' || (x.kind === 'talk' && x.who === 'agent'))?.key;
   for (const x of items) {
-    if (dayOf(x.at) !== day) {
-      day = dayOf(x.at);
-      work = null;
-      out.push({ key: `day${day}`, html: `<p class="day">${dayName(x.at)}</p>` });
-    }
-    if (x.kind === 'task') {
-      if (!work) out.push((work = { key: `w${x.key}`, tasks: [] }));
-      work.tasks.push(x);
-      continue;
-    }
-    work = null;
-    out.push({ key: x.key, html: entryHtml(x, lastReport) });
+    if (dayOf(x.at) !== day) out.push({ key: `day${(day = dayOf(x.at))}`, html: `<p class="day">${dayName(x.at)}</p>` });
+    out.push({ key: x.key, html: entryHtml(x, x.key === last) });
   }
-  for (const b of out) if (b.tasks) b.html = workHtml(b);
+  if (director()?.status === 'running') out.push({ key: 'busy', html: `<p class="busy" role="status"><i></i>${t('正在处理')}<button type="button" class="to" data-stop>${t('停止')}</button></p>` });
   return out;
-}
-function entryHtml(x, lastReport) {
-  if (x.kind === 'idea') {
-    const gone = x.status === 'closed' && !items.some((y) => y.kind === 'reply' && y.id === x.id);
-    const after = x.status === 'new' ? `<p class="sent"><span>${t('已发送，等待处理')}</span><button type="button" class="to" data-close="${x.id}">${t('撤下')}</button></p>` : gone ? `<p class="sent">${t('已撤下')}</p>` : '';
-    return `<div><div class="you"><div>${esc(x.text)}${filesHtml(x.files)}</div></div>${after}</div>`;
-  }
-  if (x.kind === 'reply') {
-    const label = (IDEA[x.status] ?? (() => ''))();
-    const task = x.task ? `<button type="button" class="to" data-task="${x.task.id}">${esc(x.task.title)}</button>` : '';
-    return `<div class="me">${label || task ? `<p class="tag">${label ? `<b>${label}</b>` : ''}${task}</p>` : ''}<div class="md">${md(x.note)}</div></div>`;
-  }
-  if (x.kind === 'decision') return pastHtml(x.decision, unfolded.has(`d${x.decision.id}`));
-  // of the reports, the last one is the one that counts
-  const last = x.key === lastReport;
-  const open = last !== unfolded.has(`r${x.id}`);
-  const text = `<div class="md">${md(x.text, progressTable)}${x.question ? `<p><strong>${esc(x.question)}</strong></p>` : ''}</div>`;
-  return last ? `<div class="me">${text}</div>` : `<div class="work"><button type="button" data-open="r${x.id}" aria-expanded="${open}">${t('进度汇报')} · ${hm(x.at)}</button>${open ? `<div class="me" style="color:var(--ink)">${text}</div>` : ''}</div>`;
-}
-function workHtml(b) {
-  const n = (what) => b.tasks.filter((x) => x.what === what).length;
-  const parts = [n('created') && t('创建 {n} 个任务', { n: n('created') }), n('done') && t('完成 {n} 个任务', { n: n('done') })].filter(Boolean);
-  const open = unfolded.has(b.key);
-  return `<div class="work"><button type="button" data-open="${b.key}" aria-expanded="${open}">${parts.join(COMMA)}</button>${open ? `<ul>${b.tasks.map((x) => `<li><span>${x.what === 'done' ? t('完成') : t('创建')} · <button type="button" class="to" data-task="${x.task.id}">${esc(x.task.title)}</button>${agentById(x.owner) ? ` · ${esc(titleOf(agentById(x.owner)))}` : ''}</span><time>${hm(x.at)}</time></li>`).join('')}</ul>` : ''}</div>`;
 }
 
 // Each block keeps its element while its text stays the same, so nothing jumps or loses the focus.
 let first = true;
 function renderFeed() {
+  if (!loaded) return;
   const box = $('#feed');
   const had = new Map([...box.children].map((e) => [e.dataset.key, e]));
   const list = [...(older ? [{ key: 'older', html: `<p class="older">${t('正在读取更早的记录…')}</p>` }] : []), ...blocks()];
@@ -191,8 +193,14 @@ $('#feed').addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b) return;
   const { open, task, close } = b.dataset;
+  if (e.target.closest('a')) return; // a file inside of the answer
   if (open) fold(open);
   else if (task) Settings.show('tasks', Number(task));
+  else if ('subs' in b.dataset) Settings.show('subs');
+  else if ('stop' in b.dataset) attempt(async () => {
+    await api(inProject('/talk/stop'), {});
+    await refresh();
+  });
   else if (close && confirm(t('撤下这条消息？还没有处理，撤下后不再处理。'))) attempt(async () => {
     await api(inProject(`/ideas/${close}/close`), {});
     await loadFeed();
@@ -382,11 +390,9 @@ async function loadIndex(more = false) {
   renderIndex();
 }
 function renderIndex() {
-  const waits = find ? [] : waitingCards();
   const days = Map.groupBy(entries, (x) => dayOf(x.at));
   const line = (x) => `<button type="button" class="ix" data-go="${x.id}"><b>${esc(SETTLED[x.status] && x.status !== 'defaulted' ? SETTLED[x.status]() : x.answer || x.title)}</b><span>${esc(x.title)}</span></button>`;
-  setHtml($('#list'), (waits.length ? `<section><h3>${t('待确认')}</h3>${waits.map((d) => `<button type="button" class="ix wait" data-now="${d.id}" aria-current="${d.id === asking}"><b>${esc(d.title)}</b></button>`).join('')}</section>` : '')
-    + ([...days].map(([, list]) => `<section><h3>${dayName(list[0].at)}</h3>${list.map(line).join('')}</section>`).join('') || (waits.length ? '' : `<p class="none">${find ? t('没有匹配的决策') : t('暂无决策')}</p>`))
+  setHtml($('#list'), ([...days].map(([, list]) => `<section><h3>${dayName(list[0].at)}</h3>${list.map(line).join('')}</section>`).join('') || `<p class="none">${find ? t('没有匹配的决策') : t('暂无决策')}</p>`)
     + (moreEntries ? `<button type="button" class="ix more" data-more>${t('显示更早的决策')}</button>` : ''));
   spy();
 }
@@ -423,7 +429,7 @@ function showCard(id) {
   asking = id;
   stick = true;
   renderAsk({ typed: true });
-  renderIndex();
+  renderProgress();
   toEnd();
   ($('#ask .opt') ?? $('#ask textarea'))?.focus({ preventScroll: true });
 }
@@ -434,8 +440,7 @@ $('#list').addEventListener('click', (e) => {
   if (!b) return;
   if ('more' in b.dataset) return void attempt(() => loadIndex(true));
   if (narrow.matches) showIndex(false);
-  if (b.dataset.now) showCard(Number(b.dataset.now));
-  else attempt(() => jumpTo(Number(b.dataset.go)));
+  attempt(() => jumpTo(Number(b.dataset.go)));
 });
 $('#q').addEventListener('input', (e) => {
   clearTimeout(loadIndex.timer);
@@ -447,7 +452,7 @@ $('#q').addEventListener('input', (e) => {
 });
 function showIndex(yes) {
   $('#app').classList.toggle('wide', !yes);
-  $('#fold').textContent = yes ? t('收起决策') : t('展开决策');
+  $('#fold').textContent = yes ? t('收起进展') : t('展开进展');
   $('#fold').setAttribute('aria-expanded', yes);
 }
 $('#fold').addEventListener('click', () => {
@@ -461,9 +466,11 @@ fitIndex();
 
 // ---- the field: a message to the main agent, with pictures and files ----
 let files = [];
+let subject = null; // the task that the message is about
 function renderChips() {
-  $('#chips').hidden = !files.length;
-  $('#chips').innerHTML = chipsOf(files);
+  $('#chips').hidden = !files.length && !subject;
+  $('#chips').innerHTML = (subject ? `<button type="button" class="about" data-unabout title="${esc(subject.title)}" aria-label="${t('移除')} ${esc(briefly(subject))}">${esc(briefly(subject))}<i>×</i></button>` : '') + chipsOf(files);
+  $('#box').classList.toggle('about', Boolean(subject));
   toEnd();
 }
 async function attach(list) {
@@ -471,25 +478,37 @@ async function attach(list) {
   renderChips();
   field.focus();
 }
-async function send() {
+function writeAbout(task) {
+  subject = task;
+  renderChips();
+  field.focus();
+}
+// to the main agent now, or on the list for another time
+async function send(later = false) {
   const text = field.value.trim();
   if ((!text && !files.length) || send.busy) return field.focus();
-  send.busy = $('#send').disabled = true;
+  const buttons = [$('#send'), $('#later')];
+  send.busy = true;
+  buttons.forEach((b) => (b.disabled = true));
   try {
-    await api(inProject('/ideas'), { text, files: toSend(files) });
+    await api(inProject(later ? '/later' : '/talk'), { text, files: toSend(files), ...(!later && subject && { task_id: subject.id }) });
     field.value = '';
     stored.set(`desk-draft-${project}`, '');
     files = [];
+    subject = null;
     renderChips();
-    stick = true;
-    await loadFeed();
+    if (later) toast(t('已加入“以后再做”'));
+    else stick = true;
+    await Promise.all([refresh(), loadFeed()]);
   } catch (e) {
     toast(e.message);
   } finally {
-    send.busy = $('#send').disabled = false;
+    send.busy = false;
+    buttons.forEach((b) => (b.disabled = false));
     field.focus();
   }
 }
+$('#later').addEventListener('click', () => send(true));
 $('#say').addEventListener('submit', (e) => {
   e.preventDefault();
   send();
@@ -509,9 +528,10 @@ $('#file').addEventListener('change', (e) => {
   attach(e.target.files).then(() => (e.target.value = ''));
 });
 $('#chips').addEventListener('click', (e) => {
-  const at = e.target.closest('[data-unfile]')?.dataset.unfile;
-  if (at === undefined) return;
-  files.splice(at, 1);
+  const { unfile, unabout } = e.target.closest('button')?.dataset ?? {};
+  if (unabout !== undefined) subject = null;
+  else if (unfile !== undefined) files.splice(unfile, 1);
+  else return;
   renderChips();
   field.focus();
 });
@@ -525,6 +545,41 @@ $('#talk').addEventListener('drop', (e) => {
   e.preventDefault();
   over(false);
   if (e.dataTransfer.files.length) attach(e.dataTransfer.files);
+});
+
+// ---- below the field: this computer, the folder of the project, the branch that releases go to ----
+// The other folders open below, so that they cover nothing.
+let choosing = false;
+function renderPlace() {
+  const box = $('#place');
+  const at = here()?.place;
+  box.hidden = !at;
+  if (!at) return;
+  const branch = `${ic('branch')}<span>${esc(at.branch)}</span>`;
+  const row = (p) => `<li><button type="button" data-place="${esc(p.id)}"${p.id === project ? ' aria-current="true"' : ''}><b>${esc(p.place.name)}</b><small>${esc(p.place.shown)}</small></button></li>`;
+  setHtml(box, `<div><span lang="en">${ic('computer')}Local</span><button type="button" data-choose aria-expanded="${choosing}" title="${esc(at.shown)}">${ic('folder')}<span>${esc(at.name)}</span></button>${at.url ? `<a href="${esc(at.url)}" target="_blank" rel="noreferrer" title="${esc(at.shown)}">${branch}</a>` : `<span>${branch}</span>`}</div>${choosing ? `<ul>${projects.filter((p) => p.place).map(row).join('')}<li><button type="button" data-elsewhere>${ic('plus')}${t('选择其他文件夹')}</button></li></ul>` : ''}`);
+}
+async function choose(open) {
+  if (open === choosing || (!open && !(await slide($('#place ul'), false)))) return;
+  choosing = open;
+  renderPlace();
+  if (open) slide($('#place ul'), true);
+}
+$('#place').addEventListener('click', (e) => {
+  const { place, choose: toggle, elsewhere } = e.target.closest('button')?.dataset ?? {};
+  if (toggle !== undefined) choose(!choosing);
+  else if (place || elsewhere !== undefined) {
+    choosing = false;
+    renderPlace();
+    if (!place) startProject('folder');
+    else if (place !== project) attempt(() => openProject(place));
+  }
+});
+document.addEventListener('click', (e) => $('#place').contains(e.target) || !e.target.isConnected || choose(false));
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !choosing || e.isComposing) return;
+  choose(false);
+  $('#place [data-choose]').focus();
 });
 
 // ---- the line on top, and what keeps the team from working ----
@@ -549,6 +604,7 @@ function renderBar() {
   document.title = `${p?.waiting ? `(${p.waiting}) ` : ''}${p?.name ?? 'Cast'}`;
   field.placeholder = phone.matches ? t('发送需求或想法') : t('给 {name} 发送需求、想法、图片或文件', { name: p?.name ?? '' });
   field.setAttribute('aria-label', field.placeholder);
+  renderPlace();
   $('#all').hidden = !state;
   $('#all').textContent = state?.project.paused ? t('全部继续') : t('全部暂停');
   const lines = state ? noticeLines() : [];

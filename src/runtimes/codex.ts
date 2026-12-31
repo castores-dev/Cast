@@ -5,17 +5,19 @@ import { createInterface } from 'node:readline';
 import { spawn, spawnSync } from 'cross-spawn';
 import type { RateLimitInfo } from '../quota.ts';
 import { specOf } from './catalog.ts';
-import { agentEnv, runCli } from './env.ts';
+import { agentEnv, runCli, TOOL_CALL_MS } from './env.ts';
 import { commitPaths, historyOf } from './history.ts';
 import type { Account, ProbeResult, RunOutcome, RunRequest, Runtime } from './types.ts';
 
-// Drives the OpenAI Codex CLI headless (`codex exec --json`) on the user's ChatGPT login.
-// Used for one-shot workers and reviewers, so no session resume.
+// Drives the OpenAI Codex CLI headless (`codex exec --json`) on the user's ChatGPT login: one-shot workers and
+// reviewers, and the agents of the team, whose session goes on over many runs (`codex exec resume`).
 // Flags and event shapes checked against codex-cli 0.180.0 (thread.started / turn.started /
 // item.completed / turn.completed / error / turn.failed). The events carry no usage windows:
 // those come from its app server (readCodexLimits).
 
 const LIMIT_TEXT = /usage limit|rate limit|too many requests|quota|429/i;
+const SESSION_ID = /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i;
+const TOKEN_VAR = 'CASTORES_TOKEN'; // carries the agent's token: a command line can be read by everybody on the machine
 
 // The answer to `account/rateLimits/read`. How many windows there are and how long they run depends
 // on the plan (Free, 2026-12-29: a single one of 30 days), so the length decides where a window goes:
@@ -120,35 +122,59 @@ export class CodexRuntime implements Runtime {
     this.signIn = signIn;
   }
 
-  // One-shot and isolated: no saved session, none of the user's own config or connected apps (login
-  // still comes from CODEX_HOME), no nested subagents; the final message can be held to a JSON schema.
-  private args(cwd: string, permissions: string[], model: string | null, effort: string | null, outputSchema?: string, online = false): string[] {
-    const args = ['exec', '--json', '--ephemeral', '--ignore-user-config', '--no-subagents', '--skip-git-repo-check', '-C', cwd];
+  // Isolated: none of the user's own config, MCP servers or connected apps (login still comes from CODEX_HOME), no
+  // nested subagents; the final message can be held to a JSON schema. Only an agent of the team, which has a token,
+  // gets a saved session and the coordinator's tools.
+  private args(req: Pick<RunRequest, 'cwd' | 'model' | 'effort'> & Partial<RunRequest>, permissions: string[]): string[] {
+    const { model, effort, sessionId } = req;
+    const online = req.kind === 'search';
+    const args = ['exec'];
+    if (req.images?.length) args.push('-i', ...req.images); // takes all that follows up to the next flag, so never last
+    args.push('--json');
+    if (!req.token) args.push('--ephemeral');
+    args.push('--ignore-user-config');
+    if (!sessionId) args.push('--no-subagents'); // a session keeps it, and codex refuses to be told again
+    args.push('--skip-git-repo-check', '-C', req.cwd);
     for (const f of ['apps', 'browser_use', 'computer_use']) args.push('--disable', f);
     args.push('--web-search', online ? 'live' : 'disabled'); // done by the vendor: the commands of a run stay without a network
     if (online) args.push('--disable', 'shell_tool'); // whoever reads web pages runs nothing
     args.push('-c', 'project_doc_fallback_filenames=["CLAUDE.md"]'); // the project's rules, which Claude Code loads by itself
     args.push(...permissions); // not together with --sandbox, which would win over them
     args.push('-c', 'approval_policy="never"'); // nobody is there to approve: never ask
+    if (req.token) {
+      const coord = `url=${JSON.stringify(req.toolsUrl)},bearer_token_env_var="${TOKEN_VAR}",default_tools_approval_mode="approve",tool_timeout_sec=${TOOL_CALL_MS / 1000},required=true`;
+      args.push('-c', `mcp_servers.coord={${coord}}`);
+      args.push('-c', `shell_environment_policy.filters={"${TOKEN_VAR}"="exclude"}`); // the commands of a run do without it
+      if (req.autocompactTokens) args.push('-c', `model_auto_compact_token_limit=${req.autocompactTokens}`);
+    }
     if (model) args.push('-m', model);
     if (effort) args.push('--effort', effort);
-    if (outputSchema) args.push('--output-schema', outputSchema);
+    if (req.outputSchemaPath) args.push('--output-schema', req.outputSchemaPath);
+    if (sessionId) args.push('resume', sessionId); // takes the flags before it, too
     args.push('-'); // prompt from stdin
     return args;
   }
 
   async run(req: RunRequest): Promise<RunOutcome> {
-    // codex has no "append to system prompt": role instructions lead the prompt
-    const prompt = `${readFileSync(req.roleFile, 'utf8')}\n\n---\n\n${req.prompt}`;
+    // An id of another shape is another vendor's. Codex would take it for a name and begin a session without the role.
+    if (req.sessionId && !SESSION_ID.test(req.sessionId)) return { sessionId: null, resultText: null, isError: true, error: `not a codex session: ${req.sessionId}`, sessionLost: true };
+    // Codex has no "append to system prompt": role instructions lead the prompt. In a session they lead the first one
+    // only and stay in its history; a changed role starts a new session (scheduler). Compacting keeps the latest
+    // prompts, about 20,000 tokens of them, and a summary of the rest, so in a long session the role can get lost.
+    // That is why contextTokens is the largest context of the run, not the last: one that was compacted counts as
+    // full, and the scheduler starts a new session after it.
+    const prompt = req.sessionId ? req.prompt : `${readFileSync(req.roleFile, 'utf8')}\n\n---\n\n${req.prompt}`;
     const write = req.permissionMode === 'acceptEdits';
     const history = await historyOf(req.cwd);
     const readable = [...TOOLS.filter((d) => existsSync(d)), ...(history ? [history.common] : []), ...(req.addDirs ?? [])];
+    if (req.token && !write) readable.push(':slash_tmp'); // ':minimal' lets a run write there
     const commits = write && COMMITS && history ? commitPaths(history) : { write: [], keep: [] };
     const permissions = codexPermissions(write, req.deniedPaths ?? DENIED, readable, commits.write, commits.keep);
     const log = createWriteStream(req.logPath, { flags: 'a' });
-    const child = spawn(this.bin, this.args(req.cwd, permissions, req.model, req.effort, req.outputSchemaPath, req.kind === 'search'), {
+    const child = spawn(this.bin, this.args(req, permissions), {
       cwd: req.cwd,
-      env: { ...agentEnv({ ...req.env, ...this.signIn }), GIT_CONFIG_GLOBAL: '/dev/null' }, // git gives up on a config it may not read
+      // git gives up on a config it may not read
+      env: { ...agentEnv({ ...req.env, ...this.signIn, ...(req.token && { [TOKEN_VAR]: req.token }) }), GIT_CONFIG_GLOBAL: '/dev/null' },
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     });
@@ -159,9 +185,11 @@ export class CodexRuntime implements Runtime {
       else child.kill('SIGTERM');
     };
     req.signal.addEventListener('abort', kill, { once: true });
+    if (req.signal.aborted) kill(); // while it was being prepared
 
-    const out: RunOutcome = { sessionId: null, resultText: null, isError: false };
+    const out: RunOutcome = { sessionId: req.sessionId, resultText: null, isError: false };
     let stderr = '';
+    let completed = false;
     child.stderr!.on('data', (d) => {
       stderr += d;
       log.write(JSON.stringify({ type: 'stderr', text: String(d) }) + '\n');
@@ -180,6 +208,9 @@ export class CodexRuntime implements Runtime {
       if (r.usage) {
         out.inputTokens = (out.inputTokens ?? 0) + (r.usage.input ?? 0);
         out.outputTokens = (out.outputTokens ?? 0) + (r.usage.output ?? 0);
+        completed = true;
+        // A broken connection counts as an error until codex has it back; an agent that finished must not do it all again.
+        if (req.token) Object.assign(out, { isError: false, error: undefined });
       }
       if (r.error) {
         out.isError = true;
@@ -200,12 +231,14 @@ export class CodexRuntime implements Runtime {
       child.on('close', (code) => {
         if (req.signal.aborted) Object.assign(out, { isError: true, error: 'killed (timeout or pause)' });
         else if (code !== 0 && !out.isError) Object.assign(out, { isError: true, error: `exit ${code}: ${stderr.slice(-1500)}` });
-        if (out.isError) out.limited = LIMIT_TEXT.test(`${out.error ?? ''}\n${stderr}`);
+        if (out.isError && req.sessionId && /no rollout found/i.test(stderr)) out.sessionLost = true;
+        else if (out.isError) out.limited = LIMIT_TEXT.test(`${out.error ?? ''}\n${stderr}`);
         finish(out);
       });
     });
     await ended;
     if (req.kind === 'image' && out.sessionId) out.pictures = this.pictures(out.sessionId);
+    if (req.token && completed && out.sessionId) Object.assign(out, this.usage(out.sessionId, Boolean(req.sessionId)));
     const limits = await readCodexLimits(this.bin, this.signIn);
     if (limits) req.onRateLimit?.(limits);
     if (out.isError && limits?.status === 'rejected') out.limited = true;
@@ -213,9 +246,31 @@ export class CodexRuntime implements Runtime {
     return out;
   }
 
+  private home(...path: string[]): string {
+    return join(this.signIn[specOf('codex').homeVar] ?? process.env.CODEX_HOME ?? join(homedir(), '.codex'), ...path);
+  }
+
+  // What the run used, from codex's own record of the session: the events count from the start of the session, and
+  // say nothing of the size of the context. Without a record a resumed run has no numbers, rather than wrong ones.
+  private usage(session: string, resumed: boolean): Pick<RunOutcome, 'inputTokens' | 'outputTokens' | 'contextTokens'> {
+    const none = resumed ? { inputTokens: undefined, outputTokens: undefined } : {};
+    try {
+      const dir = this.home('sessions');
+      const file = readdirSync(dir, { recursive: true, encoding: 'utf8' }).find((f) => f.endsWith(`-${session}.jsonl`));
+      const lines = file ? readFileSync(join(dir, file), 'utf8').split('\n').filter((l) => l.includes('"token_usage_record"')) : [];
+      const calls = lines.map((l) => JSON.parse(l)).filter((r) => r.type === 'token_usage_record').map((r) => r.payload);
+      const turn = calls.at(-1)?.turn_token_usage;
+      if (!turn) return none;
+      const sizes = calls.filter((c) => c.turn_id === calls.at(-1).turn_id).map((c) => c.usage.total_tokens);
+      return { inputTokens: turn.input_tokens, outputTokens: turn.output_tokens, contextTokens: Math.max(...sizes) };
+    } catch {
+      return none; // no record, or one of another shape
+    }
+  }
+
   // What the run has drawn. Codex keeps it in its own directory, by the id of the run, out of the run's reach.
   private pictures(thread: string): string[] {
-    const dir = join(this.signIn[specOf('codex').homeVar] ?? process.env.CODEX_HOME ?? join(homedir(), '.codex'), 'generated_images', thread);
+    const dir = this.home('generated_images', thread);
     if (!/^[\w-]+$/.test(thread) || !existsSync(dir)) return [];
     const at = (f: string) => statSync(f).mtimeMs;
     return readdirSync(dir).filter((f) => /\.(png|jpe?g|webp)$/i.test(f)).map((f) => join(dir, f)).sort((a, b) => at(a) - at(b));
@@ -225,7 +280,7 @@ export class CodexRuntime implements Runtime {
     const [login, [limits, offers]] = await Promise.all([runCli(this.bin, ['login', 'status'], this.signIn), askCodex(this.bin, this.signIn, [LIMITS, CAPABILITIES])]);
     const info = parseCodexRateLimits(limits);
     const can = { code: COMMITS, review: true, research: true, search: offers?.webSearch, image: offers?.imageGeneration };
-    return { installed: login.installed, loggedIn: login.ok, plan: (info?.raw as any)?.plan ?? null, info: info ?? undefined, can };
+    return { installed: login.installed, loggedIn: login.ok, plan: (info?.raw as any)?.plan ?? null, info: info ?? undefined, can, standing: true, sees: true };
   }
 
   async probe(): Promise<ProbeResult> {
@@ -233,7 +288,7 @@ export class CodexRuntime implements Runtime {
     if (info?.status === 'rejected') return { ok: false, error: 'usage limit reached', info, resetAt: info.resetsAt ?? null };
     const model = specOf('codex').probeModel || null;
     return new Promise((resolve) => {
-      const child = spawn(this.bin, this.args(tmpdir(), codexPermissions(false, DENIED, []), model, null), { env: agentEnv(this.signIn), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+      const child = spawn(this.bin, this.args({ cwd: tmpdir(), model, effort: null }, codexPermissions(false, DENIED, [])), { env: agentEnv(this.signIn), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
       child.stdin!.end('Reply with the single word ok.');
       let message = '';
       let error = '';

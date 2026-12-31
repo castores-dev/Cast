@@ -1,8 +1,11 @@
 import type { ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
 import { copyFileSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { spawn } from 'cross-spawn';
 import { agentEnv } from './env.ts';
 import { historyOf } from './history.ts';
@@ -11,7 +14,8 @@ import { KEYCHAINS, SANDBOX_EXEC, seatbelt } from './seatbelt.ts';
 import type { Account, ProbeResult, RunOutcome, RunRequest, Runtime } from './types.ts';
 
 // Drives any command line tool that speaks the Agent Client Protocol (https://agentclientprotocol.com, version 1):
-// JSON-RPC, a message per line, over the standard input and output of the tool. One call = one one-shot agent.
+// JSON-RPC, a message per line, over the standard input and output of the tool. One call = one one-shot agent, or
+// one run of a standing one, whose session the tool keeps in its home directory until the next run.
 //
 // The protocol lets an agent ask before it does something, but does not make it: what a run may touch is up to
 // the tool. So the whole tool runs inside a fence of ours (seatbelt.ts), which only macOS has. Elsewhere none is
@@ -25,16 +29,46 @@ const LIMITED = /usage.?limit|rate.?limit|too many requests|quota|out of credits
 // What the user's shell may hold for other programs. An API key would also win over the subscription and be billed by use.
 const NOT_FOR_IT = /(_KEY|_TOKEN|_SECRET|_PASSWORD|_CREDENTIALS)$|^XDG_/;
 const START_MS = 30_000;
+const LOAD_MS = 120_000; // a long session is told again from its beginning
+const LEAVE_MS = 3000;
+const NO_SESSION = [-32002, -32602]; // "not found", and "invalid params", of which the session is the only one that can have gone bad
+const NO_SESSION_TEXT = /(session|conversation)\b.{0,80}(not found|not exist|unknown)|(no|unknown|invalid) (session|conversation)/i;
+const IMAGES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif' };
+const TEAM = 'team'; // next to the protocol's kinds of calls: one of the coordinator's tools
 
-type May = { write: boolean; online: boolean; commands: boolean };
+type May = { write: boolean; online: boolean; commands: boolean; standing?: boolean };
 type Update = { sessionUpdate: string; [k: string]: any };
 
 // The answer to "may I?". The fence holds whatever is said here; this keeps a run from wasting steps on what it
-// cannot do, and is what keeps it off the web, where the tool itself has to be let through to its vendor.
+// cannot do, and is what keeps it off the web, where the tool itself has to be let through to its vendor. A call that
+// says nothing about itself may go there, too: a standing agent, which reads the whole project, is refused those.
 export function answerTo(kind: string, options: { optionId: string; kind: string }[], may: May): object {
-  const no = (['edit', 'delete', 'move'].includes(kind) && !may.write) || (kind === 'fetch' && !may.online) || (kind === 'execute' && !may.commands);
+  const no = (['edit', 'delete', 'move'].includes(kind) && !may.write) || (kind === 'fetch' && !may.online) || (kind === 'execute' && !may.commands) || (kind === 'other' && may.standing);
   const pick = (no ? ['reject_once', 'reject_always'] : ['allow_once', 'allow_always']).map((k) => options.find((o) => o.kind === k)).find(Boolean);
   return { outcome: pick ? { outcome: 'selected', optionId: pick.optionId } : { outcome: 'cancelled' } };
+}
+
+// Which of the coordinator's tools a call is for, if any. The protocol has a field for the name of a tool, but few fill
+// it in. The others name it in the title, each in its own way: mcp__coord__x, coord_x, coord-x, @coord/x, "Tool: coord/x",
+// "x (coord MCP Server)", or x alone, some with an argument after it. A title can hold words of the model's as well: it
+// counts only where the call is not said to be of some other kind, and only with the name of a tool the server really has.
+export function teamTool(call: any, tools: ReadonlySet<string>): string | null {
+  const text = call?.name ?? ((call?.kind ?? 'other') === 'other' ? call?.title : null);
+  const [, tool] = /^@?(?:(?:tool|mcp|coord)(?:_+|\W+))*(\w+)(?: \(coord MCP Server\))?(?:: |$)/i.exec(String(text ?? '')) ?? [];
+  return tool && tools.has(tool) ? tool : null;
+}
+
+type Team = { url: string; token: string };
+async function toolsOf({ url, token }: Team): Promise<Set<string>> {
+  const client = new Client({ name: 'castores', version: '0' });
+  try {
+    await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }), { timeout: START_MS });
+    return new Set((await client.listTools(undefined, { timeout: START_MS })).tools.map((t) => t.name));
+  } catch (e: any) {
+    throw new Error(`the coordinator's tools do not answer: ${e?.message ?? e}`);
+  } finally {
+    await client.close();
+  }
 }
 
 export class AcpError extends Error {
@@ -44,6 +78,7 @@ export class AcpError extends Error {
     this.code = code;
   }
 }
+class SessionLost extends Error {}
 
 // The two ends of one conversation with a tool.
 class Line {
@@ -94,17 +129,32 @@ class Line {
 }
 
 // What the fence means for the work, so that no step is wasted on finding out.
-const ABOUT = ({ write, online, commands }: May) =>
+const ABOUT = ({ write, online, commands, standing }: May) =>
   [
     'You work in a sandbox. Nothing outside the workspace can be read; temporary files go to $TMPDIR.',
     write ? 'You can commit to the branch that is checked out, and to no other.' : 'The workspace is read-only.',
     online ? 'You may search and read the web, and do nothing else.' : 'You have no network, local servers included, and must not use web tools.',
     commands ? '' : 'You cannot run commands.',
-    'Nobody can answer questions: decide yourself and say so in the result.',
+    standing
+      ? 'What you do reach are the tools of the MCP server "coord". Nobody can answer you in here: ask and report through them.'
+      : 'Nobody can answer questions: decide yourself and say so in the result.',
   ].filter(Boolean).join(' ');
 
-type Job = { cwd: string | null; may: May; signal: AbortSignal; env?: Record<string, string>; addDirs?: string[]; denied?: string[]; log?: (o: object) => void; pictures?: string };
-type Talk = { line: Line; session: any; heard: Heard; scratch: string };
+type Job = {
+  cwd: string | null; may: May; signal: AbortSignal; env?: Record<string, string>; addDirs?: string[]; denied?: string[]; log?: (o: object) => void; pictures?: string;
+  team?: Team; // where a standing agent has the coordinator's tools
+  resume?: string | null; // its session
+  images?: string[];
+};
+// What the tool says of itself in its first answer. `again`: how it goes on with a session, best without telling it all again.
+type Can = { again: 'session/resume' | 'session/load' | null; http: boolean; sees: boolean };
+type Talk = { line: Line; can: Can; cwd: string; session?: any; heard: Heard; scratch: string };
+
+const canOf = ({ agentCapabilities: a }: any): Can => ({
+  again: a?.sessionCapabilities?.resume ? 'session/resume' : a?.loadSession ? 'session/load' : null,
+  http: Boolean(a?.mcpCapabilities?.http),
+  sees: Boolean(a?.promptCapabilities?.image),
+});
 
 // What came in during a turn, put together.
 class Heard {
@@ -117,10 +167,24 @@ class Heard {
   online = false; // it has looked something up
   strayed = false; // … although it may not
   used = 0; // the largest context it reported
-  cost: number | undefined;
+  tools: ReadonlySet<string> = new Set(); // the coordinator's
+  private total: number | undefined; // what the session has cost
+  private before: number | undefined = 0; // … up to this run
+  private earlier = false; // it is telling of earlier runs
 
   constructor(job: Job) {
     this.job = job;
+  }
+  // From here to begin() everything belongs to the runs before this one.
+  recall(): void {
+    [this.earlier, this.before] = [true, undefined];
+  }
+  begin(): void {
+    this.earlier = false;
+  }
+  get cost(): number | undefined {
+    if (this.total === undefined || this.before === undefined) return undefined;
+    return this.total < this.before ? this.total : this.total - this.before; // some count anew with every start
   }
   // chunks of a message are logged as one
   flush(): void {
@@ -147,11 +211,18 @@ class Heard {
     for (const f of files) this.keep(extname(f.name).toLowerCase(), (file) => copyFileSync(join(dir, f.name), file));
   }
   kindOf(call: any): string {
-    const kind = call?.kind ?? this.kinds.get(call?.toolCallId) ?? 'other';
+    const known = this.kinds.get(call?.toolCallId);
+    if (known === TEAM || teamTool(call, this.tools)) return TEAM;
+    // some ask with less than they have said of the call before
+    const kind = (this.job.team && call?.kind === 'other' ? known : undefined) ?? call?.kind ?? known ?? 'other';
     // a tool that is not said to go online, but is given an address
     return kind === 'other' && /^https?:/.test(String(call?.rawInput?.url ?? '')) ? 'fetch' : kind;
   }
   take(u: Update): void {
+    if (this.earlier) {
+      if (u.sessionUpdate === 'usage_update' && u.cost?.currency === 'USD') this.before = u.cost.amount;
+      return;
+    }
     if (u.sessionUpdate === 'agent_message_chunk') {
       if (u.messageId && this.message && u.messageId !== this.message) this.flush();
       this.message = u.messageId ?? this.message;
@@ -163,7 +234,7 @@ class Heard {
     this.flush();
     if (u.sessionUpdate === 'usage_update') {
       this.used = Math.max(this.used, u.used ?? 0);
-      if (u.cost?.currency === 'USD') this.cost = u.cost.amount;
+      if (u.cost?.currency === 'USD') this.total = u.cost.amount;
       return;
     }
     if (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') {
@@ -176,7 +247,8 @@ class Heard {
       }
       for (const c of u.content ?? []) this.picture(c.content);
       const { content: _c, rawOutput: _o, ...short } = u; // what a tool returned can be megabytes
-      this.job.log?.({ type: 'acp', ...short, kind });
+      const tool = teamTool(u, this.tools);
+      this.job.log?.({ type: 'acp', ...short, ...(tool && { title: tool }), kind });
       return;
     }
     if (u.sessionUpdate === 'plan') this.job.log?.({ type: 'acp', ...u });
@@ -192,7 +264,7 @@ export class AcpRuntime implements Runtime {
     this.home = home;
   }
 
-  // Starts the tool in its fence, opens a session, and leaves nothing behind but the account's home directory.
+  // Starts the tool in its fence, and leaves nothing behind but the account's home directory.
   private async open<T>(job: Job, what: (t: Talk) => Promise<T>): Promise<T> {
     if (process.platform !== 'darwin') throw new Error(ONLY_MAC);
     // two directories: what a run may write to, and the program it runs on, which it may not
@@ -213,17 +285,19 @@ export class AcpRuntime implements Runtime {
       const fence = seatbelt({
         bin: program.bin, pack: program.pack, cwd, write: job.may.write, git: job.cwd ? await historyOf(cwd) : null, scratch,
         own: { read: [this.home, ...KEYCHAINS], write: [this.home] },
-        readable: [...program.readable, ...(job.addDirs ?? [])], denied: job.denied ?? DENIED,
+        readable: [...program.readable, ...(job.addDirs ?? [])], denied: job.denied ?? DENIED, port: job.team ? Number(new URL(job.team.url).port) : null,
       });
       const clean = Object.fromEntries(Object.entries(agentEnv()).filter(([k]) => !NOT_FOR_IT.test(k)));
       // git and npm give up on a config they may not read
-      const env = { ...clean, ...job.env, HOME: this.home, TMPDIR: scratch, GIT_CONFIG_GLOBAL: '/dev/null', NPM_CONFIG_USERCONFIG: '/dev/null', npm_config_cache: join(scratch, 'npm') };
+      const env: NodeJS.ProcessEnv = { ...clean, ...job.env, HOME: this.home, TMPDIR: scratch, GIT_CONFIG_GLOBAL: '/dev/null', NPM_CONFIG_USERCONFIG: '/dev/null', npm_config_cache: join(scratch, 'npm') };
+      // the coordinator's tools, and the token for them, are not for a proxy
+      if (job.team) env.NO_PROXY = env.no_proxy = [env.NO_PROXY ?? env.no_proxy, new URL(job.team.url).hostname].filter(Boolean).join(',');
       child = spawn(SANDBOX_EXEC, ['-p', fence, program.bin, ...program.args, ...this.command.slice(1)], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
       const heard = new Heard(job);
       const line: Line = new Line(child, {
         update: (u) => {
           heard.take(u);
-          if (heard.strayed && talk) line.tell('session/cancel', { sessionId: talk.session.sessionId });
+          if (heard.strayed && talk?.session) line.tell('session/cancel', { sessionId: talk.session.sessionId });
         },
         permission: (p) => {
           const kind = heard.kindOf(p.toolCall);
@@ -241,11 +315,15 @@ export class AcpRuntime implements Runtime {
       if (job.signal.aborted) throw new Error('killed');
       const hello = await line.ask('initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'castores', title: 'Cast', version: '0' } }, START_MS);
       if (hello.protocolVersion !== 1) throw new Error(`${this.command[0]} speaks version ${hello.protocolVersion} of the protocol, not 1`);
-      const session = await line.ask('session/new', { cwd, mcpServers: [] }, START_MS);
-      talk = { line, session, heard, scratch };
+      talk = { line, can: canOf(hello), cwd, heard, scratch };
       return await what(talk);
     } finally {
       job.signal.removeEventListener('abort', kill);
+      if (job.team && child?.pid && child.exitCode === null && child.signalCode === null) {
+        // it may still be writing down the session
+        child.stdin!.end();
+        await once(child, 'exit', { signal: AbortSignal.timeout(LEAVE_MS) }).catch(() => undefined);
+      }
       if (child?.pid) kill();
       for (const dir of [scratch, own]) {
         try {
@@ -257,6 +335,24 @@ export class AcpRuntime implements Runtime {
     }
   }
 
+  private async enter(talk: Talk, { team, resume }: Job): Promise<void> {
+    const { line, can, cwd, heard } = talk;
+    if (team) {
+      if (!can.http || !can.again) throw new Error(`${this.command[0]} cannot carry an agent of the team: it ${can.http ? 'does not go on with a session' : 'takes no tools over HTTP'}`);
+      heard.tools = await toolsOf(team);
+    }
+    const mcpServers = team ? [{ type: 'http', name: 'coord', url: team.url, headers: [{ name: 'Authorization', value: `Bearer ${team.token}` }] }] : [];
+    if (!resume) {
+      talk.session = await line.ask('session/new', { cwd, mcpServers }, START_MS);
+      return;
+    }
+    heard.recall();
+    const loaded = await line.ask(can.again!, { sessionId: resume, cwd, mcpServers }, LOAD_MS).catch((e) => {
+      throw e instanceof AcpError && (NO_SESSION.includes(e.code) || NO_SESSION_TEXT.test(e.message)) ? new SessionLost(e.message) : e;
+    });
+    talk.session = { ...loaded, sessionId: resume };
+  }
+
   // The model and the effort are choices the tool offers by its own names, if it offers any.
   private async choose({ line, session }: Talk, category: string, value: string | null | undefined): Promise<void> {
     const option = value && session.configOptions?.find((o: any) => o.category === category && o.type === 'select');
@@ -265,13 +361,18 @@ export class AcpRuntime implements Runtime {
   }
 
   private async turn(job: Job, prompt: string, model?: string | null, effort?: string | null): Promise<RunOutcome> {
-    const out: RunOutcome = { sessionId: null, resultText: null, isError: false };
+    const out: RunOutcome = { sessionId: job.resume ?? null, resultText: null, isError: false };
     try {
       await this.open(job, async (talk) => {
+        await this.enter(talk, job);
+        if (job.team) out.sessionId = talk.session.sessionId;
         await this.choose(talk, 'model', model);
         await this.choose(talk, 'thought_level', effort);
-        const { heard, line, session, scratch } = talk;
-        const { stopReason } = await line.ask('session/prompt', { sessionId: session.sessionId, prompt: [{ type: 'text', text: prompt }] }).finally(() => heard.flush());
+        const { heard, line, can, session, scratch } = talk;
+        const images = (can.sees ? (job.images ?? []) : []).filter((f) => IMAGES[extname(f).toLowerCase()] && existsSync(f));
+        const blocks = images.map((f) => ({ type: 'image', mimeType: IMAGES[extname(f).toLowerCase()], data: readFileSync(f, 'base64') }));
+        heard.begin();
+        const { stopReason } = await line.ask('session/prompt', { sessionId: session.sessionId, prompt: [{ type: 'text', text: prompt }, ...blocks] }).finally(() => heard.flush());
         heard.collect(scratch);
         Object.assign(out, { resultText: heard.final || null, pictures: heard.pictures, contextTokens: heard.used || undefined, costUsd: heard.cost });
         if (heard.strayed) Object.assign(out, { isError: true, error: 'stopped: it went online in a task that may not' });
@@ -281,7 +382,8 @@ export class AcpRuntime implements Runtime {
       });
     } catch (e: any) {
       Object.assign(out, { isError: true, error: String(e?.message ?? e), signedOut: e instanceof AcpError && e.code === SIGNED_OUT });
-      out.limited = !out.signedOut && LIMITED.test(out.error!);
+      if (e instanceof SessionLost) out.sessionLost = true;
+      out.limited = !out.signedOut && !out.sessionLost && LIMITED.test(out.error!);
     }
     if (job.signal.aborted) Object.assign(out, { isError: true, error: 'killed (timeout or pause)', limited: false, signedOut: false });
     return out;
@@ -290,12 +392,15 @@ export class AcpRuntime implements Runtime {
   async run(req: RunRequest): Promise<RunOutcome> {
     const log = createWriteStream(req.logPath, { flags: 'a' });
     const online = req.kind === 'search';
-    const may = { write: req.permissionMode === 'acceptEdits' && !online, online, commands: !online };
-    // no "append to system prompt": the project's rules and the role instructions lead the prompt
+    const team = req.token && req.toolsUrl ? { url: req.toolsUrl, token: req.token } : undefined;
+    const resume = team && req.sessionId;
+    const may = { write: req.permissionMode === 'acceptEdits' && !online, online, commands: !online, standing: Boolean(team) };
+    // no "append to system prompt": the project's rules and the role instructions lead the first prompt of a session
     const rules = ['AGENTS.md', 'CLAUDE.md'].map((f) => join(req.cwd, f)).find(existsSync);
-    const prompt = [rules && readFileSync(rules, 'utf8').trim(), ABOUT(may), readFileSync(req.roleFile, 'utf8'), req.prompt].filter(Boolean).join('\n\n---\n\n');
+    const lead = resume ? [] : [rules && readFileSync(rules, 'utf8').trim(), ABOUT(may), readFileSync(req.roleFile, 'utf8')];
+    const prompt = [...lead, req.prompt].filter(Boolean).join('\n\n---\n\n');
     const out = await this.turn(
-      { cwd: req.cwd, may, signal: req.signal, env: req.env, addDirs: req.addDirs, denied: req.deniedPaths, log: (o) => log.write(JSON.stringify(o) + '\n'), pictures: `${req.logPath}.pictures` },
+      { cwd: req.cwd, may, team, resume, images: req.images, signal: req.signal, env: req.env, addDirs: req.addDirs, denied: req.deniedPaths, log: (o) => log.write(JSON.stringify(o) + '\n'), pictures: `${req.logPath}.pictures` },
       prompt, req.model, req.effort,
     );
     if (out.error) log.write(JSON.stringify({ type: 'error', message: out.error }) + '\n');
@@ -306,13 +411,18 @@ export class AcpRuntime implements Runtime {
   // Opening a session calls no model: a tool that nobody is signed in to refuses it.
   async account(): Promise<Account> {
     if (!which(this.command[0])) return { installed: false, loggedIn: false, plan: null };
+    let said: Pick<Account, 'standing' | 'sees'> = {}; // it says so before it looks who is signed in
     try {
-      await this.open({ cwd: null, may: { write: false, online: false, commands: false }, signal: AbortSignal.timeout(2 * START_MS) }, async () => undefined);
-      return { installed: true, loggedIn: true, plan: null };
+      const job = { cwd: null, may: { write: false, online: false, commands: false }, signal: AbortSignal.timeout(2 * START_MS) };
+      await this.open(job, async (talk) => {
+        said = { standing: talk.can.http && talk.can.again !== null, sees: talk.can.sees };
+        await this.enter(talk, job);
+      });
+      return { installed: true, loggedIn: true, plan: null, ...said };
     } catch (e: any) {
       if (e instanceof NoProgram && !e.installed) return { installed: false, loggedIn: false, plan: null };
       const signedOut = e instanceof AcpError && e.code === SIGNED_OUT;
-      return { installed: true, loggedIn: false, plan: null, ...(signedOut ? {} : { trouble: String(e?.message ?? e).slice(0, 300) }) };
+      return { installed: true, loggedIn: false, plan: null, ...said, ...(signedOut ? {} : { trouble: String(e?.message ?? e).slice(0, 300) }) };
     }
   }
 

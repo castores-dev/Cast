@@ -54,7 +54,7 @@ const EN = {
   '把想法变成任务': 'Turns ideas into tasks', '派活和协调': 'Hands out work and coordinates', '审阅成果': 'Reviews results', '整理要你决定的事': 'Prepares what you need to decide', '写汇报': 'Writes the report',
   '维护团队的共同记忆，不写代码，也不派活。': 'Keeps the team’s shared memory. Writes no code and hands out no work.',
   '审阅大家提交的经验': 'Reviews what the others submit', '合并重复、压缩篇幅': 'Merges duplicates and keeps it short', '把你的决定整理成规则': 'Turns your decisions into rules', '归档过时的内容': 'Archives what is out of date',
-  '运行设置': 'Run settings', '模型': 'Model', '思考强度': 'Effort', '默认': 'Default', '自己填…': 'Type another…', '模型名': 'Model name', '默认模型': 'default model', '强度 {effort}': 'effort {effort}',
+  '运行设置': 'Run settings', '模型': 'Model', '思考强度': 'Effort', '默认': 'Default', '自己填…': 'Type another…', '模型名': 'Model name', '自动选订阅': 'first subscription', '默认模型': 'default model', '强度 {effort}': 'effort {effort}',
   '保存': 'Save', '取消': 'Cancel', '唤醒一次': 'Wake once',
   '保存后从下一轮运行开始生效（写回 {file}）。': 'Takes effect from the next turn (written to {file}).',
   '已保存，下一轮生效': 'Saved, takes effect next turn',
@@ -183,12 +183,13 @@ const EN = {
 // what the coordinator itself answers when something cannot be done
 const EN_SERVER = {
   '组织刚刚在别处改过，请重新打开再改': 'The team has just been changed somewhere else. Open this again and redo it', '先选好离开的人没做完的事交给谁': 'Choose who takes over from the people who leave',
-  '至少要留一个干活的人：总监自己不写代码': 'Keep at least one person who does the work: the director writes no code', '每个人都要有职位名称': 'Everybody needs a title', '每个人都要有代号': 'Everybody needs a short name',
+  '每个人都要有职位名称': 'Everybody needs a title', '每个人都要有代号': 'Everybody needs a short name',
   '代号 {name} 不能用：要以小写英文字母开头，只用小写字母、数字和短横线，最多 24 个': 'The short name {name} does not work: it starts with a lowercase letter and has lowercase letters, digits and hyphens only, 24 at most',
   '有两个人都叫 {name}：名字不能重复': 'Two people are called {name}', '{name} 是系统保留的名字，请换一个': '{name} is a reserved name, please choose another', '{name} 的上级写成了自己': '{name} reports to itself', '{name} 的上级 {boss} 不存在': '{name} reports to {boss}, who is not there',
   '{name} 的上级绕成了一圈（{way}），到不了总监': 'The superiors of {name} go round in a circle ({way}) and never reach the director', '{name} 在第 {n} 层：最多 {max} 层，总监算第 1 层': '{name} is on level {n}: {max} at most, the director being the first',
   '{name} 负责的 {files} 不在上级 {boss} 的范围里': '{name} looks after {files}, which {boss} above does not', '有一段文字超过了 {n} 个字': 'One of the texts has more than {n} characters', '一栏最多写 60 行': '60 lines at most in one field', '最多 40 个人': '40 people at most',
   '当前是用 node src/main.ts 直接启动的，没有守护进程可以把它拉起来。请用 npm start 启动。': 'It was started directly with node src/main.ts, so nothing would bring it back up. Start it with npm start.',
+  '还没有写内容': 'Write something first', '没有这个任务': 'There is no such task', '这个任务已经结束了': 'This task is over already', '它已经结束了': 'It is over already', '清单里已经没有这一条': 'It is no longer on the list', '请选一个订阅': 'Choose a subscription',
   '想法不能为空': 'Write something first', '指示不能为空': 'Write something first', '这个项目还没有档案员': 'This project has no archivist yet', '没有这张待你决定的卡': 'There is no such open card', '这张卡已经被处理过了': 'This card has already been handled',
   '描述最多 {n} 个字': 'At most {n} characters', '现在没有能画画的模型': 'No model can draw right now', 'Claude 额度不够了，或者在设置里停用了': 'Claude is out of quota, or switched off in Settings',
   '上一张还没画完，稍等一下': 'The last one is still being drawn, one moment', '没画成': 'It did not work out', '没画成：{error}': 'It did not work out: {error}',
@@ -196,7 +197,7 @@ const EN_SERVER = {
   '名字最多 {n} 个字': 'A name can have at most {n} characters', '已经有一个订阅叫 {name} 了': 'There is already a subscription called {name}', '没有这个订阅': 'There is no such subscription',
   '{who} 还在用 {name}，先在“组织”里给他们换一个订阅': 'These still run on {name}: {who}. Give them another subscription in Team first', '{name} 现在只做审查，先在设置里改成正常使用': '{name} is kept for reviews. Switch it on in Settings first',
   '额度上限要在 10% 到 100% 之间': 'The limit has to be between 10% and 100%', '{who} 在用 {name}，它不能只做审查': '{name} cannot be for reviews only: {who} run on it',
-  '{name} 目前只能当 Worker 和审查员，不能担任 {who}': '{name} can only be a worker or a reviewer for now, not {who}', '{name} 不支持思考强度 {effort}': '{name} has no effort level {effort}', '模型名不合法': 'That is not a valid model name',
+  '{name} 只能做一次性任务和审查，不能担任 {who}': '{name} can only do one-shot work and reviews, not be {who}', '{name} 不支持思考强度 {effort}': '{name} has no effort level {effort}', '模型名不合法': 'That is not a valid model name',
 };
 
 const fill = (text, values) => text.replace(/\{(\w+)\}/g, (all, key) => values[key] ?? all);

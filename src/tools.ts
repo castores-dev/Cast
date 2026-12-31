@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { Db } from './db/pool.ts';
@@ -22,7 +22,8 @@ import { reviewUnderWay, wordsFor } from './language.ts';
 import { MAX_ADJUST, occupancy, occupancyLine, openReview, percent, publishGate, sizeReport } from './memory-budget.ts';
 import { checkReview, type Checked } from './memory-quiz.ts';
 import { loadMemory, publishMemory, readDraft, resolveRulesDraft, rulesDraft, searchMemory, uncoveredCards, viewFor } from './memory.ts';
-import { attachmentsFor } from './attachments.ts';
+import { attachmentsDir, attachmentsOf } from './attachments.ts';
+import { changeTask, isOpen, stopTask, type Hands } from './change-task.ts';
 import { condenseLog } from './runlog.ts';
 import { getQuota } from './quota.ts';
 import { PICTURE } from './pictures.ts';
@@ -46,10 +47,14 @@ import { borrowed, ownWork, syncBranch, takeOver, trunkOf } from './org-code.ts'
 import { cardReached, contactsOf, DIRECTOR, isNear, managerOf, reportsOf, titleOf } from './org-tree.ts';
 import { canDo, isSignedIn, listSubscriptions, nameOf, vendorOf } from './subscriptions.ts';
 import { accountFor, currentOrg, loadOrg, mayStart, paths, runtimeUse, type Org } from './project.ts';
+import { SHORT_HINT, shortName } from './short-names.ts';
+import { answer, inWords, keepForLater, laterIdeas, say, takeTalk } from './talk.ts';
 import { answersShape, questionsShape, renderPack, renderQuestions, taskPackShape } from './task-pack.ts';
 import {
   appendDecisionContext,
   appendNote,
+  currentRun,
+  lastEvent,
   pendingSubmissions,
   readNotes,
   reviewNote,
@@ -88,21 +93,30 @@ const fail = (msg: string): Result => ({ content: [{ type: 'text', text: msg }],
 // Every tool call is audited and turned into a readable error instead of a protocol failure.
 function wrap<A>(db: Db, agent: Agent, name: string, fn: (args: A) => Promise<Result>) {
   return async (args: A): Promise<Result> => {
+    let r: Result;
     try {
-      const r = await fn(args);
-      await logEvent(db, agent.project_id, agent.id, 'tool', { name, error: r.isError ? r.content[0].text : undefined });
-      return r;
+      r = await fn(args);
     } catch (e: any) {
-      await logEvent(db, agent.project_id, agent.id, 'tool', { name, error: String(e?.message ?? e) });
-      return fail(String(e?.message ?? e));
+      r = fail(String(e?.message ?? e));
     }
+    await logEvent(db, agent.project_id, agent.id, 'tool', { name, error: r.isError ? r.content[0].text : undefined });
+    return agent.role === 'director' ? withNews(db, agent, r) : r;
   };
+}
+
+// What the CEO says while the main agent is at work reaches it with the result of its next tool call.
+async function withNews(db: Db, agent: Agent, r: Result): Promise<Result> {
+  const run = await currentRun(db, agent.id);
+  const said = run ? await takeTalk(db, agent.project_id, run) : [];
+  if (!said.length) return r;
+  return { ...r, content: [...r.content, { type: 'text', text: `---\n（上面是工具的结果。以下是 CEO 刚对你说的，和唤醒时的话一样算数，先用 reply 回应）\n\n${inWords(said)}` }] };
 }
 
 const MESSAGE_CAPS: Record<string, number> = { question: 1500, report: 800, note: 400 };
 const ACK_ONLY = /^(收到|好的|好|明白|了解|知道了|ok|okay|thanks|thank you|谢谢|没问题)[。.!！~～]*$/i;
 const INBOX_FULL_CHARS = 6000; // past this, non-urgent messages arrive shortened
 const SHORTENED_CHARS = 200;
+const NOBODY_AGAIN_MS = 6 * 3600_000;
 const DRAFT_PAGE_CHARS = 12_000; // Claude Code cuts a tool result off at about 25,000 tokens
 
 // L2 compression: urgent messages always in full; when the backlog is large the rest show their
@@ -122,8 +136,8 @@ export function compressInbox(msgs: { id: number; from_name: string | null; kind
 }
 
 // Builds the tool set for one agent. Its role and its place in the org decide which tools exist at all.
-// `ask`: puts a plain question to a model, for the quiz of a whole review of the memory.
-export function buildMcpServer(db: Db, agent: Agent, ask?: Ask): McpServer {
+// `ask`: puts a plain question to a model, for the quiz of a whole review of the memory. `hands`: stops who is at work.
+export function buildMcpServer(db: Db, agent: Agent, ask?: Ask, hands: Hands | null = null): McpServer {
   const server = new McpServer({ name: 'coord', version: '0.1.0' });
   const project = agent.project_id;
   const isDirector = agent.role === 'director';
@@ -361,13 +375,11 @@ export function buildMcpServer(db: Db, agent: Agent, ask?: Ask): McpServer {
     },
   );
 
-  if (isDirector || reportsOf(org, agent.name).length) registerManagerTools(db, agent, org, tool);
+  if (isDirector || reportsOf(org, agent.name).length) registerManagerTools(db, agent, org, tool, hands);
   if (isDirector) registerDirectorTools(db, agent, tool);
-  else {
-    if (reportsOf(org, agent.name).length) registerTakeOverTools(db, agent, org, tool);
-    registerLeadTools(db, agent, org, tool);
-    registerWorkerTools(db, agent, tool);
-  }
+  else if (reportsOf(org, agent.name).length) registerTakeOverTools(db, agent, org, tool);
+  registerBranchTools(db, agent, org, tool);
+  registerWorkerTools(db, agent, tool, hands);
   return server;
 }
 
@@ -383,7 +395,7 @@ const holderOf = (d: { level: string; waiting_on_name: string | null }) => (d.le
 
 // ---- for everybody with people of their own, on any level ------------------------------
 
-function registerManagerTools(db: Db, agent: Agent, org: Org, tool: ToolFn): void {
+function registerManagerTools(db: Db, agent: Agent, org: Org, tool: ToolFn, hands: Hands | null): void {
   const project = agent.project_id;
   const isDirector = agent.role === 'director';
   const team = reportsOf(org, agent.name).map((l) => l.name);
@@ -391,18 +403,24 @@ function registerManagerTools(db: Db, agent: Agent, org: Org, tool: ToolFn): voi
   tool(
     'create_task',
     isDirector
-      ? '立项并派给一位主任（对方会被唤醒）。brief 要写清背景和边界，acceptance 写可检验的验收标准。'
+      ? `立项。不写 owner：由你自己用子 agent 完成，spawn_worker 时填上这个任务的编号。${team.length ? '写 owner：派给一位主任（对方会被唤醒）。' : ''}brief 要写清背景和边界，acceptance 写可检验的验收标准。`
       : '把你手上的一个任务拆一块，派给你的直接下级（对方会被唤醒）。对方只看得到你写在这里的内容：brief 写清背景和边界，acceptance 写可检验的验收标准，context 列出要先看的文件和你已经知道的信息，questions 写交回时要回答的问题。',
     {
-      owner: z.string().describe(`直接下级的名字：${team.join('、')}`),
+      owner: isDirector ? z.string().optional().describe(team.length ? `直接下级的名字：${team.join('、')}。不写 = 你自己用子 agent 做` : '不用写：现在没有主任') : z.string().describe(`直接下级的名字：${team.join('、')}`),
       title: z.string().min(1).max(120),
+      short: z.string().max(60).optional().describe(SHORT_HINT),
       brief: z.string().min(1).max(6000),
       acceptance: z.string().min(1).max(2000),
       context: taskPackShape.optional(),
       questions: questionsShape,
       parent_task_id: z.number().int().optional().describe(isDirector ? '属于哪个更大的任务' : '必填：属于你手上的哪个任务'),
     },
-    async ({ owner, title, brief: told, acceptance, context, questions, parent_task_id }) => {
+    async ({ owner, title, short, brief: told, acceptance, context, questions, parent_task_id }) => {
+      if (owner === undefined || (isDirector && owner === agent.name)) {
+        const t = await createTask(db, { projectId: project, ownerAgentId: agent.id, createdBy: agent.id, title, short: shortName(short), brief: told, acceptance, parentTaskId: parent_task_id });
+        await updateTask(db, t.id, { status: 'doing' }, agent.id);
+        return ok(`已立项 #${t.id}，由你自己完成：用 spawn_worker 派子 agent（task_id: ${t.id}）。`);
+      }
       const to = await getAgentByName(db, project, owner);
       if (!to || to.role !== 'lead') return fail(`没有名为 ${owner} 的下级。你能派活给：${team.join('、')}`);
       const theirs = managerOf(org, owner);
@@ -425,6 +443,7 @@ function registerManagerTools(db: Db, agent: Agent, org: Org, tool: ToolFn): voi
         ownerAgentId: to.id,
         createdBy: agent.id,
         title,
+        short: shortName(short),
         brief,
         acceptance,
         questions,
@@ -441,6 +460,48 @@ function registerManagerTools(db: Db, agent: Agent, org: Org, tool: ToolFn): voi
           (questions.length ? `\n\n## 交回时要回答\n${renderQuestions(questions)}\n（交审时在 update_task 的 answers 里按顺序逐条回答）` : ''),
       });
       return ok(`已立项 #${t.id} 并派给 ${owner}。`);
+    },
+  );
+
+  // The task, if it is this agent's to stop or change.
+  const toChange = async (id: number) => {
+    const t = await getTask(db, id);
+    if (!t || t.project_id !== project) return `任务 ${id} 不存在`;
+    if (!isOpen(t)) return `任务 #${id} 已经是 ${t.status} 了`;
+    const owner = t.owner_agent_id === null ? null : (await getAgent(db, t.owner_agent_id))!.name;
+    const boss = owner === null || owner === DIRECTOR ? DIRECTOR : managerOf(org, owner);
+    return boss === agent.name ? t : `#${id} 由 ${boss} 派出，要停或要改请找对方`;
+  };
+
+  tool(
+    'stop_task',
+    '马上停掉一个任务：它下面的子任务一起取消，正在为它干活的主任和子 agent 会被打断。CEO 说不做了、方向变了时用。',
+    { task_id: z.number().int(), reason: z.string().min(1).max(300).describe('一句话，会写进任务，也会告诉干活的人') },
+    async ({ task_id, reason }) => {
+      const t = await toChange(task_id);
+      if (typeof t === 'string') return fail(t);
+      const { tasks, workers } = await stopTask(db, hands, t, agent, reason);
+      return ok(`已停止：${tasks.map((id) => `#${id}`).join('、')}${workers.length ? `；子 agent ${workers.map((id) => `#${id}`).join('、')} 已结束，用不上的分支用 discard_worker 丢掉` : ''}。`);
+    },
+  );
+
+  tool(
+    'change_task',
+    '改一个已经派出去的任务，马上生效：干活的人会被打断，收到新的内容后在已有的基础上接着做。只写要换掉的部分，写了就整段替换。',
+    {
+      task_id: z.number().int(),
+      what: z.string().min(1).max(500).describe('一句话说清改了什么、为什么'),
+      title: z.string().min(1).max(120).optional(),
+      short: z.string().max(60).optional().describe(`改了 title 就一起写。${SHORT_HINT}`),
+      brief: z.string().min(1).max(6000).optional(),
+      acceptance: z.string().min(1).max(2000).optional(),
+    },
+    async ({ task_id, what, short, ...change }) => {
+      const t = await toChange(task_id);
+      if (typeof t === 'string') return fail(t);
+      if (!Object.values(change).some(Boolean)) return fail('title、brief、acceptance 至少写一个；只是补充一句话就用 send_message');
+      const now = await changeTask(db, hands, t, agent, { ...change, short: shortName(short) }, what);
+      return ok(`任务 #${now.id} 已经改了${now.owner_agent_id === agent.id ? '。正在做它的子 agent 还不知道：需要时用 discard_worker 停掉，重新派' : '，对方马上会看到'}。`);
     },
   );
 
@@ -581,6 +642,33 @@ function registerDirectorTools(db: Db, agent: Agent, tool: ToolFn): void {
   const project = agent.project_id;
 
   tool(
+    'reply',
+    '在对话里对 CEO 说话，他马上能看到。他说了什么、问了什么，都用它回答；有他要知道的结果也用它说。他只看得到你用 reply 说的话，看不到你的其他输出。第一句就是结论。需要他选择或批准的，提决策卡，不要写在这里。',
+    { text: z.string().min(1).max(4000).describe('Markdown。先说结论，再说必要的细节；短'), task_id: z.number().int().optional().describe('说的是哪个任务'),
+      answers: z.array(z.number().int()).describe('回应的是 CEO 的第几句（他每句话前面写着），可以一次回应几句；他没有问、你主动说的写 []') },
+    async ({ text, task_id, answers }) => {
+      if (task_id !== undefined && (await getTask(db, task_id))?.project_id !== project) return fail(`任务 ${task_id} 不存在`);
+      const left = await answer(db, project, await currentRun(db, agent.id), answers, { text, taskId: task_id });
+      return ok(left.length ? `CEO 看到了。他还有话你没有回应，处理完再结束这一轮：\n\n${inWords(left)}` : 'CEO 看到了。');
+    },
+  );
+
+  tool(
+    'keep_for_later',
+    '把 CEO 说“以后再做”的事记进以后再做的清单。清单里的事不要自己开始：CEO 点了开始，会作为一条新消息发给你。',
+    { text: z.string().min(1).max(2000).describe('照他的意思写，以后单独看也能明白') },
+    async ({ text }) => {
+      await keepForLater(db, project, text, [], agent.id);
+      return ok('已经记进“以后再做”。');
+    },
+  );
+
+  tool('list_later', '列出“以后再做”的清单。只供参考，不要自己开始。', {}, async () => {
+    const all = await laterIdeas(db, project);
+    return ok(all.length ? all.map(({ id, text, created_at }) => ({ id, text, since: created_at })) : '清单是空的。');
+  });
+
+  tool(
     'read_ceo_rules_draft',
     '取出档案员整理的 CEO 规则改动：每条新规则下面附着它引用的卡片原文，供你逐条核对。改动多时分几页，每页都要看。',
     { page: z.number().int().min(1).default(1) },
@@ -638,7 +726,7 @@ function registerDirectorTools(db: Db, agent: Agent, tool: ToolFn): void {
     { only_new: z.boolean().default(true) },
     async ({ only_new }) => {
       const ideas = await listIdeas(db, project, only_new);
-      const files = await attachmentsFor(db, ideas.map((i) => i.id));
+      const files = await attachmentsOf(db, 'idea', ideas.map((i) => i.id));
       return ok(
         ideas.map((i) => ({
           ...i,
@@ -680,8 +768,11 @@ function registerDirectorTools(db: Db, agent: Agent, tool: ToolFn): void {
   );
 }
 
-function registerLeadTools(db: Db, agent: Agent, org: Org, tool: ToolFn): void {
+// ---- for whoever has a branch: how it gets out of there --------------------------------
+
+function registerBranchTools(db: Db, agent: Agent, org: Org, tool: ToolFn): void {
   const project = agent.project_id;
+  const isDirector = agent.role === 'director';
   const p = paths(project);
   const branch = leadBranch(agent.name);
   const worktree = p.worktree(agent.name);
@@ -699,8 +790,8 @@ function registerLeadTools(db: Db, agent: Agent, org: Org, tool: ToolFn): void {
   );
 
   // One way out per branch of the tree: everybody further down goes live with their superior's code.
-  const superior = managerOf(org, agent.name)!;
-  if (superior !== DIRECTOR) {
+  const superior = managerOf(org, agent.name);
+  if (superior !== null && superior !== DIRECTOR) {
     tool(
       'sync_branch',
       `把你自己的提交接到上级 ${superior} 的分支的最新位置后面。开始新任务前、交审前各调用一次。先提交你的改动。`,
@@ -723,7 +814,7 @@ function registerLeadTools(db: Db, agent: Agent, org: Org, tool: ToolFn): void {
 
   tool(
     'request_deploy',
-    '申请把你的分支部署到 main（= 生产部署）。会生成部署卡交给总监，最终由 CEO 批准。分支必须已提交、已推送、能快进 main。',
+    `申请把你的分支部署到 main（= 生产部署）。会生成部署卡交给${isDirector ? '' : '总监，最终由 '}CEO 批准。分支必须已提交、已推送、能快进 main。`,
     {
       summary: z.string().min(1).max(1500).describe('这次部署包含什么、为什么现在部署'),
       test_result: z.string().min(1).max(800).describe('你本地跑的测试/检查及结果'),
@@ -738,6 +829,7 @@ function registerLeadTools(db: Db, agent: Agent, org: Org, tool: ToolFn): void {
       if (!s.commits.length) return fail('分支没有领先 main 的提交，没什么可部署的');
       const others = await borrowed(project, org, agent.name);
       if (others.length) return fail(`你的分支还接在原来上级的代码后面，这些提交不是你的，不能跟着上线：\n${others.join('\n')}\n先结束本轮：下一轮开始前，协调器会把你自己的提交接到 main 上。`);
+      if (!s.fastForward && isDirector) return fail('main 有你分支里没有的提交。先结束本轮：下一轮开始前，协调器会把你的分支接到 main 后面，然后重新跑一遍测试再申请');
       if (!s.fastForward) return fail('main 有你分支里没有的提交：先 git fetch && git rebase origin/main，测试通过后 push_branch 再申请');
       const remote = await git(p.repo, 'rev-parse', `origin/${branch}`).catch(() => '');
       if (remote !== s.sha) return fail('GitHub 上的分支和本地不一致：先 push_branch，等 CI 通过再申请');
@@ -780,7 +872,7 @@ function registerLeadTools(db: Db, agent: Agent, org: Org, tool: ToolFn): void {
       const reviewNote = await requestCrossReview(db, agent, d.id, s.sha, adr_path);
       if (reviewNote) await appendDecisionContext(db, d.id, reviewNote);
       const director = await getDirector(db, project);
-      await sendMessage(db, {
+      if (!isDirector) await sendMessage(db, {
         projectId: project,
         from: agent.id,
         to: director.id,
@@ -903,9 +995,9 @@ function registerArchivistTools(db: Db, agent: Agent, tool: ToolFn, ask?: Ask): 
   );
 }
 
-// ---- one-shot workers (leads) ------------------------------------------------------
+// ---- one-shot workers ------------------------------------------------------
 
-function registerWorkerTools(db: Db, agent: Agent, tool: ToolFn): void {
+function registerWorkerTools(db: Db, agent: Agent, tool: ToolFn, hands: Hands | null): void {
   const project = agent.project_id;
   const p = paths(project);
   const branch = leadBranch(agent.name);
@@ -930,6 +1022,17 @@ function registerWorkerTools(db: Db, agent: Agent, tool: ToolFn): void {
       if (args.base && !branches) return fail('base 只用于 write: true。只读 Worker 在你的工作目录里工作：要看别的提交，在 brief 里写清用 git show / git diff 看哪个提交');
       if (kind === 'search' && (args.context.files.length || args.context.memory.length)) return fail('联网搜索的 Worker 看不到项目，也不能带项目文件和共同记忆：把它需要知道的写进 brief 或 snippets');
       if ((kind === 'image') !== (args.save_as !== undefined)) return fail(kind === 'image' ? '生图要写 save_as：图片放在项目里的哪个路径' : 'save_as 只用于 kind: image');
+      if (kind === 'search' && args.pictures?.length) return fail('联网搜索的 Worker 看不了图片：把图上要用的写进 brief');
+      const pictures: string[] = [];
+      for (const path of args.pictures ?? []) {
+        // what came with a message of the CEO, or a file of the project
+        const sent = !relative(attachmentsDir(project), path).startsWith('..') && isAbsolute(path);
+        const at = sent ? null : projectPath(worktree, path, org.denied_paths);
+        if (at && 'error' in at) return fail(at.error);
+        const file = sent ? resolve(path) : join(worktree, (at as { rel: string }).rel);
+        if (!PICTURE.test(file) || !existsSync(file)) return fail(`${path} 不是现有的图片`);
+        pictures.push(file);
+      }
       let saveAs: string | undefined;
       if (args.save_as) {
         const at = projectPath(worktree, args.save_as, org.denied_paths);
@@ -949,11 +1052,17 @@ function registerWorkerTools(db: Db, agent: Agent, tool: ToolFn): void {
         if (why) return fail(`${args.runtime} ${why === 'off' ? '目前停用了' : '只留给部署前的交叉审查'}（CEO 的设置）。去掉 runtime，由协调器来选`);
         way = { kind, runtime, skipped: [], asked: true, ...(canDo(runtime, kind) === undefined && { trial: true }) };
       } else {
-        way = await route(db, org, kind, kind === 'review' ? { author: agent.runtime } : {});
+        way = await route(db, org, kind, { ...(kind === 'review' && { author: agent.runtime }), sees: pictures.length > 0 });
       }
       const { runtime } = way;
       if (!runtime) {
-        return fail(`现在没有能做「${KIND[kind]}」的订阅：${whyNot(way.skipped)}。不要换别的办法凑合，先做不依赖它的工作，并用 send_message 告诉上级：需要 CEO 在 设置 → 订阅 里添加或启用一个能做这类任务的订阅`);
+        // the CEO reads it where they talk to the main agent; once is enough while nothing has changed
+        const told = await lastEvent(db, project, 'kind.nobody', { kind });
+        if (!told || Date.now() - told.ts.getTime() > NOBODY_AGAIN_MS) {
+          await logEvent(db, project, agent.id, 'kind.nobody', { kind });
+          await say(db, project, { who: 'system', payload: { what: 'nobody', kind } });
+        }
+        return fail(`现在没有能做「${KIND[kind]}」的订阅：${whyNot(way.skipped)}。不要换别的办法凑合，先做不依赖它的工作，${agent.role === 'director' ? '对话里已经告诉 CEO' : '并用 send_message 告诉上级'}：需要 CEO 在 设置 → 订阅 里添加或启用一个能做这类任务的订阅`);
       }
 
       const from = args.base ? await git(worktree, 'rev-parse', '--verify', '--quiet', `${args.base}^{commit}`).catch(() => '') : '';
@@ -973,6 +1082,7 @@ function registerWorkerTools(db: Db, agent: Agent, tool: ToolFn): void {
         research: '只读任务：不要修改任何文件。',
       }[kind];
       if (args.context.memory.length) await logEvent(db, project, agent.id, 'memory.read', { names: args.context.memory, for: 'worker' });
+      const look = pictures.length ? `\n\n要看的图片（已经附上；没看到就用读文件的工具打开）：\n${pictures.map((f) => `- ${f}`).join('\n')}` : '';
       const id = await createWorker(db, {
         projectId: project,
         leadId: agent.id,
@@ -980,8 +1090,9 @@ function registerWorkerTools(db: Db, agent: Agent, tool: ToolFn): void {
         runtime,
         ...runSettings(runtime, { ...args, asked: way.asked }, cfg),
         title: args.title,
+        short: shortName(args.short),
         // base_branch: what its changes are compared with, too
-        spec: { ...args, kind, write: kind === 'code', save_as: saveAs, route: way, ...(kind === 'review' && { author: agent.runtime }), base_branch: from || branch, prompt: renderWorkerPrompt(args, pack.text, workspaceNote) },
+        spec: { ...args, kind, write: kind === 'code', save_as: saveAs, pictures, route: way, ...(kind === 'review' && { author: agent.runtime }), base_branch: from || branch, prompt: renderWorkerPrompt(args, pack.text, workspaceNote) + look },
         taskId: args.task_id,
         ...(branches && { branchOf: agent.name }),
       });
@@ -1051,12 +1162,13 @@ function registerWorkerTools(db: Db, agent: Agent, tool: ToolFn): void {
 
   tool(
     'discard_worker',
-    '丢掉一个 Worker 的分支和工作区（不要它的改动时用）。正在跑的不能丢。',
+    '丢掉一个 Worker 的分支和工作区（不要它的改动时用）。还在跑的会马上停下。',
     { worker_id: z.number().int() },
     async ({ worker_id }) => {
       const w = await mine(worker_id);
       if (!w) return fail('没有这个 Worker（或者不是你派的）');
-      if (w.status === 'running') return fail('它还在跑，等它结束');
+      if (w.status === 'running' && !hands) return fail('它还在跑，等它结束');
+      if (w.status === 'running') await hands!.endWorker(w.id);
       if (w.status === 'queued') await updateWorker(db, w.id, { status: 'killed', finished_at: new Date() });
       if (w.branch) await removeWorktree(p.repo, w.worktree, w.branch);
       return ok(`已丢弃 Worker #${w.id}。`);
