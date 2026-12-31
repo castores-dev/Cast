@@ -616,8 +616,8 @@ export function memoryEntries(file: string, text: string): Hit[] {
 const MAX_HIT_CHARS = 700;
 
 // Entries with all the words, else those with the most of them. What holds today comes first, the
-// archive last with its newest entries on top.
-export function searchMemory(m: Memory, query: string, limit: number): Hit[] {
+// archive last with its newest entries on top. `judged`: what agents made of tasks that are over (task-file.ts).
+export function searchMemory(m: Memory, query: string, limit: number, judged: Hit[] = []): Hit[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const has = (text: string, w: string) => (/^#\d+$/.test(w) ? new RegExp(`${w}(?!\\d)`).test(text) : text.includes(w));
   const all = [
@@ -625,6 +625,7 @@ export function searchMemory(m: Memory, query: string, limit: number): Hit[] {
     ...memoryEntries('核心记忆', m.core),
     ...m.topics.flatMap((t) => memoryEntries(`主题 ${t.name}`, t.text)),
     ...memoryEntries('CEO 决定原文', m.decisions).reverse(),
+    ...judged,
     ...memoryEntries('存档（已过时）', m.archive).reverse(),
   ];
   const scored = all.map((e) => ({ e, n: words.filter((w) => has(e.text.toLowerCase(), w)).length }));

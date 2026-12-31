@@ -23,6 +23,9 @@
 3. **看结果**：写代码的子 agent 在自己的分支上做完后，先看摘要，关键的改动用 `worker_detail` 看 diff，合格就 `merge_worker` 收进你的分支，不合格就 `discard_worker`，写清问题重新派。合并后派一个 `research` 在你的分支上跑测试。
 4. **上线**：测试通过后 `push_branch`，再用 `request_deploy` 交部署卡，由 CEO 批准。批准之前不要说已经上线。
 5. **记进度**：自己做的任务，每有进展就用 `update_task` 更新百分比和一句话。
+{{#task_files}}
+6. **任务档案**：每个任务有一份，提交、文件、测试和子 agent 的结论由协调器自己填，用 `read_task_file` 看；想知道当时的经过，用 `read_task_log` 查；以前的任务为什么那么定，用 `search_memory` 搜得到。自己做的任务，选了哪种做法、什么试过没成、下一步是什么，用 `update_task_file` 记下。
+{{/task_files}}
 {{#team}}
 
 ## 你的团队

@@ -1,8 +1,6 @@
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
-import { join } from 'node:path';
 import type { Db } from './db/pool.ts';
-import { paths } from './project.ts';
+import { logFile, logGone, logSize, readLog } from './log-store.ts';
 
 // Which tests the agents have run and how they went, read from the logs of their runs. A log only says which command
 // ran and what it printed, so a test run is known by its command and the counts by what the test program prints.
@@ -249,17 +247,17 @@ export type TestEntry = { key: string; agent: number | null; worker: { id: numbe
 
 const read = new Map<string, { size: number; runs: Short[] }>();
 const MAX_READ = 5000;
-async function runsOf(file: string): Promise<Short[]> {
-  const size = (await stat(file).catch(() => null))?.size;
-  if (!size) return [];
+// `kept`: what is known of a turn whose log has been deleted.
+async function runsOf(file: string, kept: Short[] | null): Promise<Short[]> {
+  const size = await logSize(file).catch(() => null);
+  if (!size) return kept ?? [];
   const known = read.get(file);
   if (known?.size === size) return known.runs;
-  const runs = testsIn(await readFile(file, 'utf8')).map(({ output: _o, command: _c, alone: _a, ...r }) => r);
+  const runs = testsIn((await readLog(file)) ?? '').map(({ output: _o, command: _c, alone: _a, ...r }) => r);
   read.set(file, { size, runs });
   for (const k of read.keys()) if (read.size > MAX_READ) read.delete(k);
   return runs;
 }
-const logOf = (projectId: string, kind: 'run' | 'worker', id: number, name: string | null) => join(paths(projectId).runs, kind === 'run' ? `${id}-${name}.jsonl` : `w-${id}.jsonl`);
 
 const ENOUGH = 25;
 const LOGS = 40; // looked through at once
@@ -274,11 +272,12 @@ export async function testRuns(db: Db, projectId: string, before = ''): Promise<
   const list: TestEntry[] = [];
   for (let looked = 0; looked < MAX_LOGS; looked += LOGS) {
     const { rows } = await db.query(
-      `SELECT *, at::text AS exact FROM (${TURNS}) t WHERE $2::timestamptz IS NULL OR (at, kind, id) < ($2::timestamptz, $3::text, $4::bigint)
+      `SELECT *, at::text AS exact, (SELECT facts->'tests' FROM turn_facts f WHERE (t.kind = 'run' AND f.run_id = t.id) OR (t.kind = 'worker' AND f.worker_id = t.id)) AS kept
+         FROM (${TURNS}) t WHERE $2::timestamptz IS NULL OR (at, kind, id) < ($2::timestamptz, $3::text, $4::bigint)
        ORDER BY at DESC, kind DESC, id DESC LIMIT $5`,
       [projectId, ...from, LOGS],
     );
-    const found = await Promise.all(rows.map((t) => runsOf(logOf(projectId, t.kind, t.id, t.name))));
+    const found = await Promise.all(rows.map((t) => runsOf(logFile(projectId, t.kind, t.id, t.name), t.kept)));
     rows.forEach((t: any, i: number) => {
       const same = new Map<string, TestEntry>();
       found[i].forEach((r, n) => {
@@ -306,7 +305,11 @@ export async function testRun(db: Db, projectId: string, key: string): Promise<{
   if (!kind) return null;
   const { rows } = await db.query(`SELECT name FROM (${TURNS}) t WHERE kind = $2 AND id = $3`, [projectId, kind, id]);
   if (!rows.length) return null;
-  const log = await readFile(logOf(projectId, kind as 'run' | 'worker', Number(id), rows[0].name), 'utf8').catch(() => '');
+  const log = await readLog(logFile(projectId, kind as 'run' | 'worker', Number(id), rows[0].name)).catch(() => null);
+  if (log === null) {
+    const { rows: [kept] } = await db.query(`SELECT facts->'tests'->$2::int AS test FROM turn_facts WHERE ${kind === 'run' ? 'run_id' : 'worker_id'} = $1`, [id, nth]);
+    return kept?.test ? { command: [kept.test.program, ...kept.test.what].join(' '), output: logGone(projectId) } : null;
+  }
   const run = testsIn(log)[Number(nth)];
   return run ? { command: run.command, output: run.output } : null;
 }

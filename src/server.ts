@@ -21,6 +21,7 @@ import { loadMemory } from './memory.ts';
 import { getQuota, heldBy, listQuota, sinceReset } from './quota.ts';
 import { usageReport } from './usage.ts';
 import { runningNow } from './progress.ts';
+import { logGone, logSize } from './log-store.ts';
 import { condenseLog } from './runlog.ts';
 import { Previews } from './preview/index.ts';
 import { changeAt, diffOf, live, notLive, pictureOf } from './changes.ts';
@@ -686,14 +687,18 @@ export function createApp(
   });
 
   // Condensed view of a run log: the assistant's text and tool calls, without the raw JSON noise.
+  const shownLog = async (t: { log_path: string | null; project_id: string; finished_at: Date | null } | undefined): Promise<string[]> => {
+    if (t?.log_path && t.finished_at && (await logSize(t.log_path)) === null) return [logGone(t.project_id)];
+    return condenseLog(t?.log_path).slice(-300);
+  };
   api.get('/runs/:id/log', async (req, res) => {
-    const { rows } = await db.query('SELECT log_path FROM runs WHERE id = $1', [Number(req.params.id)]);
-    res.json({ lines: condenseLog(rows[0]?.log_path).slice(-300) });
+    const { rows } = await db.query('SELECT r.log_path, a.project_id, r.finished_at FROM runs r JOIN agents a ON a.id = r.agent_id WHERE r.id = $1', [Number(req.params.id)]);
+    res.json({ lines: await shownLog(rows[0]) });
   });
 
   api.get('/workers/:id/log', async (req, res) => {
-    const { rows } = await db.query('SELECT log_path FROM workers WHERE id = $1', [Number(req.params.id)]);
-    res.json({ lines: condenseLog(rows[0]?.log_path).slice(-300) });
+    const { rows } = await db.query('SELECT log_path, project_id, finished_at FROM workers WHERE id = $1', [Number(req.params.id)]);
+    res.json({ lines: await shownLog(rows[0]) });
   });
 
   api.get('/events', (req, res) => {

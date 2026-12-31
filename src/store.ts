@@ -598,7 +598,7 @@ export async function latestBriefing(db: Db, projectId: string): Promise<any | u
 // ---- runs --------------------------------------------------------------------
 
 export async function startRun(db: Db, agentId: number, reasons: string[]): Promise<number> {
-  const { rows } = await db.query('INSERT INTO runs (agent_id, reasons) VALUES ($1, $2) RETURNING id', [agentId, reasons]);
+  const { rows } = await db.query('INSERT INTO runs (agent_id, reasons, runtime) SELECT id, $2, runtime FROM agents WHERE id = $1 RETURNING id', [agentId, reasons]);
   return rows[0].id;
 }
 

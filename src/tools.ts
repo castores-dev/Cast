@@ -51,6 +51,8 @@ import { canDo, isSignedIn, listSubscriptions, nameOf, vendorOf } from './subscr
 import { accountFor, currentOrg, loadOrg, mayStart, paths, runtimeUse, type Org } from './project.ts';
 import { SHORT_HINT, shortName } from './short-names.ts';
 import { answer, inWords, keepForLater, laterIdeas, say, takeTalk } from './talk.ts';
+import { judgementDue, lastJudgement, MAX_JUDGEMENT, mayRead, pastJudgements, renderTaskFile, taskFile, writeJudgement } from './task-file.ts';
+import { lookIntoLog, MAX_SHOWN } from './task-log.ts';
 import { answersShape, questionsShape, renderPack, renderQuestions, taskPackShape } from './task-pack.ts';
 import {
   appendDecisionContext,
@@ -82,6 +84,7 @@ import {
   triageIdea,
   updateTask,
   type Agent,
+  type Task,
 } from './store.ts';
 
 type Result = { content: { type: 'text'; text: string }[]; isError?: boolean };
@@ -102,7 +105,8 @@ function wrap<A>(db: Db, agent: Agent, name: string, fn: (args: A) => Promise<Re
       r = fail(String(e?.message ?? e));
     }
     await logEvent(db, agent.project_id, agent.id, 'tool', { name, error: r.isError ? r.content[0].text : undefined });
-    return agent.role === 'director' ? withNews(db, agent, r) : r;
+    if (agent.role === 'director') return withNews(db, agent, r);
+    return agent.role === 'lead' ? withReminder(db, agent, r) : r;
   };
 }
 
@@ -112,6 +116,13 @@ async function withNews(db: Db, agent: Agent, r: Result): Promise<Result> {
   const said = run ? await takeTalk(db, agent.project_id, run) : [];
   if (!said.length) return r;
   return { ...r, content: [...r.content, { type: 'text', text: `---\n（上面是工具的结果。以下是 CEO 刚对你说的，和唤醒时的话一样算数，先用 reply 回应）\n\n${inWords(said)}` }] };
+}
+
+// A lead that has committed something and not yet said in the task's file what it makes of it hears so, once.
+async function withReminder(db: Db, agent: Agent, r: Result): Promise<Result> {
+  if (!currentOrg(agent.project_id).context.task_files) return r;
+  const due = await judgementDue(db, agent, await currentRun(db, agent.id)).catch(() => null);
+  return due ? { ...r, content: [...r.content, { type: 'text', text: due }] } : r;
 }
 
 const MESSAGE_CAPS: Record<string, number> = { question: 1500, report: 800, note: 400 };
@@ -281,6 +292,8 @@ export function buildMcpServer(db: Db, agent: Agent, ask?: Ask, hands: Hands | n
     },
   );
 
+  if (org.context.task_files) registerTaskFileTools(db, agent, org, tool);
+
   // ---- notebook (append-only) and shared memory ----------------------------------
 
   tool(
@@ -337,13 +350,20 @@ export function buildMcpServer(db: Db, agent: Agent, ask?: Ask, hands: Hands | n
 
   tool(
     'search_memory',
-    '在全部共同记忆里搜：规则、核心、主题、CEO 决定的原文、已过时的存档。几个词用空格分开，先找全部命中的条目；搜卡号写 #45。每条结果都注明出处，标着「已过时」的不能当依据。',
+    '在全部共同记忆里搜：规则、核心、主题、CEO 决定的原文、已过时的存档。几个词用空格分开，先找全部命中的条目；搜卡号写 #45。每条结果都注明出处，标着「已过时」的不能当依据。' +
+      (org.context.task_files ? '做完的任务里，做的人当时的判断（为什么这么定、试过什么没成）也搜得到：那是写下时的情况，先对照现在的代码；要看整份档案用 read_task_file。' : ''),
     { query: z.string().min(1).max(200), limit: z.number().int().min(1).max(20).default(8) },
     async ({ query, limit }) => {
       const m = await loadMemory(project);
-      const hits = m ? searchMemory(m, query, limit) : [];
+      const judged = org.context.task_files ? await pastJudgements(db, project, org, agent.name) : [];
+      const all = m ? searchMemory(m, query, Infinity, judged) : [];
+      const hits = all.slice(0, limit);
       await logEvent(db, project, agent.id, 'memory.search', { query, hits: hits.length });
-      return ok(hits.map((h) => `【${h.where}】\n${h.text}`).join('\n\n') || '没有找到。换个说法，或少用几个词再试。');
+      const more = all.length - hits.length;
+      return ok(
+        [...hits.map((h) => `【${h.where}】\n${h.text}`), ...(more ? [`（还有 ${more} 条没列出来：多写一个词缩小范围，或者把 limit 调大）`] : [])].join('\n\n') ||
+          '没有找到。换个说法，或少用几个词再试。',
+      );
     },
   );
 
@@ -591,6 +611,76 @@ function registerManagerTools(db: Db, agent: Agent, org: Org, tool: ToolFn, hand
       const deadline = default_after_hours ? new Date(Date.now() + default_after_hours * 3600_000) : null;
       const to = await escalate(db, d, agent, note, deadline);
       return ok(`已上报${to ? `给 ${to.name}` : ' CEO'}（#${decision_id}）。`);
+    },
+  );
+}
+
+// ---- the file of a task (task-file.ts) ---------------------------------------------
+
+function registerTaskFileTools(db: Db, agent: Agent, org: Org, tool: ToolFn): void {
+  const isDirector = agent.role === 'director';
+  const nameOfOwner = async (t: Task) => (t.owner_agent_id === null ? null : (await getAgent(db, t.owner_agent_id))?.name ?? null);
+  // the task, or why it is not for this agent to see
+  const readable = async (id: number): Promise<Task | string> => {
+    const t = await getTask(db, id);
+    if (!t || t.project_id !== agent.project_id) return `任务 ${id} 不存在`;
+    if (mayRead(org, agent.name, await nameOfOwner(t))) return t;
+    return `#${id} 是别的组的任务，要看就问你的上级 ${managerOf(org, agent.name)}`;
+  };
+
+  tool(
+    'update_task_file',
+    '更新任务档案里的「判断」：只写协调器查不到、但接手的人必须知道的。改了哪些文件、有哪些提交、测试过没过、子 agent 交回了什么，协调器会自己填，不要写。' +
+      `没写的栏保留上次的内容，写了就替换那一栏，写空字符串就清掉。三栏合计不超过 ${MAX_JUDGEMENT} 字。`,
+    {
+      task_id: z.number().int(),
+      tried: z.string().max(MAX_JUDGEMENT).optional().describe('试过、没成的办法，和没成的原因'),
+      decided: z.string().max(MAX_JUDGEMENT).optional().describe('为什么选现在这个做法'),
+      next: z.string().max(MAX_JUDGEMENT).optional().describe('下一步做什么，在等谁的什么'),
+    },
+    async ({ task_id, ...given }) => {
+      const t = await getTask(db, task_id);
+      if (!t || t.project_id !== agent.project_id) return fail(`任务 ${task_id} 不存在`);
+      if (t.owner_agent_id !== agent.id && !(isDirector && t.owner_agent_id === null)) return fail(`#${task_id} 不是你在做的任务，判断由做它的人写`);
+      if (Object.values(given).every((v) => v === undefined)) return fail('三栏至少写一栏');
+      const before = await lastJudgement(db, task_id);
+      const j = { tried: (given.tried ?? before?.tried ?? '').trim(), decided: (given.decided ?? before?.decided ?? '').trim(), next: (given.next ?? before?.next ?? '').trim() };
+      if (!j.next) return fail('还没有写过下一步：next 要写');
+      const size = j.tried.length + j.decided.length + j.next.length;
+      if (size > MAX_JUDGEMENT)
+        return fail(`三栏合计 ${size} 字，超过 ${MAX_JUDGEMENT} 字（试过没成 ${j.tried.length}，为什么这么定 ${j.decided.length}，下一步 ${j.next.length}，没写的栏按上次的算）。只留接手的人用得上的`);
+      await writeJudgement(db, agent, t, await currentRun(db, agent.id), j);
+      return ok(`#${task_id} 的档案已更新（判断共 ${size} 字）。`);
+    },
+  );
+
+  tool(
+    'read_task_file',
+    '看一个任务的档案：目标、现在做到哪（提交、文件、测试、子 agent 的结论，由协调器从 Git 和日志里取）、做的人的判断。能看同组和下级的任务。',
+    { task_id: z.number().int() },
+    async ({ task_id }) => {
+      const t = await readable(task_id);
+      return typeof t === 'string' ? fail(t) : ok(renderTaskFile(await taskFile(db, t)));
+    },
+  );
+
+  tool(
+    'read_task_log',
+    '在一个任务的完整日志里查当时的经过（只在档案不够用时用）。只写 task_id：列出做过它的每一轮；写 query：在日志里找这个词；写 turn：看那一轮的步骤；写 turn 和 step：看那一步的全文。',
+    {
+      task_id: z.number().int(),
+      turn: z.string().max(30).optional().describe('哪一轮，例如 run-12 或 w-34'),
+      query: z.string().max(200).optional().describe('要找的词，原样匹配，不分大小写'),
+      step: z.number().int().min(1).optional().describe('第几步，要和 turn 一起写'),
+      before: z.number().int().min(2).optional().describe('只看这一步之前的步骤'),
+      max_chars: z.number().int().min(200).max(MAX_SHOWN).default(3000),
+    },
+    async ({ task_id, turn, query, step, before, max_chars }) => {
+      const t = await readable(task_id);
+      if (typeof t === 'string') return fail(t);
+      if (step !== undefined && !turn) return fail('step 要和 turn 一起写');
+      const r = await lookIntoLog(db, t, { turn, query, step, before, maxChars: max_chars });
+      return 'error' in r ? fail(r.error) : ok(r.text);
     },
   );
 }

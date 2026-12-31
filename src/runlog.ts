@@ -1,11 +1,12 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { readLogNow } from './log-store.ts';
 
 // A run log without the raw JSON noise: what the model said and which tools it called.
 // Understands Claude Code's stream-json, Codex's --json events and the updates of the Agent Client Protocol.
 export function condenseLog(file: string | null | undefined): string[] {
-  if (!file || !existsSync(file)) return [];
+  const log = file ? readLogNow(file) : null;
+  if (!log) return [];
   const lines: string[] = [];
-  for (const raw of readFileSync(file, 'utf8').split('\n')) {
+  for (const raw of log.split('\n')) {
     let ev: any;
     try {
       ev = JSON.parse(raw);

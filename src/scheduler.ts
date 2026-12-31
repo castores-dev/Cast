@@ -28,6 +28,7 @@ import type { Account, Ask, RunOutcome, RunRequest, Runtime } from './runtimes/t
 import { learn, listSubscriptions, nameOf, noteAccount, noteSignedOut, vendorOf } from './subscriptions.ts';
 import { giveBack, inWords, recentTalk, say, settleTalk, TALK, takeTalk } from './talk.ts';
 import { nameless, nameShortly } from './short-names.ts';
+import { keepFacts } from './task-file.ts';
 import { projectEnv } from './test-queue.ts';
 import {
   addDetachedWorktree,
@@ -622,6 +623,7 @@ export class Scheduler {
         contextTokens: outcome.contextTokens,
         freshSession: !sessionId,
       });
+      this.keep(org, 'run', runId);
       let owes = false;
       if (isMain && !silenced) {
         if (outcome.isError) await giveBack(this.db, runId);
@@ -655,6 +657,7 @@ export class Scheduler {
       await logEvent(this.db, agent.project_id, agent.id, 'run.end', { runId, error: outcome.error });
     } catch (e: any) {
       await finishRun(this.db, runId, { status: 'error', error: String(e?.message ?? e) });
+      this.keep(org, 'run', runId);
       if (isMain) await giveBack(this.db, runId);
       await releaseAgent(this.db, agent.id, null);
       await this.retryLater(agent, reasons);
@@ -665,6 +668,12 @@ export class Scheduler {
       this.silenced.delete(agent.id);
       emitChange({ projectId: agent.project_id, type: 'run', agentId: agent.id });
     }
+  }
+
+  // Works out what a turn has done, for the files of its tasks. Nobody waits for it: what is missing there is worked
+  // out when somebody asks.
+  private keep(org: Org, kind: 'run' | 'worker', id: number): void {
+    if (org.context.task_files) void keepFacts(this.db, kind, id).catch((e) => console.error(`[task-file] ${kind} ${id}:`, e?.message ?? e));
   }
 
   // Puts the main agent's branch onto main as it is now. Returns what it has to know about it, null = nothing.
@@ -886,6 +895,7 @@ export class Scheduler {
       });
       return;
     }
+    this.keep(currentOrg(w.project_id), 'worker', w.id);
     if (!w.lead_id) return;
     const body = result ? resultMessage(w, result) : `Worker #${w.id}「${w.title}」失败了：${(error ?? '').slice(0, 500)}`;
     const main = (await getAgent(this.db, w.lead_id))?.role === 'director'; // the CEO may be waiting for this

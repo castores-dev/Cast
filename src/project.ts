@@ -109,6 +109,8 @@ const orgSchema = z.object({
   disabled_runtimes: z.array(subscriptionId).default([]),
   // Subscriptions kept for the review before a deploy (e.g. a plan with little quota): no workers.
   review_only_runtimes: z.array(subscriptionId).default([]),
+  // How the agents' context is looked after. task_files: every task has a file that Cast keeps (task-file.ts).
+  context: z.object({ task_files: z.boolean().default(true) }).default({ task_files: true }),
   protected_paths: z.array(z.string()).default([]),
   denied_paths: z.array(z.string()).default(['**/.env', '**/.env.*']),
   allowed_bash: z.array(z.string()).default([]),
