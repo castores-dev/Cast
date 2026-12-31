@@ -46,7 +46,7 @@ export const spawnShape = {
     .enum(KINDS)
     .optional()
     .describe(
-      '任务类型，协调器按它挑合适的订阅。code = 改代码；review = 审查；research = 在项目里调研、回答问题；' +
+      '任务类型，协调器按它挑合适的订阅。code = 改代码；review = 审查（写上 task_id。一个任务审查一次，修好以后复查一次，只看修过的地方；要分几块审查，就在同一轮里一起派出）；research = 在项目里调研、回答问题；' +
         'search = 联网查资料（只能上网，看不到项目，需要的信息写进 brief 和 snippets）；image = 生成一张图片（要写 save_as）。不写：write 为 true 就是 code，否则是 research',
     ),
   title: z.string().min(1).max(100),
@@ -79,6 +79,9 @@ export const workerResultSchema = z.object({
   answers: z.array(z.object({ question: z.string(), answer: z.string() })).default([]),
   tests: z.string().optional(),
   issues: z.array(z.string()).default([]),
+  // a review has these instead
+  must_fix: z.array(z.union([z.string(), z.object({ problem: z.string(), steps: z.string().default('') })])).optional(),
+  later: z.array(z.string()).optional(),
 });
 // The same shape as a JSON schema, for runtimes that can enforce it (codex --output-schema).
 export const WORKER_RESULT_JSON_SCHEMA = {
@@ -96,13 +99,29 @@ export const WORKER_RESULT_JSON_SCHEMA = {
   required: ['status', 'summary', 'answers', 'tests', 'issues'],
   additionalProperties: false,
 };
+// A review says apart what has to be fixed before a release, with the steps that set it off, and what can wait.
+export type Finding = { problem: string; steps: string };
+const { status, summary, answers, tests } = WORKER_RESULT_JSON_SCHEMA.properties;
+export const REVIEW_RESULT_JSON_SCHEMA = {
+  type: 'object',
+  properties: {
+    status, summary, answers, tests,
+    must_fix: { type: 'array', items: { type: 'object', properties: { problem: { type: 'string' }, steps: { type: 'string' } }, required: ['problem', 'steps'], additionalProperties: false } },
+    later: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['status', 'summary', 'answers', 'tests', 'must_fix', 'later'],
+  additionalProperties: false,
+};
+const MAX_FINDINGS = 5;
+const MAX_LATER = 3;
 
 // Said by an agent that has no tool for the kind of work it got (templates/prompts/searcher.md, and below).
 export const NO_TOOL = 'NO_SUCH_TOOL';
 
 export const kindOf = (w: Pick<Worker, 'purpose' | 'spec'>): Kind => (w.purpose === 'review' ? 'review' : (w.spec.kind ?? (w.spec.write ? 'code' : 'research')));
 
-export type WorkerResult = z.infer<typeof workerResultSchema> & {
+export type WorkerResult = Omit<z.infer<typeof workerResultSchema>, 'must_fix'> & {
+  must_fix?: Finding[];
   changed_files?: string[];
   commits?: string[];
   uncommitted?: string[];
@@ -124,6 +143,8 @@ export type Worker = {
     prompt?: string;
     route?: Route; // why it runs where it does
     author?: string; // for a review: the subscription whose work is looked at
+    round?: number; // for a review of a task (reviews.ts)
+    recheck?: boolean; // it looks at whether what an earlier one found is fixed
     tried?: Skipped[]; // subscriptions that could not do it after all
   };
   status: string;
@@ -134,6 +155,7 @@ export type Worker = {
   log_path: string | null;
   task_id: number | null;
   decision_id: number | null;
+  ranOn?: string; // the model it really ran on, once it has
 };
 
 // ---- context pack -----------------------------------------------------------------
@@ -184,6 +206,21 @@ export async function buildContextPack(
   return { text };
 }
 
+const REVIEW_FORM = (spec: WorkerSpec): string => [
+  '## 什么算必须修',
+  '- `must_fix` 只放**上线前必须修**的：会丢数据或写错数据、有安全漏洞、功能用不了、比线上版本退步。每条写明 `problem`（文件:行号、问题、后果）和 `steps`（在现在的代码里真能走到的触发步骤）。写不出触发步骤的，不算必须修。',
+  `- 其余值得改的放 \`later\`，最多 ${MAX_LATER} 条，每条一句话；风格和个人偏好不用报。`,
+  '- **没有就留空，并在 summary 里直接写没有。** 不要凑数，也不要把小问题升级。上级的说明里要求别的分级或条数时，仍按这里的分。',
+  '',
+  '## 交付格式（必须遵守）',
+  '做完后，你的**最后一条消息**只包含一个 ```json 代码块，格式如下，不要写别的：',
+  '```json',
+  '{"status": "done | partial | blocked", "summary": "结论", "answers": [{"question": "…", "answer": "…"}], "tests": "跑了什么、结果", "must_fix": [{"problem": "文件:行号，什么问题，什么后果", "steps": "怎样触发"}], "later": ["…"]}',
+  '```',
+  `- summary 不超过 ${spec.return.summary_chars} 字；answers 按上面的问题逐条回答，每条简短；must_fix 最多 ${MAX_FINDINGS} 条。`,
+  '- 不要贴代码、不要复述过程：上级需要细节时会自己去看。',
+].join('\n');
+
 export function renderWorkerPrompt(spec: WorkerSpec, contextText: string, workspaceNote: string): string {
   const questions = spec.return.questions.length
     ? spec.return.questions.map((q, i) => `${i + 1}. ${q}`).join('\n')
@@ -197,7 +234,7 @@ export function renderWorkerPrompt(spec: WorkerSpec, contextText: string, worksp
       ? `## 上级给你准备的上下文\n下面就是你需要的内容，先基于它工作；只有确实不够时才自己再去读别的文件，而且只读必要的部分。\n\n${contextText}`
       : '## 上下文\n上级没有附上下文：只读完成任务必需的文件。',
     `## 要回答的问题\n${questions}`,
-    [
+    spec.kind === 'review' ? REVIEW_FORM(spec) : [
       '## 交付格式（必须遵守）',
       '做完后，你的**最后一条消息**只包含一个 ```json 代码块，格式如下，不要写别的：',
       '```json',
@@ -218,13 +255,14 @@ export function parseWorkerResult(finalText: string | null, spec: WorkerSpec): W
     try {
       const parsed = workerResultSchema.safeParse(JSON.parse(c.trim()));
       if (parsed.success) {
-        const r = parsed.data;
+        const { must_fix: _, later: __, ...r } = parsed.data;
         return {
           ...r,
           summary: clip(r.summary, spec.return.summary_chars),
           answers: r.answers.slice(0, 8).map((a) => ({ question: clip(a.question, 300), answer: clip(a.answer, 800) })),
           tests: r.tests ? clip(r.tests, 300) : undefined,
           issues: r.issues.slice(0, 5).map((i) => clip(i, 300)),
+          ...(spec.kind === 'review' && findingsIn(parsed.data)),
         };
       }
     } catch {
@@ -238,6 +276,14 @@ export function parseWorkerResult(finalText: string | null, spec: WorkerSpec): W
     issues: [],
     unparsed: true,
   };
+}
+
+// Without steps that set it off a finding can wait, whatever the reviewer calls it.
+function findingsIn(r: z.infer<typeof workerResultSchema>): Pick<WorkerResult, 'issues' | 'must_fix' | 'later'> {
+  const found = (r.must_fix ?? []).map((f) => (typeof f === 'string' ? { problem: f, steps: '' } : f));
+  const sure = found.filter((f) => f.steps.trim()).slice(0, MAX_FINDINGS);
+  const rest = [...found.filter((f) => !f.steps.trim()).map((f) => f.problem), ...(r.later ?? []), ...r.issues].slice(0, MAX_LATER);
+  return { must_fix: sure.map((f) => ({ problem: clip(f.problem, 300), steps: clip(f.steps, 300) })), later: rest.map((x) => clip(x, 200)), issues: [] };
 }
 
 function clip(s: string, n: number): string {
@@ -256,6 +302,11 @@ export function resultMessage(w: Worker, r: WorkerResult): string {
   }
   if (r.uncommitted?.length) lines.push(`⚠️ 有未提交的改动：${r.uncommitted.join('、')}`);
   if (r.issues.length) lines.push(`注意：\n${r.issues.map((i) => `- ${i}`).join('\n')}`);
+  if (r.must_fix) {
+    lines.push(r.must_fix.length ? `必须修（${r.must_fix.length}）：\n${r.must_fix.map((f) => `- ${f.problem}\n  触发：${f.steps}`).join('\n')}` : '没有必须修的问题。');
+    if (r.later?.length) lines.push(`以后再修（顺手能改就改，不要为它们再派审查）：\n${r.later.map((x) => `- ${x}`).join('\n')}`);
+    if (r.must_fix.length) lines.push(w.spec.recheck ? '这已经是复查，不再审查：属实的修好，自己核对，跑测试。' : '先逐条核对。属实的一次修好、跑测试，再用同一个 task_id 派一次复查，只看修过的地方；不属实的写明理由。');
+  }
   lines.push(
     w.branch
       ? `需要细节用 worker_detail(${w.id})；确认后 merge_worker(${w.id}) 合并到你的分支，不要就 discard_worker(${w.id})。`

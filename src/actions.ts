@@ -2,7 +2,9 @@ import type { Db } from './db/pool.ts';
 import { answerDecision, type Answer } from './decisions.ts';
 import { answeredCompression } from './full-compression.ts';
 import { deployCommit } from './git.ts';
+import { answeredAboutOwn } from './own-skills.ts';
 import { paths } from './project.ts';
+import { answeredAboutSkill } from './skill-care.ts';
 import { getDirector, logEvent, sendMessage, type Decision } from './store.ts';
 
 // Applies a CEO answer from the dashboard. Cards with an action run it only on an explicit yes.
@@ -10,6 +12,8 @@ export async function applyCeoAnswer(db: Db, d: Decision, a: Answer): Promise<{ 
   const closed = await answerDecision(db, d, a, 'ceo');
   if (!closed) return { error: '这张卡已经被处理过了' };
   await answeredCompression(db, d, a);
+  await answeredAboutSkill(db, d, a);
+  await answeredAboutOwn(db, d, a);
   if (d.kind !== 'deploy' || a.answers?.deploy?.option !== 'go') return {};
 
   const { sha } = d.action as { branch: string; sha: string };

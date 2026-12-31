@@ -64,7 +64,8 @@ const EN = {
   '开销与准确性（近 7 天）': 'Cost and accuracy (last 7 days)',
   '轮数': 'Turns', '折算花费': 'Cost at API prices', '平均上下文': 'Average context', '最大上下文': 'Largest context', '新会话': 'New sessions', '还没有': 'none yet',
   '消息：马上唤醒 {urgent} · 合并唤醒 {normal} · 不唤醒 {info} · 拦下的无效消息 {refused}': 'Messages: woke at once {urgent} · woke together {normal} · did not wake {info} · refused as noise {refused}',
-  '准确性：你打回的卡 {reworked}/{answered} · 交叉审查发现问题 {reviews_with_issues}/{reviews}': 'Accuracy: cards you sent back {reworked}/{answered} · reviews that found problems {reviews_with_issues}/{reviews}',
+  '准确性：你打回的卡 {reworked}/{answered} · 交叉审查发现必须修的问题 {reviews_with_issues}/{reviews}': 'Accuracy: cards you sent back {reworked}/{answered} · reviews that found something to fix first {reviews_with_issues}/{reviews}',
+  '交叉审查还没有完成，仍要批准？': 'The cross review is not finished yet. Approve anyway?', '交叉审查还没有完成': 'The cross review is not finished yet',
   // looks
   '换形象': 'Change look', '随机': 'Random', '现成的': 'Ready-made', 'AI 画': 'Drawn by AI', '自己的图片': 'Your picture', '形象 {n}': 'Look {n}',
   '想要什么样子': 'What should it look like', '想要什么样子？比如：戴圆眼镜的水獭，蓝色毛衣': 'What should it look like? For example: an otter with round glasses and a blue sweater',

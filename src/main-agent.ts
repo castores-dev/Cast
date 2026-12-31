@@ -2,7 +2,7 @@ import { mayStart, runtimeUse, type Org } from './project.ts';
 import type { QuotaRow } from './quota.ts';
 import { runtimes, specOf } from './runtimes/catalog.ts';
 import type { Happened } from './talk.ts';
-import { canLead, isSignedIn, listSubscriptions, vendorOf } from './subscriptions.ts';
+import { canLead, hasModel, isSignedIn, listSubscriptions, vendorOf } from './subscriptions.ts';
 
 // Which subscription the main agent runs on. The CEO may have chosen one; without that it is the one on top of
 // the list. When that one cannot do it now (switched off, signed out, at its limit) the next one takes over, and
@@ -31,10 +31,10 @@ export const whyHandedOver = (org: Org, from: string, quota: Map<string, QuotaRo
 export function mainSettings(org: Org, runtime: string): { model: string | null; effort: string | null } {
   const { model, effort } = org.director;
   const rt = specOf(vendorOf(runtime));
-  const elsewhere = Object.values(runtimes()).some((r) => r.models.includes(model ?? ''));
+  const elsewhere = Object.keys(runtimes()).some((v) => hasModel(v, model ?? ''));
   const its = vendorOf(org.director.runtime ?? listSubscriptions()[0].id) === vendorOf(runtime);
   return {
-    model: model && (rt.models.includes(model) || (its && !elsewhere)) ? model : null,
+    model: model && (hasModel(vendorOf(runtime), model) || (its && !elsewhere)) ? model : null,
     effort: effort && rt.efforts.includes(effort) ? effort : null,
   };
 }

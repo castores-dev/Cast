@@ -1,10 +1,10 @@
 import type { Db } from './db/pool.ts';
-import type { Kind } from './kinds.ts';
+import { KINDS, type Kind } from './kinds.ts';
 import type { Language } from './language.ts';
 import { pauseLimits, runtimeUse, type LeadConfig, type Org } from './project.ts';
 import { canStart, listQuota } from './quota.ts';
 import { specOf } from './runtimes/catalog.ts';
-import { canDo, canSee, isSignedIn, listSubscriptions, nameOf, vendorOf } from './subscriptions.ts';
+import { canDo, canSee, hasModel, isSignedIn, listSubscriptions, nameOf, vendorOf } from './subscriptions.ts';
 
 // Which subscription does a piece of work. Whoever hands it out says what kind of work it is; from there on the
 // user's own order decides: the first subscription from the top that can do this kind, is switched on, signed in
@@ -78,7 +78,7 @@ export function runSettings(runtime: string, want: { level?: 'normal' | 'hard'; 
   const rt = specOf(vendor);
   const worker = lead && vendorOf(lead.worker.runtime) === vendor ? lead.worker : undefined;
   const own = lead && vendorOf(lead.runtime) === vendor ? lead.model : undefined;
-  const model = want.model && (want.asked || rt.models.includes(want.model)) ? want.model : undefined;
+  const model = want.model && (want.asked || hasModel(vendor, want.model)) ? want.model : undefined;
   const effort = want.effort && (want.asked || rt.efforts.includes(want.effort)) ? want.effort : undefined;
   return { model: model ?? (want.level === 'hard' ? rt.hard : undefined) ?? worker?.model ?? own ?? null, effort: effort ?? worker?.effort ?? null };
 }
@@ -87,4 +87,26 @@ export function runSettings(runtime: string, want: { level?: 'normal' | 'hard'; 
 export function reviewSettings({ review }: Org, runtime: string): { model: string | null; effort: string | null } {
   const its = review.runtime ? vendorOf(review.runtime) === vendorOf(runtime) : true;
   return runSettings(runtime, { model: its ? review.model : undefined, effort: its ? review.effort : undefined, asked: Boolean(review.runtime) });
+}
+
+// What one-shot agents run on as things stand, if nobody asks for anything else. For the page.
+type Settings = { model: string | null; effort: string | null };
+export type Usual = { kind: Kind; runtime: string; hard: Settings | null } & Settings; // hard: what hard work gets instead
+export async function usualFor(db: Db, org: Org, lead?: LeadConfig): Promise<Usual[]> {
+  const author = lead?.runtime ?? listSubscriptions()[0].id;
+  const all = await Promise.all(KINDS.map(async (kind): Promise<Usual | null> => {
+    const { runtime } = await route(db, org, kind, kind === 'review' ? { author } : {});
+    if (!runtime) return null;
+    const normal = runSettings(runtime, {}, lead);
+    const hard = runSettings(runtime, { level: 'hard' }, lead);
+    return { kind, runtime, ...normal, hard: hard.model === normal.model ? null : hard };
+  }));
+  return all.filter((u) => u !== null);
+}
+
+// The same for the review before a release; null: nobody could do it.
+export async function usualReview(db: Db, org: Org): Promise<Usual | null> {
+  const author = org.director.runtime ?? listSubscriptions()[0].id;
+  const runtime = org.review.runtime ?? (await route(db, org, 'review', { author, onlyOthers: true })).runtime;
+  return runtime ? { kind: 'review', runtime, ...reviewSettings(org, runtime), hard: null } : null;
 }

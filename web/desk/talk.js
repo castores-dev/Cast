@@ -293,12 +293,18 @@ async function answer(body) {
   answer.busy = true;
   $('#ask').querySelectorAll('button').forEach((b) => (b.disabled = true));
   try {
-    const r = await api(`/decisions/${d.id}/answer`, a.files.length ? { ...body, files: toSend(a.files) } : body);
-    delete answers[d.id];
-    state.decisions = state.decisions.filter((x) => x.id !== d.id);
-    stick = true;
-    toast(r.error ? t('已记录，但：{error}', { error: serverText(r.error, word) }) : r.deployed ? t('已批准发布 {commit}', { commit: r.deployed.slice(0, 8) }) : body.rework ? t('已退回补充') : t('已确认'));
-    log.focus({ preventScroll: true });
+    const go = (more) => api(`/decisions/${d.id}/answer`, { ...body, ...(a.files.length && { files: toSend(a.files) }), ...more });
+    const r = await go().catch((e) => {
+      if (!e.data?.review) throw e;
+      return confirm(t('交叉审查还没有完成，仍要批准？')) ? go({ unreviewed: true }) : null;
+    });
+    if (r) {
+      delete answers[d.id];
+      state.decisions = state.decisions.filter((x) => x.id !== d.id);
+      stick = true;
+      toast(r.error ? t('已记录，但：{error}', { error: serverText(r.error, word) }) : r.deployed ? t('已批准发布 {commit}', { commit: r.deployed.slice(0, 8) }) : body.rework ? t('已退回补充') : t('已确认'));
+      log.focus({ preventScroll: true });
+    }
   } catch (e) {
     toast(e.message);
   } finally {

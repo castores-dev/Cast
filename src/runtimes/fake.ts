@@ -18,6 +18,8 @@ export class FakeRuntime implements Runtime {
   probes = 0;
   ask?: Ask; // answers plain questions, when a test needs them
   account?: () => Promise<any>;
+  skills?: () => Promise<any>;
+  models?: () => Promise<any>;
   private readonly mcpUrl: string;
 
   constructor(mcpUrl: string) {

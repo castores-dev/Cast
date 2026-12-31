@@ -44,7 +44,7 @@ Object.assign(EN, {
   '你的决策': 'Your decisions', '决策原文': 'Decisions, word for word', '待审核': 'To review', '未填写原因': 'No reason given', '审核记录': 'Reviewed', '修改上下文': 'Change the context', '例如：删除关于旧账号表的条目': 'For example: remove the entries on the old accounts table', '请输入修改内容': 'Say what to change', '已发送': 'Sent',
   // statistics
   '统计': 'Statistics', '近 {n} 天': 'Last {n} days', '成员': 'Members', '折算费用': 'Cost at API prices',
-  '准确性': 'Accuracy', '退回补充的决策': 'Decisions sent back', '交叉审查发现问题': 'Cross reviews that found problems', '立即唤醒': 'Woke at once', '合并唤醒': 'Woke together', '不唤醒': 'Did not wake', '拦截的无效消息': 'Blocked as useless',
+  '准确性': 'Accuracy', '退回补充的决策': 'Decisions sent back', '交叉审查发现必须修的问题': 'Cross reviews that found something to fix first', '交叉审查还没有完成，仍要批准？': 'The cross review is not finished yet. Approve anyway?', '立即唤醒': 'Woke at once', '合并唤醒': 'Woke together', '不唤醒': 'Did not wake', '拦截的无效消息': 'Blocked as useless',
   // subscriptions
   '在终端登录': 'Sign in from a terminal', '复制': 'Copy', '已复制': 'Copied',
   '上限 {at}': 'Limit {at}', '用量上限': 'usage limit',
@@ -57,11 +57,23 @@ Object.assign(EN, {
   '另有 {n} 个不可用': '{n} more not available', '指定的订阅': 'subscription asked for', '等待用量重置': 'waits for the reset',
   '添加账号': 'Add an account', '选择 CLI': 'Choose a CLI', '名称，可留空': 'Name, optional', '已添加': 'Added', '拖动排序': 'Drag to reorder', '实验性': 'experimental',
   '停用 {name}？{who}正在使用，停用后暂停运行，重新启用后继续。': 'Turn off {name}? These run on it and pause until it is on again: {who}.', '移除 {name}？登录信息仍保留在本机，但不再使用。': 'Remove {name}? Its sign-in stays on this computer but is no longer used.',
+  // skills
+  '{cli} 自带': 'Built into {cli}', '自带 skill': 'Built-in skills', '未使用 {n}': 'Not used: {n}', '厂商自带': 'From the vendor', '随账号提供': 'Comes with the account', '本机添加': 'Added on this computer',
+  '已在“{where}”停用': 'Off in {where}', '使用你添加的同名 skill': 'Uses the one you added', '近 30 天运行 {n} 轮，使用 {m} 次': 'Last 30 days: {n} turns, used {m} times', '“{where}”近 30 天未使用': 'Not used in {where} for 30 days', 
+  '近 30 天在“{where}”使用过 {n} 次，仍要停用 {name}？': '{name} was used {n} times in {where} in the last 30 days. Turn it off anyway?', '“{where}”的记录还不够，不能确定用不到 {name}，仍要停用？': 'There is not enough on record for {where} to be sure that {name} is not needed. Turn it off anyway?',
+  '“{where}”已满 {n}/{n}': '{where} is full: {n}/{n}', '{n} 天未使用': 'Not used for {n} days', '不用它，结果一样': 'The same result without it', '不用它，结果更好': 'Better results without it',
+  '用于': 'Used in', '对照一次': 'Compare', '对照中': 'Comparing', '对照已排队，额度空闲时运行': 'Comparison queued, runs on spare quota', '更好 {better} · 一样 {same} · 更差 {worse}': 'better {better} · same {same} · worse {worse}',
+  '对照失败：{error}': 'Comparison failed: {error}', '未对照': 'Not compared', '适用的已完成任务': 'Finished tasks it is meant for', '{n} 次没有打开': 'not opened in {n}', '每个会话占 {n} token': '{n} tokens in every session', '停用后反而多占 {n} token': 'Takes {n} tokens more when off', '停用后不省上下文': 'Saves no context when off', '保留': 'Keep', '{n} 次': 'Used {n}×', '最近 {day}': 'Last {day}', '编辑': 'Edit', '启用': 'On', '无法在这里显示': 'Cannot be shown here',
+  '拖入文件夹或 SKILL.md': 'Drop a folder or SKILL.md', '选择文件夹': 'Choose a folder', '选择文件': 'Choose a file', 'GitHub 链接': 'GitHub link', '检查': 'Check', '选择一个': 'Choose one', '本机已有': 'On this computer',
+  '可运行的文件': 'Files that can run', '网络地址': 'Network addresses', '无': 'None', '隐藏字符': 'Hidden characters', '已有同名 skill（{where}），加入后替换': 'There is one of the same name ({where}). It is replaced', '换下': 'Replace', '加入': 'Add',
+  '返回': 'Back', '{name} 已启用': '{name} is on', '{name} 已停用': '{name} is off', '{name} 已移到“{where}”': '{name} moved to {where}', '{name} 已移除': '{name} removed', '{name} 已保留': '{name} is kept', '{name} 已恢复': '{name} restored',
+  '对照已排队：{n} 个已完成的任务，各做两遍': 'Comparison queued: {n} finished tasks, each done twice', '对照已取消': 'Comparison cancelled', '{name} 已加入“{where}”': '{name} added to {where}', '太大：最多 {n} 个文件、{m} MB': 'Too big: at most {n} files and {m} MB',
   // general
   '通用': 'General', '外观': 'Appearance', '跟随系统': 'System', '手机通知': 'Phone notifications', '发送测试通知': 'Send a test', '测试通知已发送': 'Test sent',
   '等待 {n} 个 agent 完成当前步骤': 'Waiting for the current step of agents: {n}', '更新并重启': 'Update and restart', '重启': 'Restart',
   '立即重启？正在运行的步骤会中断，重启后重新排队继续。': 'Restart now? Steps that are running are stopped and queued again.', '重启？不再开始新的步骤，等待正在运行的步骤完成后重启。': 'Restart? No new steps start; it restarts once the running ones are done.', '已开始重启': 'Restarting',
   // the team
+  '默认（{what}）': 'Default ({what})', '困难任务使用 {model}': 'Hard work: {model}', '上线前': 'Before a release', '交叉审查': 'Cross review',
   '自动（{name}）': 'Automatic ({name})',   '主 agent': 'Main agent', '新成员': 'New member', '添加下级': 'Add a member below', '新增': 'new', '已修改': 'changed', '将被移除': 'Will be removed', '恢复': 'Restore', '团队模板': 'Team templates',
   '{n} 名成员有未应用的修改': 'Members with changes not applied: {n}', '预览影响': 'Preview the effects', '移除成员': 'Remove member', '更换订阅后开启新会话，并交接未完成的工作。': 'Changing the subscription starts a new session, with a handover of unfinished work.', '其他模型名称': 'Another model name', '上级': 'Reports to',
   '访问网络': 'Network access', '不允许': 'Off', '允许': 'On', '网页可能包含误导 agent 的指令。': 'Web pages can contain instructions that mislead an agent.', '同时运行的临时 agent': 'One-off agents at once', '职责': 'Duties', '例如：测试': 'For example: Testing', '简介': 'Summary', '每行一条': 'One per line', '分工': 'Role', '负责的文件': 'Files', '补充要求': 'More instructions',

@@ -19,6 +19,7 @@ import { onlyOwnPages } from './origin.ts';
 import { occupancy } from './memory-budget.ts';
 import { loadMemory } from './memory.ts';
 import { getQuota, heldBy, listQuota, sinceReset } from './quota.ts';
+import { skillRoutes } from './skill-api.ts';
 import { usageReport } from './usage.ts';
 import { runningNow } from './progress.ts';
 import { logGone, logSize } from './log-store.ts';
@@ -35,9 +36,11 @@ import { Trouble } from './language.ts';
 import { KITS } from './scan.ts';
 import { MAX_ANSWER, readyMade, suggest, type Pace } from './suggest.ts';
 import { KINDS } from './kinds.ts';
+import { underReview } from './reviews.ts';
+import { usualFor, usualReview } from './routing.ts';
 import { addRuntime, FENCED, runtimes } from './runtimes/catalog.ts';
 import { which } from './runtimes/program.ts';
-import { abilitiesOf, addSubscription, canLead, listSubscriptions, loginCommand, nameOf, orderSubscriptions, removeSubscription, renameSubscription } from './subscriptions.ts';
+import { abilitiesOf, addSubscription, canLead, listSubscriptions, loginCommand, modelsOf, nameOf, orderSubscriptions, removeSubscription, renameSubscription } from './subscriptions.ts';
 import type { Scheduler } from './scheduler.ts';
 import {
   activeProjects,
@@ -87,7 +90,7 @@ const toolsHere = () => Object.fromEntries(Object.entries(runtimes()).map(([id, 
 const subscriptionsFor = (org: Org) =>
   listSubscriptions().map(({ id, vendor, name, named, home }) => {
     const limits = pauseLimits(org, id);
-    return { id, vendor, name, named, extra: home !== null, login: loginCommand(id), can: abilitiesOf(id, KINDS), leads: canLead(id), use: runtimeUse(org, id), agents: agentsOn(org, id), pauseAt: { five_hour: limits.pause_at_utilization, seven_day: limits.pause_at_weekly_utilization } };
+    return { id, vendor, name, named, extra: home !== null, login: loginCommand(id), can: abilitiesOf(id, KINDS), models: modelsOf(id), leads: canLead(id), use: runtimeUse(org, id), agents: agentsOn(org, id), pauseAt: { five_hour: limits.pause_at_utilization, seven_day: limits.pause_at_weekly_utilization } };
   });
 
 // The agents' tools (stateless: one server per request, identity from the bearer token).
@@ -474,8 +477,10 @@ export function createApp(
   });
 
   // ---- the organisation: the team as it is, what a change of it would mean, and the change itself ----
-  api.get('/projects/:id/org', (req, res) => {
-    res.json(orgDraft(req.params.id));
+  api.get('/projects/:id/org', async (req, res) => {
+    const org = loadOrg(req.params.id);
+    const jobs = await Promise.all([undefined, ...org.leads].map(async (l) => [l?.name ?? DIRECTOR, await usualFor(db, org, l)]));
+    res.json({ ...orgDraft(req.params.id), jobs: Object.fromEntries(jobs), review: org.review.enabled ? await usualReview(db, org) : null });
   });
   const orgChange = (change: (project: string, draft: unknown) => Promise<Plan>) => async (req: Request, res: Response) => {
     try {
@@ -532,6 +537,8 @@ export function createApp(
     void scheduler?.tick();
     return { id: org.id, name: org.name };
   }));
+
+  skillRoutes(api, step, db, scheduler);
 
   // The pages of the project, running (preview/index.ts).
   api.get('/projects/:id/preview', step((req) => previews.look(String(req.params.id), req.query.key ? String(req.query.key) : undefined)));
@@ -590,6 +597,10 @@ export function createApp(
     if (files.length && d.kind === 'open' && answer.rework === undefined && !answer.text?.trim())
       answer.text = `（见附件：${files.map((f) => f.name).join('、')}）`;
     const err = checkAnswer(d, answer);
+    if (!err && d.kind === 'deploy' && answer.answers?.deploy?.option === 'go' && req.body.unreviewed !== true && (await underReview(db, d.id))) {
+      res.status(409).json({ error: '交叉审查还没有完成', review: true }); // the page asks once more
+      return;
+    }
     if (err) {
       res.status(400).json({ error: err });
       return;

@@ -1,4 +1,4 @@
-import { createWriteStream, writeFileSync } from 'node:fs';
+import { createWriteStream, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -7,9 +7,34 @@ import type { RateLimitInfo } from '../quota.ts';
 import { specOf } from './catalog.ts';
 import { CLAUDE_LIMIT_TEXT, claudeLimitResetAt, parseClaudeRateLimit } from './claude-limits.ts';
 import { agentEnv, runCli } from './env.ts';
-import type { Account, AskOutcome, AskRequest, ProbeResult, RunOutcome, RunRequest, Runtime } from './types.ts';
+import type { OwnSkill } from './own-skills.ts';
+import type { Account, AskOutcome, AskRequest, Model, ProbeResult, RunOutcome, RunRequest, Runtime } from './types.ts';
 
 const ASK_TIMEOUT_MS = 5 * 60_000;
+const TALK_TIMEOUT_MS = 30_000;
+
+const noTools = (): string => {
+  const mcp = join(tmpdir(), 'coord-probe-mcp.json');
+  writeFileSync(mcp, '{"mcpServers":{}}');
+  return mcp;
+};
+
+// What there is to call has the descriptions, what fills the context says which of it an agent is told about and where
+// that comes from.
+export function readClaudeSkills(commands: any, usage: any): OwnSkill[] | undefined {
+  if (!Array.isArray(usage?.skills?.skillFrontmatter)) return;
+  const said = new Map<string, string>((commands?.commands ?? []).map((c: any) => [String(c.name), String(c.description ?? '').slice(0, -String(c.descriptionEnding ?? '').length || undefined)]));
+  const origins: Record<string, OwnSkill['origin']> = { 'built-in': 'vendor', bundled: 'vendor', syncedSkills: 'account', userSettings: 'user', plugin: 'user' };
+  return usage.skills.skillFrontmatter
+    .filter((s: any) => origins[s.source])
+    .map((s: any) => ({
+      name: String(s.name),
+      description: (said.get(s.name) ?? [...said].find(([n]) => n.endsWith(`:${s.name}`))?.[1] ?? '').trim(),
+      origin: origins[s.source],
+      path: s.path ? String(s.path) : null,
+      ...(Number.isInteger(s.tokens) && { tokens: s.tokens }),
+    }));
+}
 
 // Drives the Claude Code CLI in headless mode (`claude -p`), so it runs on the user's
 // subscription login. One call = one turn of a long-lived agent; the session is resumed by id.
@@ -23,6 +48,10 @@ export class ClaudeCodeRuntime implements Runtime {
   }
 
   run(req: RunRequest): Promise<RunOutcome> {
+    if (req.skillsOff?.length) {
+      const settings = { ...JSON.parse(readFileSync(req.settingsPath, 'utf8')), skillOverrides: Object.fromEntries(req.skillsOff.map((s) => [s, 'off'])) };
+      writeFileSync(req.settingsPath, JSON.stringify(settings, null, 2));
+    }
     const args = [
       '-p',
       '--output-format', 'stream-json',
@@ -74,6 +103,7 @@ export class ClaudeCodeRuntime implements Runtime {
         return;
       }
       if (ev.session_id) out.sessionId = ev.session_id;
+      if (ev.type === 'system' && ev.subtype === 'init' && ev.model) out.model = String(ev.model);
       const callUsage = ev.type === 'assistant' ? ev.message?.usage : null;
       if (callUsage) {
         const ctx = (callUsage.input_tokens ?? 0) + (callUsage.cache_read_input_tokens ?? 0) + (callUsage.cache_creation_input_tokens ?? 0);
@@ -142,15 +172,64 @@ ${stderr}`;
     return { installed, loggedIn: status?.loggedIn ?? ok, plan: status?.subscriptionType ?? null, can: { code: true, review: true, research: true, search: true, image: false } };
   }
 
+  async skills(): Promise<OwnSkill[]> {
+    return this.talk(async (ask) => {
+      const list = readClaudeSkills(await ask({ subtype: 'initialize' }), await ask({ subtype: 'get_context_usage' }));
+      if (!list) throw new Error('it does not say which skills it has');
+      return list;
+    });
+  }
+
+  async models(): Promise<Model[]> {
+    return this.talk(async (ask) => {
+      const offered: any[] = (await ask({ subtype: 'initialize' }))?.models ?? [];
+      const usual = offered.find((m) => m.value === 'default')?.resolvedModel;
+      const list: Model[] = [];
+      for (const m of offered.filter((x) => x.value !== 'default')) {
+        await ask({ subtype: 'set_model', model: m.value });
+        const effort = (await ask({ subtype: 'get_settings' }))?.applied?.effort ?? null;
+        const is = String(m.resolvedModel ?? m.value);
+        list.push({ id: String(m.value), is, label: String(m.displayName ?? m.value), effort, usual: is === usual && !list.some((x) => x.usual), ...(m.overflow && { old: true }) });
+      }
+      return list;
+    });
+  }
+
+  // Asks what the terminal asks it when it opens: no model is called.
+  private talk<T>(what: (ask: (request: object) => Promise<any>) => Promise<T>): Promise<T> {
+    const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--mcp-config', noTools(), '--strict-mcp-config'];
+    const child = spawn(this.bin, args, { cwd: tmpdir(), env: agentEnv(this.signIn), stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+    const waiting = new Map<string, (answer: any) => void>();
+    const gone = new Promise<never>((_, reject) => {
+      const end = () => reject(new Error('it did not answer'));
+      const timer = setTimeout(end, TALK_TIMEOUT_MS);
+      child.on('error', end);
+      child.on('close', () => (clearTimeout(timer), end()));
+    });
+    child.stdin!.on('error', () => undefined);
+    createInterface({ input: child.stdout! }).on('line', (line) => {
+      try {
+        const { type, response } = JSON.parse(line);
+        if (type === 'control_response') waiting.get(response.request_id)?.(response.response);
+      } catch {
+        // not one of its answers
+      }
+    });
+    const ask = (request: object) => new Promise<any>((resolve) => {
+      const id = String(waiting.size);
+      waiting.set(id, resolve);
+      child.stdin!.write(`${JSON.stringify({ type: 'control_request', request_id: id, request })}\n`);
+    });
+    return Promise.race([what(ask), gone]).finally(() => child.kill());
+  }
+
   // A one-word call on the cheapest model with a minimal system prompt and no tools: when the
   // limit is hit it is refused at once and costs nothing; otherwise a few hundred tokens.
   probe(): Promise<ProbeResult> {
-    const mcp = join(tmpdir(), 'coord-probe-mcp.json');
-    writeFileSync(mcp, '{"mcpServers":{}}');
     const args = [
       '-p', '--output-format', 'stream-json', '--verbose',
       '--model', specOf('claude').probeModel, '--max-turns', '1',
-      '--mcp-config', mcp, '--strict-mcp-config',
+      '--mcp-config', noTools(), '--strict-mcp-config',
       '--system-prompt', 'Reply with the single word ok.',
       '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
     ];

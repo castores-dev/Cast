@@ -262,7 +262,7 @@ test('a task of its own, from a sub agent to the release card and to main', asyn
   await tell('等我看一下');
   await idle();
   assert.equal(own, true, 'nor can it say yes itself');
-  await api(`/decisions/${card.id}/answer`, { answers: { deploy: { option: 'go' } } });
+  await api(`/decisions/${card.id}/answer`, { answers: { deploy: { option: 'go' } }, unreviewed: true });
   await waitFor(async () => sh(remote, 'ls-tree', '--name-only', 'main').includes('home.html'), 'main to move');
   await idle();
   assert.equal(sh(p.worktree('director'), 'status', '--porcelain'), '');

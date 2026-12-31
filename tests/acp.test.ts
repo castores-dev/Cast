@@ -204,6 +204,12 @@ test('whether it is there and signed in, without a call to a model', { skip }, a
   assert.match((await runtime('limit').probe()).error!, /premium requests/);
 });
 
+test('its models, with the one it starts with, without a call to a model', { skip }, async () => {
+  const list = await runtime('standing').models();
+  assert.deepEqual(list.map((m) => [m.id, m.label, m.effort]), [['small', 'small', null], ['big', 'big', null]]);
+  assert.equal(list.filter((m) => m.usual).length, 1);
+});
+
 test('which program a command starts', () => {
   const own = (n: string) => (mkdirSync(join(dir, n)), join(dir, n));
   const script = programOf(tool, own('o1'));

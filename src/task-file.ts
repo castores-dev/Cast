@@ -288,7 +288,7 @@ export async function taskFile(db: Db, task: Task): Promise<TaskFile> {
     tests: [...tests.values()].sort((a, b) => Date.parse(b.at ?? '') - Date.parse(a.at ?? '') || 0),
     subs: turns.filter((t) => t.kind === 'worker').map((t) => ({
       id: t.id, title: t.title!, runtime: t.runtime, status: t.result?.status && t.status === 'done' ? t.result.status : t.status,
-      summary: t.result?.summary ?? '', issues: t.result?.issues ?? [], merged: Boolean((t.result as { merged?: boolean } | null)?.merged),
+      summary: t.result?.summary ?? '', issues: [...(t.result?.must_fix ?? []).map((f) => f.problem), ...(t.result?.issues ?? [])], merged: Boolean((t.result as { merged?: boolean } | null)?.merged),
     })),
     uncommitted: left.map((path) => ({ path, sure: alone })),
     judgement: judged ? { ...judged, newer: newer(judged.at) } : null,

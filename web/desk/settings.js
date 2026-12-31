@@ -1,12 +1,13 @@
 'use strict';
 
 // ---- everything that is not the conversation, behind one button ----
-// A page is { title, html(), load?(), count?() }. What is pressed carries data-do (a name in DO) and data-v, what is typed
-// data-bind (a name in BIND). team.js and new.js add their pages and actions here.
+// A page is { title, html(), load?(), count?(), back?() }. What is pressed carries data-do (a name in DO) and data-v, what is typed
+// data-bind (a name in BIND). team.js, skills.js and new.js add their pages and actions here.
 const PAGES = {};
 const DO = {};
 const BIND = {};
-const PAGE_GROUPS = [['tasks', 'changes', 'tests', 'reports', 'ctx', 'members', 'stats'], ['subs', 'projects', 'general']]; // of the open project, of all
+const PAGE_GROUPS = [['tasks', 'changes', 'ctx', 'members', 'stats'], ['subs', 'skills', 'projects', 'general']]; // of the open project, of all
+const UNDER = { tests: 'stats', reports: 'stats' }; // pages that are reached from another one
 const ALONE = ['projects', 'general']; // what there is before the first project
 
 const pressed = (yes) => `aria-pressed="${Boolean(yes)}"`;
@@ -23,7 +24,9 @@ const input = (bind, value, hint = '', label = hint, more = '') => `<input data-
 const area = (bind, value, rows, hint = '', label = hint) => `<textarea data-bind="${esc(bind)}" rows="${rows}" placeholder="${esc(hint)}" aria-label="${esc(label)}">${esc(value)}</textarea>`;
 const btn = (act, label, v = '', kind = '') => `<button type="button" class="btn ${kind}" data-do="${esc(act)}" data-v="${esc(v)}">${label}</button>`;
 const setting = (name, control, note = '') => `<div class="s-row"><div><h3>${name}</h3>${note ? `<p>${note}</p>` : ''}</div>${control}</div>`;
-const heading = (title, right = '') => `<header><h1>${title}</h1>${right}</header>`;
+const heading = (title, right = '', back = '') => `<header>${back}<h1>${title}</h1>${right}</header>`;
+const backTo = (page) => `<button type="button" class="back" data-do="page" data-v="${page}">‹ ${PAGES[page].title()}</button>`;
+DO.page = (id) => Settings.show(id);
 const none = (text) => `<p class="none">${text}</p>`;
 const part = (title, rows) => (rows.length ? `<h2>${title}</h2>${rows.join('')}` : ''); // nothing of it: no heading either
 const bar = (share) => `<span class="pc"><i style="width:${Math.min(100, Math.round(share * 100))}%"></i></span>`;
@@ -38,7 +41,7 @@ const Settings = (() => {
   let cur = 'tasks';
   let held = false; // a slider is being moved
 
-  const navItem = (id) => `<button type="button" data-page="${id}"${id === cur ? ' aria-current="page"' : ''}>${PAGES[id].title()}<i>${PAGES[id].count?.() || ''}</i></button>`;
+  const navItem = (id) => `<button type="button" data-page="${id}"${id === (UNDER[cur] ?? cur) ? ' aria-current="page"' : ''}>${PAGES[id].title()}<i>${PAGES[id].count?.() || ''}</i></button>`;
   // what is typed must not be drawn anew under the fingers, unless something was pressed
   function draw(force) {
     if (root.hidden || (!state && !ALONE.includes(cur))) return;
@@ -50,7 +53,10 @@ const Settings = (() => {
     if (setHtml(nav, state ? `<h2>${esc(here()?.name)}</h2>${PAGE_GROUPS[0].map(navItem).join('')}${all}` : all) && focused) $(`[data-page="${focused}"]`, nav).focus();
     const key = inside && ['do', 'bind', 'limit', 'grip'].filter((k) => active.dataset[k] !== undefined).map((k) => `[data-${k}="${CSS.escape(active.dataset[k])}"]${k === 'do' ? `[data-v="${CSS.escape(active.dataset.v)}"]` : ''}`)[0];
     const [from, to] = [active?.selectionStart, active?.selectionEnd];
-    if (!setHtml(body, PAGES[cur].html()) || !key) return;
+    const scrolled = [...body.querySelectorAll('[data-scroll]')].map((x) => [x.dataset.scroll, x.scrollTop]);
+    if (!setHtml(body, PAGES[cur].html())) return;
+    for (const [name, top] of scrolled) $(`[data-scroll="${CSS.escape(name)}"]`, body)?.scrollTo(0, top);
+    if (!key) return;
     const again = $(key, body);
     again?.focus({ preventScroll: true });
     if (again?.matches('textarea, input:not([type])')) again.setSelectionRange(from, to);
@@ -92,7 +98,8 @@ const Settings = (() => {
     if (openMenu) {
       openMenu = '';
       draw(true);
-    } else close();
+    } else if (PAGES[cur].back?.()) draw(true);
+    else close();
   });
   const below = (b) => b?.parentElement.querySelector(':scope > :is(ul, .s-in, .o-in)');
   body.addEventListener('click', (e) => {
@@ -280,7 +287,7 @@ PAGES.reports = {
   },
   html() {
     if (!reported) return heading(t('汇报')) + none(t('正在读取…'));
-    return heading(t('汇报')) + (reported.list.map((r) => folded(`report-${r.id}`, `<span class="t"><b>${esc(gist(r.text))}</b></span><time>${when(r.at)}</time>`, () => reportHtml(r))).join('') || none(t('暂无汇报')))
+    return heading(t('汇报'), '', backTo('stats')) + (reported.list.map((r) => folded(`report-${r.id}`, `<span class="t"><b>${esc(gist(r.text))}</b></span><time>${when(r.at)}</time>`, () => reportHtml(r))).join('') || none(t('暂无汇报')))
       + (reported.more ? `<div class="s-more">${btn('more-reports', t('显示更早的汇报'), '', 'quiet')}</div>` : '');
   },
 };
@@ -340,10 +347,11 @@ PAGES.stats = {
     const k = (n) => (n == null ? '–' : `${Math.round(n / 1000)}k`);
     const { agents, workers, messages: m, accuracy: a } = usage;
     const of = (n, all) => `<code>${n} / ${all}</code>`;
-    return heading(t('统计'), `<p class="s-note">${t('近 {n} 天', { n: usage.days })}</p>`)
+    return heading(t('统计'), `<span class="k-acts">${btn('page', t('测试'), 'tests', 'quiet')}${btn('page', t('汇报'), 'reports', 'quiet')}</span>`)
+      + `<p class="s-note">${t('近 {n} 天', { n: usage.days })}</p>`
       + `<div class="scroll" style="overflow-x:auto"><table><thead><tr><th>${t('成员')}</th><th>${t('运行')}</th><th>${t('折算费用')}</th><th>${t('平均上下文')}</th><th>${t('最大上下文')}</th><th>${t('新会话')}</th></tr></thead><tbody>${agents.map((x) => `<tr><th>${esc(titleOf(agentByName(x.name)) || word(x.title))}</th><td>${x.runs}</td><td>${money(x.cost)}</td><td>${k(x.avg_context)}</td><td>${k(x.max_context)}</td><td>${x.fresh_sessions}</td></tr>`).join('')}</tbody></table></div>`
       + (workers.length ? `<h2>${t('临时 agent')}</h2><table><thead><tr><th>${t('模型')}</th><th>${t('运行')}</th><th>${t('折算费用')}</th></tr></thead><tbody>${workers.map((w) => `<tr><th>${esc(subName(w.runtime))} · ${esc(t(w.model))}</th><td>${w.n}</td><td>${money(w.cost)}</td></tr>`).join('')}</tbody></table>` : '')
-      + `<h2>${t('准确性')}</h2>${setting(t('退回补充的决策'), of(a.reworked, a.answered))}${setting(t('交叉审查发现问题'), of(a.reviews_with_issues, a.reviews))}`
+      + `<h2>${t('准确性')}</h2>${setting(t('退回补充的决策'), of(a.reworked, a.answered))}${setting(t('交叉审查发现必须修的问题'), of(a.reviews_with_issues, a.reviews))}`
       + `<h2>${t('消息')}</h2>${[[t('立即唤醒'), m.urgent], [t('合并唤醒'), m.normal], [t('不唤醒'), m.info], [t('拦截的无效消息'), m.refused]].map(([name, n]) => setting(name, `<code>${n}</code>`)).join('')}`;
   },
 };
@@ -353,6 +361,10 @@ const OTHER = 'other'; // a tool that is not on the list, by the command that st
 const newAccount = { vendor: null, name: '', command: '' };
 const names = {}; // what is being typed as the name of a subscription
 const vendorOf = (s) => state.runtimes[s.vendor];
+// The model and the effort that it really runs with: what has been chosen, else what the tool takes by itself.
+const modelOf = (s, id) => s?.models.find((m) => (id ? m.id === id || m.is === id : m.usual));
+const modelText = (s, id, effort) => [modelOf(s, id)?.label ?? (id || t('默认模型')), effort || modelOf(s, id)?.effort].filter(Boolean).join(' · ');
+const usualText = (what) => (what ? t('默认（{what}）', { what }) : t('默认'));
 const usersOf = (s) => s.agents.map((title) => state.agents.find((a) => a.title === title)).filter(Boolean);
 const namesOf = (s) => usersOf(s).map(titleOf).join(COMMA);
 // How to sign in, for an account that is not; nothing while all is well.
@@ -412,6 +424,7 @@ PAGES.subs = {
   async load() {
     accounts = await api('/accounts').catch(() => ({}));
     renderDials();
+    await loadSkills();
   },
   open(id) {
     if (id) opened.add(`sub-${id}`);
@@ -432,6 +445,8 @@ PAGES.subs = {
         ${setting(t('用途'), pickOne(`use:${s.id}`, uses, s.use, t('用途')))}
         ${limits.map((w) => limitHtml(s, w)).join('')}
         ${setting(t('能力'), canHtml(s, true))}
+        ${modelOf(s) ? setting(t('默认模型'), `<code>${esc(modelText(s))}</code>`) : ''}
+        ${ownOf(s.vendor) ? setting(t('自带 skill'), btn('own-of', ownOf(s.vendor).skills.length, s.vendor)) : ''}
         ${crewOf(s).length ? setting(t('成员'), `<span class="many">${esc(crewOf(s).map(titleOf).join(COMMA))}</span>`) : ''}
         ${s.extra ? `<div class="s-end">${btn('remove-sub', t('移除账号'), s.id)}</div>` : ''}</div>`;
       return `<section class="o-row${top.includes(s) ? ' top' : ''}${rest ? ' off' : ''}" data-id="${esc(s.id)}"${s.use === 'off' ? '' : ' data-on'}>${all.length > 1 ? `<button type="button" class="grip" data-grip="${esc(s.id)}" title="${t('拖动排序')}" aria-label="${esc(t('调整 {name} 的顺序：第 {i} 位，共 {n} 位，按上下键移动', { name: s.name, i: i + 1, n: all.length }))}">${ic('grip')}</button>` : '<span></span>'}<button type="button" data-do="fold" data-v="${esc(key)}" aria-expanded="${opened.has(key)}"><span class="o-dial">${dialSvg(win)}</span><span><b>${esc(s.name)}${vendorOf(s).untried ? `<i>${t('实验性')}</i>` : ''}</b><small>${esc(facts)}</small></span>${canHtml(s)}${crewHtml(s)}</button>${inside}</section>`;

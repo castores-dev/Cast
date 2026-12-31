@@ -5,7 +5,7 @@ import { readAccounts, writeAccounts } from './accounts-file.ts';
 import { config } from './config.ts';
 import { EVERYBODY, type Can, type Kind } from './kinds.ts';
 import { isRuntime, removeRuntime, runtimes, specOf } from './runtimes/catalog.ts';
-import type { Account } from './runtimes/types.ts';
+import type { Account, Model } from './runtimes/types.ts';
 
 // A subscription is one account at one vendor. A vendor's first one has the vendor's own id ('claude')
 // and is whatever its CLI is signed in to; every further one is numbered ('claude-2') and signs in to a
@@ -131,6 +131,14 @@ export const isSignedIn = (id: string): boolean | undefined => said.get(id)?.log
 export const canLead = (id: string): boolean => specOf(vendorOf(id)).standing || said.get(id)?.standing === true;
 // undefined: it has not said
 export const canSee = (id: string): boolean | undefined => said.get(id)?.sees;
+
+// The models that each account was offered when it was last asked (scheduler.ts); before that, nothing.
+const offered = new Map<string, Model[]>();
+export const noteModels = (id: string, list: Model[]): void => void offered.set(id, list);
+export const modelsOf = (id: string): Model[] => offered.get(id) ?? [];
+// Whether this vendor's tool can be started with it: as listed here, or as it has said itself.
+export const hasModel = (vendor: string, model: string): boolean =>
+  specOf(vendor).models.includes(model) || [...offered].some(([id, list]) => vendorOf(id) === vendor && list.some((m) => m.id === model || m.is === model));
 
 // A tool may offer what the plan does not include, and some say nothing at all. So what came of really trying
 // counts more, for a while: plans and tools change.

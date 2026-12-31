@@ -6,6 +6,7 @@
 const drafts = {}; // project → its draft
 const team = () => (Settings.page === 'projects' ? setup?.team : drafts[project]);
 let plan = null; // what the draft would mean, once it has been asked for: the server's answer and { heirs }
+let usual = null; // what one-shot agents run on: { project, jobs: { member → by kind }, review }
 let agentInfo = null; // { id, runs, messages } of the member whose page is open
 let wakeReason = '';
 let wish = '';
@@ -43,7 +44,8 @@ const leading = () => (state ?? setup.basics).subscriptions.filter((s) => s.lead
 const itsOwn = (p) => p.runtime ?? leading()[0]?.id ?? (state ?? setup.basics).subscriptions[0].id;
 const mainChoices = (now) => [['', t('自动（{name}）', { name: subName(itsOwn({ runtime: null })) })], ...(state ?? setup.basics).subscriptions.filter((s) => s.id === now || (s.leads && s.use === 'full')).map((s) => [s.id, s.name])];
 const runtimeOf = (p) => (state ?? setup.basics).runtimes[subscription(itsOwn(p))?.vendor ?? p.runtime];
-const runsOn = (p) => [subName(itsOwn(p)), p.model || t('默认模型'), p.effort].filter(Boolean).join(' · ');
+const accountOf = (p) => (state ?? setup.basics).subscriptions.find((s) => s.id === itsOwn(p));
+const runsOn = (p) => `${subName(itsOwn(p))} · ${modelText(accountOf(p), p.model, p.effort)}`;
 
 function rowsHtml() {
   const all = team();
@@ -74,14 +76,15 @@ PAGES.members = {
   async load() {
     const asked = project;
     if (drafts[asked] && changesIn(drafts[asked]).length) return; // what has been changed stays
-    const { templates, maxLevels, ...now } = await api(inProject('/org'));
+    const { templates, maxLevels, jobs, review, ...now } = await api(inProject('/org'));
+    usual = { project: asked, jobs, review };
     drafts[asked] = { ...structuredClone(now), was: now, templates, maxLevels, member: drafts[asked]?.member ?? null };
   },
   html() {
     if (!team()) return heading(t('成员')) + none(t('正在读取…'));
     if (plan) return planHtml();
     if (team().member) return memberHtml(team().member);
-    return heading(t('成员')) + rowsHtml() + templatesHtml() + saveHtml();
+    return heading(t('成员')) + rowsHtml() + reviewHtml() + templatesHtml() + saveHtml();
   },
 };
 
@@ -97,8 +100,9 @@ function memberHtml(name) {
   const lead = !isHead(name);
   const agent = !team().fresh && agentByName(name);
   const rt = runtimeOf(p);
-  const usual = ['', t('默认')];
-  const models = [usual, ...rt.models.map((x) => [x, x])];
+  const account = accountOf(p);
+  const offers = account.models.filter((m) => !m.old || m === modelOf(account, p.model)).map((m) => [m === modelOf(account, p.model) && p.model ? p.model : m.id, esc(m.label)]);
+  const models = [['', esc(usualText(modelOf(account)?.label))], ...(offers.length ? offers : rt.models.map((x) => [x, x]))];
   const mine = [name, ...below(name)];
   const bosses = lead && ['director', ...team().leads.map((l) => l.name)].filter((n) => !mine.includes(n) && levelOf(n) + 1 + height(name) <= team().maxLevels);
   const field = (key, label, control) => `<label>${label}${control(`m:${key}`, shown(p[key]))}</label>`;
@@ -107,11 +111,11 @@ function memberHtml(name) {
     + (name === 'director' ? '' : agent ? portraitHtml(agent) : pictureOf(name, 'big'))
     + `<h2>${t('运行')}</h2>${setting(t('订阅'), menu('m-runtime', name === 'director' ? mainChoices(p.runtime) : standing(p.runtime).map((s) => [s.id, s.name]), p.runtime ?? '', t('订阅')))}
       ${setting(t('模型'), menu('m-model', models, p.model ?? '', t('模型'), t('其他模型名称')))}
-      ${setting(t('思考强度'), pickOne('m-effort', [usual, ...rt.efforts.map((x) => [x, x])], p.effort ?? '', t('思考强度')))}`
+      ${setting(t('思考强度'), pickOne('m-effort', [['', esc(usualText(modelOf(account, p.model)?.effort))], ...rt.efforts.map((x) => [x, x])], p.effort ?? '', t('思考强度')))}`
     + (!lead ? '' : `
       ${setting(t('上级'), menu('m-boss', bosses.map((n) => [n, nameIn(n)]), p.reports_to, t('上级')))}
       ${setting(t('访问网络'), pickOne('m-network', [['', t('不允许')], ['yes', t('允许')]], p.allow_network ? 'yes' : '', t('访问网络')), p.allow_network ? t('网页可能包含误导 agent 的指令。') : '')}
-      ${setting(t('同时运行的临时 agent'), pickOne('m-workers', [0, 1, 2, 3, 4, 5].map((n) => [n, n]), p.max_workers, t('同时运行的临时 agent')))}
+      ${setting(t('同时运行的临时 agent'), pickOne('m-workers', [0, 1, 2, 3, 4, 5].map((n) => [n, n]), p.max_workers, t('同时运行的临时 agent')))}`) + jobsHtml(name) + (!lead ? '' : `
       <h2>${t('分工')}</h2><div class="s-form">
         ${field('title', t('名称'), (b, v) => input(b, v, t('例如：测试'), t('名称'), 'maxlength="40"'))}
         ${field('intro', t('简介'), (b, v) => input(b, v, '', t('简介'), 'maxlength="300"'))}
@@ -120,6 +124,15 @@ function memberHtml(name) {
         ${field('notes', t('补充要求'), (b, v) => area(b, v, 4, '', t('补充要求')))}</div>`)
     + (agent ? historyHtml(agent) : '') + (team().fresh ? '' : saveHtml());
 }
+// What does the work that is handed on, by the order of the subscriptions and as this member's entry says.
+const jobText = (u) => `<span class="many">${esc(`${subName(u.runtime)} · ${modelText(subscription(u.runtime), u.model, u.effort)}`)}</span>`;
+const jobsOf = () => (!team().fresh && usual?.project === project ? usual : null);
+const jobsHtml = (name) => part(t('临时 agent'), (jobsOf()?.jobs[name] ?? []).map((u) => {
+  const s = subscription(u.runtime);
+  const hard = u.hard && modelText(s, u.hard.model, u.hard.effort);
+  return setting(KINDS[u.kind](), jobText(u), hard && hard !== modelText(s, u.model, u.effort) ? esc(t('困难任务使用 {model}', { model: hard })) : '');
+}));
+const reviewHtml = () => (jobsOf()?.review ? part(t('上线前'), [setting(t('交叉审查'), jobText(jobsOf().review))]) : '');
 // an uploaded photo: as it is, or a cartoon after it
 function photoHtml() {
   const busy = cartoon === 'busy';

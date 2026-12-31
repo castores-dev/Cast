@@ -130,7 +130,7 @@ test('idea → task → lead decision → CEO answer → deploy card → main mo
   const branchSha = sh(p.worktree('web'), 'rev-parse', 'HEAD');
   assert.equal(deploy.action.sha, branchSha);
 
-  const r = await post(`/decisions/${deploy.id}/answer`, { answers: { deploy: { option: 'go' } } });
+  const r = await post(`/decisions/${deploy.id}/answer`, { answers: { deploy: { option: 'go' } }, unreviewed: true });
   assert.equal(r.deployed, branchSha);
   assert.equal(sh(dir, '--git-dir', remote, 'rev-parse', 'main'), branchSha);
 
@@ -778,7 +778,7 @@ test('a deploy request gets a cross-vendor review attached to the card', async (
   let reviewerPrompt = '';
   fake.script('reviewer', async (_t, req) => {
     reviewerPrompt = req.prompt;
-    return { resultText: '```json\n{"status":"done","summary":"可以部署，没发现问题","issues":["review-me.py 没有测试"]}\n```' };
+    return { resultText: '```json\n{"status":"done","summary":"可以部署，没发现问题","must_fix":[],"later":["review-me.py 没有测试"]}\n```' };
   });
   let card = '';
   const deploy = async (t: any) => {
@@ -1020,7 +1020,7 @@ test('settings page: a subscription that is switched off starts nothing, not eve
   await db.query(`UPDATE agents SET wake_requested_at = NULL, wake_reasons = '{}' WHERE project_id = 'demo'`);
   await post('/projects/demo/subscriptions/claude', { use: 'off', five_hour: 0.8 });
   assert.deepEqual(await of('claude'), {
-    ...{ id: 'claude', vendor: 'claude', name: 'Claude Code', named: false, extra: false, login: 'claude auth login', can: { code: true, review: true, research: true }, leads: true },
+    ...{ id: 'claude', vendor: 'claude', name: 'Claude Code', named: false, extra: false, login: 'claude auth login', can: { code: true, review: true, research: true }, models: [], leads: true },
     ...{ use: 'off', agents: ['看板主任', '档案员'], pauseAt: { five_hour: 0.8, seven_day: 0.95 } },
   });
   await post('/projects/demo/subscriptions/codex', { use: 'off' });
@@ -1076,7 +1076,8 @@ test('a second account at a vendor: named, given to an agent, which starts a new
   const used: string[] = [];
   let spawned = '';
   fake.script('web', async (t) => void (spawned = (await t.call('spawn_worker', { title: 't', brief: 'b', acceptance: 'a', write: false })).text));
-  const s = new Scheduler(db, (runtime) => (used.push(runtime), fake), { mcpUrl: `${base}/mcp`, tickMs: 50 });
+  const on = (runtime: string) => Object.assign(Object.create(fake), { run: (req: any) => (used.push(runtime), fake.run(req)) });
+  const s = new Scheduler(db, on, { mcpUrl: `${base}/mcp`, tickMs: 50 });
   s.start();
   try {
     await store.requestWake(db, web.id, '有活');

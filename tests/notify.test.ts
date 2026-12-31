@@ -94,6 +94,7 @@ test('cards waiting too long are pushed once per repeat window, up to the limit'
 
   const quiet = { ...policy, max_reminders: 9, quiet_hours: [23, 8] as [number, number] };
   assert.equal(await notify.remindOverdueDecisions(db, notifier, 'demo', quiet, new Date(2026, 11, 21, 2)), 0, 'quiet hours');
+  await db.query('DELETE FROM decisions'); // else the scheduler of the next test may remind of it, too
 });
 
 test('an agent that keeps failing raises one alert', async () => {

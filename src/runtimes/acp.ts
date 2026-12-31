@@ -11,7 +11,8 @@ import { agentEnv } from './env.ts';
 import { historyOf } from './history.ts';
 import { NoProgram, programOf, which } from './program.ts';
 import { KEYCHAINS, SANDBOX_EXEC, seatbelt } from './seatbelt.ts';
-import type { Account, ProbeResult, RunOutcome, RunRequest, Runtime } from './types.ts';
+import { skillsOfHome, type OwnSkill } from './own-skills.ts';
+import type { Account, Model, ProbeResult, RunOutcome, RunRequest, Runtime } from './types.ts';
 
 // Drives any command line tool that speaks the Agent Client Protocol (https://agentclientprotocol.com, version 1):
 // JSON-RPC, a message per line, over the standard input and output of the tool. One call = one one-shot agent, or
@@ -410,7 +411,9 @@ export class AcpRuntime implements Runtime {
     // no "append to system prompt": the project's rules and the role instructions lead the first prompt of a session
     const rules = ['AGENTS.md', 'CLAUDE.md'].map((f) => join(req.cwd, f)).find(existsSync);
     const lead = resume ? [] : [rules && readFileSync(rules, 'utf8').trim(), ABOUT(may), readFileSync(req.roleFile, 'utf8')];
-    const prompt = [...lead, req.prompt].filter(Boolean).join('\n\n---\n\n');
+    // the protocol has no switch for a skill
+    const without = req.skillsOff?.length ? `这个项目不用下面这些自带的 skill，不要读，也不要照着做：${req.skillsOff.join('、')}` : '';
+    const prompt = [...lead, without, req.prompt].filter(Boolean).join('\n\n---\n\n');
     const out = await this.turn(
       { cwd: req.cwd, may, team, resume, images: req.images, signal: req.signal, env: req.env, addDirs: req.addDirs, denied: req.deniedPaths, log: (o) => log.write(JSON.stringify({ at: new Date().toISOString(), ...o }) + '\n'), pictures: `${req.logPath}.pictures` },
       prompt, req.model, req.effort,
@@ -418,6 +421,22 @@ export class AcpRuntime implements Runtime {
     if (out.error) log.write(JSON.stringify({ type: 'error', message: out.error }) + '\n');
     log.end();
     return out;
+  }
+
+  skills(): Promise<OwnSkill[]> {
+    return skillsOfHome(this.home);
+  }
+
+  // What a new session has to choose from, and what stands there when nobody chooses.
+  async models(): Promise<Model[]> {
+    const job = { cwd: null, may: { write: false, online: false, commands: false }, signal: AbortSignal.timeout(2 * START_MS) };
+    return this.open(job, async (talk) => {
+      await this.enter(talk, job);
+      const select = (category: string) => talk.session.configOptions?.find((o: any) => o.category === category && o.type === 'select');
+      const model = select('model');
+      const effort = select('thought_level')?.currentValue ?? null;
+      return (model?.options ?? []).flatMap((o: any) => o.options ?? [o]).map((o: any) => ({ id: String(o.value), is: String(o.value), label: String(o.name ?? o.value), effort, usual: o.value === model.currentValue }));
+    });
   }
 
   // Opening a session calls no model: a tool that nobody is signed in to refuses it.

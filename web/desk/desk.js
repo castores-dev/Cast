@@ -81,6 +81,7 @@ function onChange({ projectId, type }) {
     if (Settings.open && Settings.page === 'reports' && what.includes('briefing')) await Settings.load();
     if (Settings.open && ['changes', 'tests'].includes(Settings.page) && what.some((x) => ['run', 'worker', 'agent', 'decision'].includes(x))) await Settings.load();
     if (Settings.open && Settings.page === 'members' && what.some((x) => ['run', 'message'].includes(x))) await loadAgent();
+    if (what.includes('skill')) await (Settings.open && Settings.page === 'skills' ? Settings.load() : loadSkills());
     if (Settings.open && ['ctx', 'members'].includes(Settings.page) && what.some((x) => ['memory', 'settings', 'agent'].includes(x))) await Settings.load();
     Settings.draw();
   }), 300);

@@ -23,6 +23,7 @@ export type Agent = {
   memory_rev: string | null; // what the session has seen: "<commit>.<hash of the CEO's new answers>"
   memory_base: string | null; // the commit in the system prompt of the last new session
   rotation: 'last' | 'now' | null;
+  skills_rev: string | null; // the list of skills that the session has been told about
 };
 
 export type Task = {
@@ -798,8 +799,8 @@ export async function topicReads(db: Db, projectId: string, days: number): Promi
   return new Map(rows.map((r) => [r.name, r.n]));
 }
 
-export async function setAgentRevisions(db: Db, agentId: number, roleHash: string, memoryRev: string | null): Promise<void> {
-  await db.query('UPDATE agents SET role_hash = $2, memory_rev = $3 WHERE id = $1', [agentId, roleHash, memoryRev]);
+export async function setAgentRevisions(db: Db, agentId: number, roleHash: string, memoryRev: string | null, skillsRev: string | null): Promise<void> {
+  await db.query('UPDATE agents SET role_hash = $2, memory_rev = $3, skills_rev = $4 WHERE id = $1', [agentId, roleHash, memoryRev, skillsRev]);
 }
 
 // Adds to a decision card's context (e.g. a cross-vendor review that finished after the card was raised);

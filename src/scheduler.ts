@@ -17,18 +17,24 @@ import { occupancy, occupancyLine, openReview, wholeReviewDue } from './memory-b
 import { quizFor } from './memory-quiz.ts';
 import { push, remindOverdueDecisions, sentRecently, type Notifier } from './notify.ts';
 import { tidyLogs } from './old-logs.ts';
+import { askAboutOwn, catchUpOnTurns, noteOwn } from './own-skills.ts';
 import { accountFor, currentOrg, loadOrg, mayStart, paths, runtimeUse, type Org } from './project.ts';
 import { commitPicture } from './pictures.ts';
 import { portraitAfter, Portraits } from './portrait.ts';
 import { renderRole, renderSearcherRole, renderSystem, renderWake, renderWorkerRole } from './prompts.ts';
 import { dueProbes, getQuota, listQuota, markLimited, recordProbe, recordRateLimit, wakeWaitingAgents, type QuotaRow } from './quota.ts';
+import { releaseReviewed } from './reviews.ts';
 import { KIND, reviewSettings, route, runSettings, whyNot, type Why } from './routing.ts';
 import { TOOL_CALL_MS } from './runtimes/env.ts';
 import { specOf } from './runtimes/catalog.ts';
 import type { Account, Ask, RunOutcome, RunRequest, Runtime } from './runtimes/types.ts';
-import { learn, listSubscriptions, nameOf, noteAccount, noteSignedOut, vendorOf } from './subscriptions.ts';
+import { learn, listSubscriptions, nameOf, noteAccount, noteModels, noteSignedOut, vendorOf } from './subscriptions.ts';
 import { giveBack, inWords, recentTalk, say, settleTalk, TALK, takeTalk } from './talk.ts';
 import { nameless, nameShortly } from './short-names.ts';
+import { askAboutSkills } from './skill-care.ts';
+import { lookForTrials, trialStep, type Means } from './skill-trials.ts';
+import { weighStep } from './skill-weight.ts';
+import { clearFolders, kitFor, newsOf, noteUses, skillsHome, withoutFor, type Ran } from './skills.ts';
 import { keepFacts } from './task-file.ts';
 import { projectEnv } from './test-queue.ts';
 import {
@@ -39,6 +45,7 @@ import {
   kindOf,
   NO_TOOL,
   parseWorkerResult,
+  REVIEW_RESULT_JSON_SCHEMA,
   queuedWorkers,
   resultMessage,
   updateWorker,
@@ -82,14 +89,17 @@ const GIT_READ = ['status', 'diff', 'log', 'show', 'fetch', 'branch', 'rev-parse
 const GIT_WRITE = ['add', 'commit', 'rebase', 'cherry-pick', 'restore', 'stash', 'mv', 'rm'];
 
 // The sign-ins of the further accounts, as the CLIs store them; two slashes begin a path from the root of the disk.
-const signIns = () => ['.credentials.json', 'auth.json'].map((f) => `Read(/${config.accountsDir.replaceAll('\\', '/').replace(/^(?!\/)/, '/')}/**/${f})`);
+const ruleFor = (dir: string) => `/${dir.replaceAll('\\', '/').replace(/^(?!\/)/, '/')}`; // an absolute path begins with // there
+const signIns = () => ['.credentials.json', 'auth.json'].map((f) => `Read(${ruleFor(config.accountsDir)}/**/${f})`);
+// the user's skills are for reading only
+const untouched = () => ['Edit', 'Write'].map((tool) => `${tool}(${ruleFor(skillsHome())}/**)`);
 
 // Claude Code permission rules for one agent. Anything not allowed is denied in headless mode.
 export function permissionsFor(agent: Agent, org: Org): { allow: string[]; deny: string[] } {
   const deniedFiles = org.denied_paths.flatMap((p) => [`Read(${p})`, `Edit(${p})`, `Write(${p})`]);
   const gitRules = (cmds: string[]) => cmds.map((c) => `Bash(git ${c}:*)`);
   const common = ['mcp__coord', 'Read', 'Glob', 'Grep', 'TodoWrite', ...gitRules(GIT_READ)];
-  const deny = [...deniedFiles, ...signIns(), 'Bash(git push:*)', 'Bash(git checkout:*)', 'Bash(git switch:*)', 'Bash(git reset:*)'];
+  const deny = [...deniedFiles, ...signIns(), ...untouched(), 'Bash(git push:*)', 'Bash(git checkout:*)', 'Bash(git switch:*)', 'Bash(git reset:*)'];
 
   if (agent.role === 'director') {
     return {
@@ -129,7 +139,7 @@ export function workerPermissions(w: Worker, lead: Agent | null, org: Org): { al
   const bash = [...org.allowed_bash, ...(leadCfg?.allowed_bash ?? [])].map((c) => `Bash(${c})`);
   const allow = ['Read', 'Glob', 'Grep', 'TodoWrite', ...gitRules(GIT_READ), ...bash];
   if (w.spec.write && w.purpose === 'task') allow.push('Edit', 'Write', 'MultiEdit', ...gitRules(['add', 'commit', 'restore', 'mv', 'rm']));
-  const deny = [...deniedFiles, ...signIns(), 'Bash(git push:*)', 'Bash(git checkout:*)', 'Bash(git switch:*)', 'Bash(git reset:*)', 'Task', 'Agent'];
+  const deny = [...deniedFiles, ...signIns(), ...untouched(), 'Bash(git push:*)', 'Bash(git checkout:*)', 'Bash(git switch:*)', 'Bash(git reset:*)', 'Task', 'Agent'];
   if (leadCfg?.allow_network) allow.push('WebFetch', 'WebSearch');
   else deny.push('WebFetch', 'WebSearch');
   return { allow, deny };
@@ -139,6 +149,7 @@ type Options = { tickMs?: number; checkMs?: number; mcpUrl: string; notifier?: N
 
 const REMINDER_CHECK_MS = 60_000;
 const TIDY_EVERY_MS = 24 * 3600_000;
+const LOOK_FOR_MS = 23 * 3600_000; // so that the daily look finds it due
 const ACCOUNTS_FOR_MS = 5000;
 const ACCOUNTS_AGAIN_MS = 10 * 60_000;
 // The API keeps a cached system prompt for an hour after its last use; some of that goes by before the first call.
@@ -186,6 +197,8 @@ export class Scheduler {
   private readonly silenced = new Set<number>(); // agents whose turn the CEO has stopped
   private draining = false;
   readonly portraits = new Portraits();
+  private trial: { id: number; abort: AbortController; done: Promise<void> } | null = null; // a step of a comparison (skill-trials.ts)
+  private readonly looked = new Map<string, number>(); // when each subscription was looked at
   private asked: { at: number; answer: Promise<Record<string, Account | null>> } | undefined; // by accounts()
   private readonly onChange = (c: Change) => {
     if (c.type === 'wake') void this.tick();
@@ -209,6 +222,7 @@ export class Scheduler {
     bus.off('change', this.onChange);
     clearInterval(this.timer);
     this.portraits.dropAll();
+    await this.endTrial();
     await this.ticking; // it may be about to start somebody
     await this.tidying;
     const interrupted = [...this.running.keys()];
@@ -221,6 +235,7 @@ export class Scheduler {
 
   // Kills the project's running agents; their state stays in the DB and they are woken again on resume.
   async pauseProject(projectId: string): Promise<void> {
+    await this.endTrial(); // the next look says whose turn it is
     const runs = [...this.running.entries()].filter(([, r]) => r.projectId === projectId);
     const workers = [...this.workerRuns.entries()].filter(([, r]) => r.projectId === projectId);
     for (const [id] of workers) this.requeueOnAbort.add(id);
@@ -265,9 +280,32 @@ export class Scheduler {
     await this.db.query(`UPDATE workers SET status = 'killed', finished_at = now() WHERE id = $1 AND status IN ('queued', 'running')`, [id]);
   }
 
+  // Stops the step of a comparison that is under way, or only if it is of this one; what was done before stays.
+  async endTrial(trial?: number): Promise<void> {
+    if (!this.trial || (trial !== undefined && this.trial.id !== trial)) return;
+    this.trial.abort.abort();
+    await this.trial.done;
+  }
+
+  // Skills are compared while nobody is at work.
+  private goOnWithTrial(): void {
+    if (this.trial || this.stopped || this.draining || this.running.size || this.workerRuns.size) return;
+    const abort = new AbortController();
+    const mine = { id: 0, abort, done: Promise.resolve() };
+    this.trial = mine;
+    const means: Means = { run: (runtime, req) => this.runOn(runtime, req), permissions: (org) => workerPermissions({ purpose: 'task', spec: { kind: 'code', write: true } } as Worker, null, org), signal: abort.signal };
+    mine.done = trialStep(this.db, means, (trial) => void (mine.id = trial))
+      .then(async (did) => {
+        if (!did && (await weighStep(this.db, means))) await askAboutOwn(this.db);
+      })
+      .catch((e) => console.error('[skills] comparison:', e?.message ?? e))
+      .finally(() => void (this.trial = null));
+  }
+
   // Graceful restart: start nothing new and resolve once every running turn has finished.
   async drain(): Promise<void> {
     this.draining = true;
+    await this.endTrial(); // it goes on after the restart
     emitChange({ projectId: '*', type: 'system' });
     while (this.running.size || this.workerRuns.size)
       await Promise.all([...this.running.values(), ...this.workerRuns.values()].map((r) => r.done));
@@ -298,6 +336,7 @@ export class Scheduler {
         await this.remind();
         await this.wakeArchivists();
         void this.nameWork();
+        this.goOnWithTrial();
         if (Date.now() - this.lastTidy > TIDY_EVERY_MS) {
           this.lastTidy = Date.now();
           this.tidying = this.tidy();
@@ -372,6 +411,17 @@ export class Scheduler {
 
   // Old logs are compressed and, if the CEO has agreed, deleted.
   private async tidy(): Promise<void> {
+    try {
+      this.forgetAccounts();
+      await this.accounts(); // whoever is signed in is looked at along the way
+      await catchUpOnTurns(this.db);
+      await askAboutSkills(this.db);
+      await askAboutOwn(this.db);
+      await lookForTrials(this.db);
+      if (!this.running.size && !this.workerRuns.size && !this.trial) await clearFolders(this.db);
+    } catch (e) {
+      console.error('[skills] could not look after them:', e);
+    }
     for (const p of await activeProjects(this.db).catch(() => [])) {
       try {
         const org = currentOrg(p.id);
@@ -417,11 +467,25 @@ export class Scheduler {
         const account = (await this.runtimes(id).account?.().catch(() => null)) ?? null;
         noteAccount(id, account);
         if (account?.info) await recordRateLimit(this.db, id, account.info);
+        if (account?.installed && account.loggedIn) void this.lookAt(id);
+        else this.looked.delete(id); // whoever signs in next may have other ones
         return [id, account];
       };
       this.asked = { at: Date.now(), answer: Promise.all(listSubscriptions().map((s) => ask(s.id))).then(Object.fromEntries) };
     }
     return this.asked.answer;
+  }
+
+  // Which models a tool offers and which skills it brings along: asked as soon as it is connected, then once a day.
+  async lookAt(id: string): Promise<void> {
+    if (Date.now() - (this.looked.get(id) ?? 0) < LOOK_FOR_MS) return;
+    this.looked.set(id, Date.now());
+    const runtime = this.runtimes(id);
+    const [models, skills] = await Promise.allSettled([
+      Promise.resolve(runtime.models?.()).then((list) => list && noteModels(id, list)),
+      Promise.resolve(runtime.skills?.()).then((list) => list && noteOwn(this.db, id, list)),
+    ]);
+    if ([models, skills].some((r) => r.status === 'rejected')) this.looked.set(id, Date.now() - LOOK_FOR_MS + 3600_000); // in an hour again
   }
 
   // After a run that failed: a missing sign-in reads differently with every vendor, so ask.
@@ -590,6 +654,7 @@ export class Scheduler {
     };
     const handoff = sessionId ? null : await latestHandoff(this.db, agent.id);
     const tasks = sessionId ? [] : isMain ? await openWorkOf(this.db, agent) : await openTasksOf(this.db, agent.id);
+    const kit = agent.role === 'archivist' ? null : await kitFor(this.db, agent.project_id);
     const before = isMain && !sessionId ? inWords(await recentTalk(this.db, agent.project_id, TALK_TO_GO_ON)) : '';
 
     const limit = org.limits.run_timeout_minutes;
@@ -615,7 +680,7 @@ export class Scheduler {
         images: said.flatMap((s) => s.files).filter((f) => f.mime.startsWith('image/')).map((f) => f.path),
         cwd,
         env: projectEnv(org),
-        prompt: renderWake(agent, reasons.filter((r) => r !== TALK), { freshSession: !sessionId, handoff, memory, tasks, talk: { before, now: inWords(said) } }, org),
+        prompt: renderWake(agent, reasons.filter((r) => r !== TALK), { freshSession: !sessionId, handoff, memory, tasks, skills: kit && newsOf(kit, sessionId ? agent.skills_rev : null), talk: { before, now: inWords(said) } }, org),
         roleFile,
         sessionId,
         mcpConfigPath,
@@ -624,7 +689,8 @@ export class Scheduler {
         ...runSettingsOf(agent, org),
         maxTurns: org.limits.max_turns_per_run,
         autocompactTokens: org.limits.autocompact_tokens,
-        addDirs: [attachmentsDir(agent.project_id)],
+        addDirs: [attachmentsDir(agent.project_id), ...(kit?.dirs ?? [])],
+        skillsOff: await withoutFor(this.db, agent.project_id, agent.runtime),
         deniedPaths: org.denied_paths,
         logPath: join(p.runs, `${runId}-${agent.name}.jsonl`),
         signal: abort.signal,
@@ -644,7 +710,7 @@ export class Scheduler {
         contextTokens: outcome.contextTokens,
         freshSession: !sessionId,
       });
-      this.keep(org, 'run', runId);
+      this.keep(org, { kind: 'run', id: runId, projectId: agent.project_id, agent: agent.name, runtime: agent.runtime, model: outcome.model ?? agent.model });
       let owes = false;
       if (isMain && !silenced) {
         if (outcome.isError) await giveBack(this.db, runId);
@@ -657,7 +723,7 @@ export class Scheduler {
       if (!outcome.isError) await setRotation(this.db, agent.id, leaving ? 'now' : nextRotation(agent, Boolean(sessionId), outcome.contextTokens, org));
       // A session that failed on its first turn holds nothing worth resuming.
       await releaseAgent(this.db, agent.id, outcome.isError && !sessionId ? null : outcome.sessionId);
-      if (!outcome.isError) await setAgentRevisions(this.db, agent.id, roleHash, view ? `${published.rev}.${view.recentRev}` : null);
+      if (!outcome.isError) await setAgentRevisions(this.db, agent.id, roleHash, view ? `${published.rev}.${view.recentRev}` : null, kit?.rev ?? null);
       else if (!sessionId) await resetSession(this.db, agent.id);
       if (outcome.sessionLost) {
         await resetSession(this.db, agent.id);
@@ -678,7 +744,7 @@ export class Scheduler {
       await logEvent(this.db, agent.project_id, agent.id, 'run.end', { runId, error: outcome.error });
     } catch (e: any) {
       await finishRun(this.db, runId, { status: 'error', error: String(e?.message ?? e) });
-      this.keep(org, 'run', runId);
+      this.keep(org, { kind: 'run', id: runId, projectId: agent.project_id, agent: agent.name, runtime: agent.runtime, model: agent.model });
       if (isMain) await giveBack(this.db, runId);
       await releaseAgent(this.db, agent.id, null);
       await this.retryLater(agent, reasons);
@@ -691,10 +757,11 @@ export class Scheduler {
     }
   }
 
-  // Works out what a turn has done, for the files of its tasks. Nobody waits for it: what is missing there is worked
-  // out when somebody asks.
-  private keep(org: Org, kind: 'run' | 'worker', id: number): void {
-    if (org.context.task_files) void keepFacts(this.db, kind, id).catch((e) => console.error(`[task-file] ${kind} ${id}:`, e?.message ?? e));
+  // Works out what a turn has done, for the files of its tasks, and which skills it has used. Nobody waits for it: what
+  // is missing there is worked out when somebody asks.
+  private keep(org: Org, ran: Ran): void {
+    if (org.context.task_files) void keepFacts(this.db, ran.kind, ran.id).catch((e) => console.error(`[task-file] ${ran.kind} ${ran.id}:`, e?.message ?? e));
+    void noteUses(this.db, ran).catch((e) => console.error(`[skills] ${ran.kind} ${ran.id}:`, e?.message ?? e));
   }
 
   // Puts the main agent's branch onto main as it is now. Returns what it has to know about it, null = nothing.
@@ -799,8 +866,12 @@ export class Scheduler {
       writeFileSync(roleFile, kind === 'search' ? renderSearcherRole(org) : renderWorkerRole(org, specOf(vendorOf(w.runtime)).bySettings ? permissions : null));
       writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers: {} }));
       const outputSchemaPath = join(dir, 'result.schema.json');
-      writeFileSync(outputSchemaPath, JSON.stringify(WORKER_RESULT_JSON_SCHEMA));
+      writeFileSync(outputSchemaPath, JSON.stringify(kind === 'review' ? REVIEW_RESULT_JSON_SCHEMA : WORKER_RESULT_JSON_SCHEMA));
       writeFileSync(settingsPath, JSON.stringify({ permissions, autoMemoryEnabled: false }, null, 2));
+      // whoever goes online or draws has nothing of the project, or no use for it
+      const kit = ['search', 'image'].includes(kind) ? null : await kitFor(this.db, w.project_id);
+      if (kit?.note) prompt = `${kit.note}\n\n${prompt}`;
+      const addDirs = [...(w.spec.pictures?.length ? [attachmentsDir(w.project_id)] : []), ...(kit?.dirs ?? [])];
 
       const outcome = await this.runOn(w.runtime, {
         name,
@@ -815,7 +886,8 @@ export class Scheduler {
         settingsPath,
         deniedPaths: org.denied_paths,
         images: w.spec.pictures,
-        ...(w.spec.pictures?.length && { addDirs: [attachmentsDir(w.project_id)] }),
+        ...(addDirs.length && { addDirs }),
+        skillsOff: await withoutFor(this.db, w.project_id, w.runtime),
         permissionMode: w.spec.write ? 'acceptEdits' : 'dontAsk',
         model: w.model,
         effort: w.effort,
@@ -824,6 +896,7 @@ export class Scheduler {
         signal: abort.signal,
         onRateLimit: (info) => void recordRateLimit(this.db, w.runtime, info).catch(() => undefined),
       });
+      w.ranOn = outcome.model;
       const costs = {
         cost_usd: outcome.costUsd ?? null,
         input_tokens: outcome.inputTokens ?? null,
@@ -900,23 +973,10 @@ export class Scheduler {
   // Hands the result on: to the lead's inbox, or onto the deploy card it reviewed.
   private async workerFinished(w: Worker, result: WorkerResult | null, error: string | null): Promise<void> {
     if (w.purpose === 'review' && w.decision_id) {
-      const words = wordsFor(currentOrg(w.project_id).language);
-      const issues = result?.issues.length ? `\n${result.issues.map((i) => `- ${i}`).join('\n')}` : '';
-      const text = result
-        ? `\n\n${words(`**Review by ${nameOf(w.runtime)}:** `, `**交叉审查（${nameOf(w.runtime)}）**：`)}${result.summary}${issues}`
-        : `\n\n${words(`**The review was not finished** (${nameOf(w.runtime)}): `, `**交叉审查没有完成**（${nameOf(w.runtime)}）：`)}${(error ?? '').slice(0, 300)}`;
-      await appendDecisionContext(this.db, w.decision_id, text, reviewUnderWay(words, nameOf(w.runtime)));
-      const director = await getDirector(this.db, w.project_id);
-      await sendMessage(this.db, {
-        projectId: w.project_id,
-        from: null,
-        to: director.id,
-        kind: 'system',
-        body: `部署卡 #${w.decision_id} 的交叉审查${result ? '已完成，结论已附在卡片上' : '没有完成'}。`,
-      });
+      await releaseReviewed(this.db, w, result, error);
       return;
     }
-    this.keep(currentOrg(w.project_id), 'worker', w.id);
+    this.keep(currentOrg(w.project_id), { kind: 'worker', id: w.id, projectId: w.project_id, agent: null, runtime: w.runtime, model: w.ranOn ?? w.model });
     if (!w.lead_id) return;
     const body = result ? resultMessage(w, result) : `Worker #${w.id}「${w.title}」失败了：${(error ?? '').slice(0, 500)}`;
     const main = (await getAgent(this.db, w.lead_id))?.role === 'director'; // the CEO may be waiting for this

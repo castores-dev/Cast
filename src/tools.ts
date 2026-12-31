@@ -19,7 +19,7 @@ import {
 } from './decisions.ts';
 import { bytesAt, fileAt, git, leadBranch, matching, pushBranch, summarizeBranch } from './git.ts';
 import { offerFullCompression } from './full-compression.ts';
-import { reviewUnderWay, wordsFor } from './language.ts';
+import { wordsFor } from './language.ts';
 import { MAX_ADJUST, occupancy, occupancyLine, openReview, percent, publishGate, sizeReport } from './memory-budget.ts';
 import { checkReview, type Checked } from './memory-quiz.ts';
 import { loadMemory, publishMemory, readDraft, resolveRulesDraft, rulesDraft, searchMemory, uncoveredCards, viewFor } from './memory.ts';
@@ -29,7 +29,8 @@ import { condenseLog } from './runlog.ts';
 import { getQuota } from './quota.ts';
 import { fileIn, PICTURE, pictureIn, shownType } from './pictures.ts';
 import { MAX_COMMAND } from './preview/how.ts';
-import { KIND, reviewSettings, route, runSettings, whyNot, type Route } from './routing.ts';
+import { nextRound, replaceCards, reviewRelease } from './reviews.ts';
+import { KIND, route, runSettings, whyNot, type Route } from './routing.ts';
 import type { Ask } from './runtimes/types.ts';
 import {
   buildContextPack,
@@ -993,8 +994,9 @@ function registerBranchTools(db: Db, agent: Agent, org: Org, tool: ToolFn): void
         },
         action: { type: 'deploy', branch, sha: s.sha, base: await git(p.repo, 'rev-parse', 'origin/main') },
       });
-      const reviewNote = await requestCrossReview(db, agent, d.id, s.sha, adr_path);
-      if (reviewNote) await appendDecisionContext(db, d.id, reviewNote);
+      const reviewed = await reviewRelease(db, agent, d.id, s.sha, branch, adr_path);
+      if (reviewed) await appendDecisionContext(db, d.id, reviewed);
+      await replaceCards(db, d, branch);
       const director = await getDirector(db, project);
       if (!isDirector) await sendMessage(db, {
         projectId: project,
@@ -1165,6 +1167,9 @@ function registerWorkerTools(db: Db, agent: Agent, tool: ToolFn, hands: Hands | 
         saveAs = at.rel;
       }
 
+      const round = kind === 'review' && args.task_id ? await nextRound(db, agent, args.task_id) : undefined;
+      if (round && 'spent' in round) return fail(`任务 #${args.task_id} 已经审查过，也复查过了（Worker #${round.spent}），不再审查。剩下的自己逐条核对，改完跑测试；上线前还有一次交叉审查。新开的一大块工作，另建一个任务`);
+
       let way: Route;
       if (args.runtime) {
         // the CEO has named a vendor
@@ -1216,13 +1221,13 @@ function registerWorkerTools(db: Db, agent: Agent, tool: ToolFn, hands: Hands | 
         title: args.title,
         short: shortName(args.short),
         // base_branch: what its changes are compared with, too
-        spec: { ...args, kind, write: kind === 'code', save_as: saveAs, pictures, route: way, ...(kind === 'review' && { author: agent.runtime }), base_branch: from || branch, prompt: renderWorkerPrompt(args, pack.text, workspaceNote) + look },
+        spec: { ...args, kind, write: kind === 'code', save_as: saveAs, pictures, route: way, ...(kind === 'review' && { author: agent.runtime }), base_branch: from || branch, ...(round && { round: round.round, recheck: round.recheck }), prompt: renderWorkerPrompt({ ...args, kind, brief: [round?.note, args.brief].filter(Boolean).join('\n\n') }, pack.text, workspaceNote) + look },
         taskId: args.task_id,
         ...(branches && { branchOf: agent.name }),
       });
       const warn = branches && !from && dirty ? '\n注意：你的工作区有未提交的改动，Worker 看不到它们（它从你最后一次提交开始）。' : '';
       const why = way.skipped.length ? `；${whyNot(way.skipped)}` : '';
-      return ok(`已派出 Worker #${id}（${vendorOf(runtime)}，${KIND[kind]}，上下文 ${pack.text.length} 字${from ? `，从 ${from.slice(0, 8)} 开始` : ''}${why}），${way.waits ? '等额度恢复后开始' : '排队中'}。结果会发到你的收件箱。${warn}`);
+      return ok(`已派出 Worker #${id}（${vendorOf(runtime)}，${round?.recheck ? '复查' : KIND[kind]}，上下文 ${pack.text.length} 字${from ? `，从 ${from.slice(0, 8)} 开始` : ''}${why}），${way.waits ? '等额度恢复后开始' : '排队中'}。结果会发到你的收件箱。${warn}`);
     },
   );
 
@@ -1333,48 +1338,4 @@ async function fileToSend(db: Db, agent: Agent, org: Org, path: string): Promise
   const at = projectPath(root, path, org.denied_paths);
   const data = 'error' in at ? at.error : fileIn(root, join(root, at.rel), MAX_FILE_BYTES);
   return typeof data === 'string' ? data : { name: basename(path), data: data.toString('base64') };
-}
-
-// Before a deploy card reaches the CEO, another vendor's agent reviews the exact commit.
-async function requestCrossReview(db: Db, agent: Agent, decisionId: number, sha: string, adrPath?: string): Promise<string> {
-  const org = loadOrg(agent.project_id);
-  if (!org.review.enabled) return '';
-  const words = wordsFor(org.language);
-  // the subscription named in the org file if it can, else the first one that is with another vendor
-  const named = org.review.runtime ? accountFor(org, org.review.runtime, 'review') : null;
-  const way: Route = named && isSignedIn(named) !== false && mayStart(org, named, await getQuota(db, named), 'review')
-    ? { kind: 'review', runtime: named, skipped: [], asked: true }
-    : await route(db, org, 'review', { author: agent.runtime, onlyOthers: true });
-  const { runtime } = way;
-  if (!runtime || way.waits) {
-    const others = way.skipped.filter((s) => vendorOf(s.id) !== vendorOf(agent.runtime));
-    if (!others.length) return words('\n\n**Review by another vendor:** none this time (there is no subscription with another vendor).', '\n\n**交叉审查**：这次没有做（没有另一家的订阅）。');
-    return words(`\n\n**Review by another vendor:** none this time (${whyNot(others, 'en')}).`, `\n\n**交叉审查**：这次没有做（${whyNot(others)}）。`);
-  }
-  const p = paths(agent.project_id);
-  let diff = await git(p.repo, 'diff', `origin/main...${sha}`).catch(() => '');
-  if (diff.length > MAX_CONTEXT_CHARS - 5000) diff = `${diff.slice(0, MAX_CONTEXT_CHARS - 5000)}\n…（diff 太长，后面截断了；需要时自己用 git diff 看）`;
-  const spec = {
-    title: `审查部署卡 #${decisionId}`,
-    brief:
-      `你是交叉审查员，来自和作者不同的厂商。审查下面这次将要部署到生产的改动（工作区就是这个提交 ${sha.slice(0, 8)}）。` +
-      `重点找：bug、安全问题、违反项目铁律（见 CLAUDE.md）、缺少测试的改动。只读，不要改文件。${adrPath ? ` 对应的 ADR：${adrPath}` : ''}`,
-    acceptance: '给出结论（可以部署 / 有问题），以及最多 5 条具体问题（文件和行号）。',
-    context: { files: [], memory: [], snippets: [] },
-    return: { questions: ['可以部署吗？'], summary_chars: 400, include_changed_files: false },
-    write: false,
-    level: 'normal' as const,
-  } satisfies WorkerSpec;
-  const prompt = renderWorkerPrompt(spec, `### 改动（git diff origin/main...${sha.slice(0, 8)}）\n\`\`\`diff\n${diff}\n\`\`\``, '只读：工作区是被审查的那个提交。');
-  await createWorker(db, {
-    projectId: agent.project_id,
-    leadId: null,
-    purpose: 'review',
-    runtime,
-    ...reviewSettings(org, runtime),
-    title: spec.title,
-    spec: { ...spec, kind: 'review', base_sha: sha, prompt, route: way, author: agent.runtime },
-    decisionId,
-  });
-  return reviewUnderWay(words, nameOf(runtime));
 }

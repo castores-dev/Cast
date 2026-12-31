@@ -118,6 +118,7 @@ export function renderWake(
   reasons: string[],
   ctx: {
     freshSession: boolean; handoff: string | null; memory?: { core: string | null; update: string | null; recent: string | null }; tasks?: string[];
+    skills?: string | null; // what the session has to know of the skills (skills.ts)
     talk?: { before: string; now: string }; // the main agent's conversation with the CEO: how it went so far, and what is new
   },
   org: Org,
@@ -130,6 +131,7 @@ export function renderWake(
   if (ctx.freshSession && ctx.handoff) parts.push(`这是一个新会话。下面是你上次留下的交接记录：\n\n${ctx.handoff}`);
   if (ctx.talk?.before) parts.push(`## 你和 CEO 最近的对话（已经处理过，供你接上）\n\n${ctx.talk.before}`);
   if (ctx.freshSession && ctx.tasks?.length) parts.push(`你手上没做完的任务：\n${ctx.tasks.map((t) => `- ${t}`).join('\n')}`);
+  if (ctx.skills) parts.push(ctx.skills);
   if (ctx.memory?.core) parts.push(`## 团队共同记忆（只读；这是更新后的版本，替换你之前读到的）\n\n${ctx.memory.core}`);
   if (ctx.memory?.update)
     parts.push(`## 团队共同记忆的更新（只读；你之前读到的那份之后的全部改动，以这里为准）\n\n${ctx.memory.update}`);

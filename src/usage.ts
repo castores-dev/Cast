@@ -32,8 +32,8 @@ export async function usageReport(db: Db, projectId: string, days = 7): Promise<
          (SELECT count(*)::int FROM decisions WHERE project_id = $1 AND status = 'rework' AND answered_at > ${since}) AS reworked,
          (SELECT count(*)::int FROM decisions WHERE project_id = $1 AND level = 'ceo' AND answered_at > ${since}) AS answered,
          (SELECT count(*)::int FROM workers WHERE project_id = $1 AND purpose = 'review' AND status = 'done'
-            AND jsonb_array_length(coalesce(result->'issues', '[]')) > 0 AND finished_at > ${since}) AS reviews_with_issues,
-         (SELECT count(*)::int FROM workers WHERE project_id = $1 AND purpose = 'review' AND status = 'done' AND finished_at > ${since}) AS reviews`,
+            AND jsonb_array_length(coalesce(result->'must_fix', '[]')) > 0 AND finished_at > ${since}) AS reviews_with_issues,
+         (SELECT count(*)::int FROM workers WHERE project_id = $1 AND purpose = 'review' AND status = 'done' AND result ? 'must_fix' AND finished_at > ${since}) AS reviews`,
       [projectId],
     ),
   ]);

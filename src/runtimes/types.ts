@@ -1,5 +1,15 @@
 import type { Can, Kind } from '../kinds.ts';
 import type { RateLimitInfo } from '../quota.ts';
+import type { OwnSkill } from './own-skills.ts';
+
+export type Model = {
+  id: string; // what the tool is started with
+  is: string; // the model behind that, if the id is only another name for it
+  label: string;
+  effort: string | null; // when none is asked for; null: it has none, or does not say
+  usual: boolean; // what the tool takes when no model is asked for
+  old?: boolean; // still there, but not on the tool's own short list
+};
 
 export type RunRequest = {
   name: string; // who runs: an agent's name, or 'worker' / 'reviewer'
@@ -23,6 +33,7 @@ export type RunRequest = {
   env?: Record<string, string>; // the project's agent_env, on top of the cleaned environment
   deniedPaths?: string[]; // globs inside cwd the run must not read, for runtimes that do not go by settingsPath
   addDirs?: string[]; // extra directories the run may read (e.g. idea attachments)
+  skillsOff?: string[]; // skills of the tool itself that this project does without, by the names it gives them
   autocompactTokens?: number; // compact inside a run once the context passes this (runtimes that support it)
   outputSchemaPath?: string; // JSON schema the final message must follow (runtimes that support it)
   signal: AbortSignal;
@@ -42,6 +53,7 @@ export type RunOutcome = {
   outputTokens?: number;
   contextTokens?: number; // the largest context one model call of this run saw
   costUsd?: number;
+  model?: string; // that it ran on, when the runtime says so
   signedOut?: boolean; // refused because nobody is signed in
   cannot?: boolean; // it has no tool for this kind of work
   pictures?: string[]; // the files of the pictures it made, the last one being the one it settled on
@@ -77,6 +89,10 @@ export interface Runtime {
   probe(): Promise<ProbeResult>;
   // Whether the CLI is there and signed in. Calls no model.
   account?(): Promise<Account>;
+  // The models it offers this account, its own choice marked. Calls none of them.
+  models?(): Promise<Model[]>;
+  // The skills it brings along, as an agent would find them. Calls no model.
+  skills?(): Promise<OwnSkill[]>;
   // A plain question (AskRequest); adapters that cannot do this leave it out.
   ask?: Ask;
 }

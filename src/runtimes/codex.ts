@@ -7,7 +7,8 @@ import type { RateLimitInfo } from '../quota.ts';
 import { specOf } from './catalog.ts';
 import { agentEnv, runCli, TOOL_CALL_MS } from './env.ts';
 import { commitPaths, historyOf } from './history.ts';
-import type { Account, ProbeResult, RunOutcome, RunRequest, Runtime } from './types.ts';
+import { skillsIn, type OwnSkill } from './own-skills.ts';
+import type { Account, Model, ProbeResult, RunOutcome, RunRequest, Runtime } from './types.ts';
 
 // Drives the OpenAI Codex CLI headless (`codex exec --json`) on the user's ChatGPT login: one-shot workers and
 // reviewers, and the agents of the team, whose session goes on over many runs (`codex exec resume`).
@@ -38,6 +39,8 @@ export function parseCodexRateLimits(answer: any): RateLimitInfo | null {
 }
 
 const LIMITS = 'account/rateLimits/read'; // the account's usage windows
+const PLUGINS = 'plugin/installed';
+const MODELS = 'model/list';
 const CAPABILITIES = 'modelProvider/capabilities/read'; // whether it offers web search and pictures
 
 // Asks codex's own server; the answers come in the order of `methods`, undefined for one it does not know.
@@ -141,6 +144,7 @@ export class CodexRuntime implements Runtime {
     for (const f of ['apps', 'browser_use', 'computer_use']) args.push('--disable', f);
     args.push('--web-search', online ? 'live' : 'disabled'); // done by the vendor: the commands of a run stay without a network
     if (online) args.push('--disable', 'shell_tool'); // whoever reads web pages runs nothing
+    if (req.skillsOff?.length && req.kind !== 'image') args.push('-c', `skills.config=[${req.skillsOff.map((s) => `{name=${JSON.stringify(s)},enabled=false}`).join(',')}]`); // how to draw is in one of them
     args.push('-c', 'project_doc_fallback_filenames=["CLAUDE.md"]'); // the project's rules, which Claude Code loads by itself
     args.push(...permissions); // not together with --sandbox, which would win over them
     args.push('-c', 'approval_policy="never"'); // nobody is there to approve: never ask
@@ -170,6 +174,8 @@ export class CodexRuntime implements Runtime {
     const write = req.permissionMode === 'acceptEdits';
     const history = await historyOf(req.cwd);
     const readable = [...TOOLS.filter((d) => existsSync(d)), ...(history ? [history.common] : []), ...(req.addDirs ?? [])];
+    // what is in its list of skills has to be readable, too
+    if (req.kind !== 'search') readable.push(...[this.home('skills'), this.home('plugins', 'cache')].filter((d) => existsSync(d)));
     if (req.token && !write) readable.push(':slash_tmp'); // ':minimal' lets a run write there
     const commits = write && COMMITS && history ? commitPaths(history) : { write: [], keep: [] };
     const permissions = codexPermissions(write, req.deniedPaths ?? DENIED, readable, commits.write, commits.keep);
@@ -284,6 +290,26 @@ export class CodexRuntime implements Runtime {
     const info = parseCodexRateLimits(limits);
     const can = { code: COMMITS, review: true, research: true, search: offers?.webSearch, image: offers?.imageGeneration };
     return { installed: login.installed, loggedIn: login.ok, plan: (info?.raw as any)?.plan ?? null, info: info ?? undefined, can, standing: true, sees: true };
+  }
+
+  async models(): Promise<Model[]> {
+    const [offered] = await askCodex(this.bin, this.signIn, [MODELS]);
+    if (!offered?.data) throw new Error('it does not say which models it has');
+    return offered.data.filter((m: any) => !m.hidden).map((m: any) => ({ id: String(m.id), is: String(m.model ?? m.id), label: String(m.displayName ?? m.id), effort: m.defaultReasoningEffort ?? null, usual: Boolean(m.isDefault) }));
+  }
+
+  // A run leaves the user's config aside, and with it the plugins that are listed there. What remains are the skills in
+  // the tool's own folder and the plugins that come with the account.
+  async skills(): Promise<OwnSkill[]> {
+    const [installed] = await askCodex(this.bin, this.signIn, [PLUGINS]);
+    if (!installed) throw new Error('it does not say which plugins it has');
+    const plugins = (installed.marketplaces ?? []).filter((m: any) => !m.path).flatMap((m: any) => (m.plugins ?? []).filter((p: any) => p.installed && p.enabled).map((p: any) => [String(m.name), String(p.name)]));
+    const ofPlugins = plugins.map(([market, plugin]: string[]) => {
+      const dir = this.home('plugins', 'cache', market, plugin);
+      const versions = existsSync(dir) ? readdirSync(dir).filter((d) => !d.startsWith('.')).map((d) => join(dir, d)).sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs) : [];
+      return versions.length ? skillsIn(join(versions[0], 'skills'), 'account', `${plugin}:`) : [];
+    });
+    return (await Promise.all([skillsIn(this.home('skills', '.system'), 'vendor'), skillsIn(this.home('skills'), 'user'), ...ofPlugins])).flat();
   }
 
   async probe(): Promise<ProbeResult> {

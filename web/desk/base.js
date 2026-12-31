@@ -31,7 +31,7 @@ const word = (text) => {
 async function api(path, body) {
   const res = await fetch(`/api${path}`, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error((LANG === 'en' && data.en) || serverText(data.error, word) || res.statusText);
+  if (!res.ok) throw Object.assign(new Error((LANG === 'en' && data.en) || serverText(data.error, word) || res.statusText), { data });
   return data;
 }
 // `label` and `act`: a way back from what has just been done

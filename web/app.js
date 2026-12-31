@@ -201,7 +201,7 @@ async function api(path, body) {
     body: JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error((LANG === 'en' && data.en) || serverText(data.error, word) || res.statusText);
+  if (!res.ok) throw Object.assign(new Error((LANG === 'en' && data.en) || serverText(data.error, word) || res.statusText), { data });
   return data;
 }
 
@@ -887,7 +887,11 @@ $('#decisions').addEventListener('click', async (e) => {
   try {
     const files = filesOf(id).map(({ name, data }) => ({ name, data }));
     if (files.length) toast(t('上传中…'));
-    const r = await api(`/decisions/${id}/answer`, files.length ? { ...body, files } : body);
+    const go = (more) => api(`/decisions/${id}/answer`, { ...body, ...(files.length && { files }), ...more });
+    const r = await go().catch((err) => {
+      if (err.data?.review && confirm(t('交叉审查还没有完成，仍要批准？'))) return go({ unreviewed: true });
+      throw err;
+    });
     sent = true;
     delete picks[id];
     delete uploads[id];
@@ -1555,6 +1559,6 @@ async function loadUsage() {
     <table class="usage-table"><thead><tr><th>Agent</th><th>${t('轮数')}</th><th>${t('折算花费')}</th><th>${t('平均上下文')}</th><th>${t('最大上下文')}</th><th>${t('新会话')}</th></tr></thead><tbody>${rows}</tbody></table>
     <div class="muted">${t('消息：马上唤醒 {urgent} · 合并唤醒 {normal} · 不唤醒 {info} · 拦下的无效消息 {refused}', m)}</div>
     <div class="muted">Worker: ${workers}</div>
-    <div class="muted">${t('准确性：你打回的卡 {reworked}/{answered} · 交叉审查发现问题 {reviews_with_issues}/{reviews}', acc)}</div>`;
+    <div class="muted">${t('准确性：你打回的卡 {reworked}/{answered} · 交叉审查发现必须修的问题 {reviews_with_issues}/{reviews}', acc)}</div>`;
 }
 $('#usage-box').addEventListener('toggle', (e) => e.target.open && loadUsage());

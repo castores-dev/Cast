@@ -154,7 +154,7 @@ PAGES.tests = {
       const marks = e.runs.length > 1 ? `<span class="marks" title="${esc(t('运行 {n} 次', { n: e.runs.length }))}">${e.runs.slice(-MARKS).map((r) => `<i class="${r.ok ? '' : 'bad'}"></i>`).join('')}</span>` : '';
       return folded(`test-${e.key}`, `<span class="t"><b title="${esc(e.what.join('\n'))}">${esc(what)}</b><small>${esc([who, e.program].filter(Boolean).join(' · '))}</small></span>${marks}<code class="count${last.ok ? '' : ' bad'}">${howMany(last)}</code><time>${when(last.at)}</time>`, () => testHtml(e));
     };
-    return heading(t('测试')) + (tested.list.map(row).join('') || none(t('暂无测试')))
+    return heading(t('测试'), '', backTo('stats')) + (tested.list.map(row).join('') || none(t('暂无测试')))
       + (tested.older ? `<div class="s-more">${btn('more-tests', t('显示更早的测试'), '', 'quiet')}</div>` : '');
   },
 };

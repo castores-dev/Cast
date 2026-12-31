@@ -6,7 +6,7 @@ import { setupEnv, writeOrg } from './helpers.ts';
 
 setupEnv();
 const { loadOrg, saveSubscription } = await import('../src/project.ts');
-const { reviewSettings, route, runSettings, whyNot } = await import('../src/routing.ts');
+const { reviewSettings, route, runSettings, usualFor, usualReview, whyNot } = await import('../src/routing.ts');
 const subs = await import('../src/subscriptions.ts');
 const { addRuntime, isRuntime, runtimes, specOf, wordsOf } = await import('../src/runtimes/catalog.ts');
 const { config } = await import('../src/config.ts');
@@ -124,4 +124,29 @@ test('the model: what the vendor has of what was asked for, else what fits the w
   assert.deepEqual(reviewSettings(org({ runtime: 'codex', model: 'gpt-9', effort: 'high' }), 'codex'), { model: 'gpt-9', effort: 'high' });
   assert.deepEqual(reviewSettings(org({ runtime: 'codex', model: 'gpt-9' }), 'claude'), { model: null, effort: null });
   assert.deepEqual(reviewSettings(org({ model: 'gpt-6-luna' }), 'codex'), { model: 'gpt-6-luna', effort: null });
+});
+
+test('the page is told what one-shot agents and the review really run on', async () => {
+  const org = loadOrg('demo');
+  const jobs = Object.fromEntries((await usualFor(db, org, org.leads[0])).map((u) => [u.kind, u]));
+  assert.deepEqual([jobs.code.runtime, jobs.review.runtime, jobs.image.runtime], ['claude', 'codex', 'codex'], 'as the work would be handed out');
+  assert.deepEqual({ model: jobs.code.model, effort: jobs.code.effort }, runSettings('claude', {}, org.leads[0]));
+  assert.equal(jobs.code.hard?.model, specOf('claude').hard, 'hard work gets the strong model');
+  assert.equal((await usualReview(db, org))?.runtime, 'codex', 'another vendor than the author');
+
+  const open = { ...org, review: { ...org.review, runtime: undefined } } as typeof org; // names nobody
+  limited = ['codex'];
+  assert.equal((await usualReview(db, open))?.runtime, 'codex', 'it waits for the quota');
+  subs.noteAccount('codex', { installed: true, loggedIn: false, plan: null });
+  assert.equal(await usualReview(db, open), null, 'nobody else is left to review');
+  assert.equal((await usualFor(db, org, org.leads[0])).some((u) => u.kind === 'image'), false, 'what nobody can do is left out');
+});
+
+test('a model counts as known once the tool has offered it, by its short name or the full one', () => {
+  assert.equal(subs.hasModel('codex', 'gpt-new'), false);
+  assert.equal(runSettings('codex', { model: 'gpt-new' }).model, null);
+  subs.noteModels('codex', [{ id: 'new', is: 'gpt-new', label: 'GPT New', effort: 'low', usual: true }]);
+  assert.deepEqual([subs.hasModel('codex', 'gpt-new'), subs.hasModel('codex', 'new'), subs.hasModel('claude', 'gpt-new')], [true, true, false]);
+  assert.equal(runSettings('codex', { model: 'gpt-new' }).model, 'gpt-new');
+  subs.noteModels('codex', []);
 });

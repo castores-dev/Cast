@@ -1,0 +1,180 @@
+import type { Db } from './db/pool.ts';
+import { emitChange } from './bus.ts';
+import { git } from './git.ts';
+import { reviewUnderWay, wordsFor } from './language.ts';
+import { currentOrg, accountFor, loadOrg, mayStart, paths } from './project.ts';
+import { getQuota } from './quota.ts';
+import { reviewSettings, route, whyNot, type Route } from './routing.ts';
+import { appendDecisionContext, closeDecision, getDecision, getDirector, sendMessage, type Agent, type Decision } from './store.ts';
+import { isSignedIn, nameOf, vendorOf } from './subscriptions.ts';
+import { keepForLater } from './talk.ts';
+import { createWorker, MAX_CONTEXT_CHARS, renderWorkerPrompt, type Finding, type Worker, type WorkerResult, type WorkerSpec } from './workers.ts';
+
+// Reviews. A finding counts if it has to be fixed before the release and there are steps that set it off (workers.ts);
+// the rest is kept for later. What was found is looked at once more when it has been fixed, and only that: a reviewer
+// who is asked again and again always finds something.
+
+type Past = { id: number; decision_id: number | null; runtime: string; spec: Worker['spec']; result: WorkerResult };
+const listed = (found: Finding[]) => found.map((f, i) => `${i + 1}. ${f.problem}（触发：${f.steps}）`).join('\n');
+
+// ---- before a release ------------------------------------------------------------------
+
+// The last review of this branch, unless what it looked at is live by now.
+async function lastReview(db: Db, repo: string, project: string, branch: string): Promise<Past | undefined> {
+  const { rows } = await db.query(
+    `SELECT w.id, w.decision_id, w.runtime, w.spec, w.result FROM workers w JOIN decisions d ON d.id = w.decision_id
+      WHERE w.project_id = $1 AND w.purpose = 'review' AND w.status = 'done' AND w.result ? 'must_fix' AND d.action->>'branch' = $2 ORDER BY w.id DESC LIMIT 1`,
+    [project, branch],
+  );
+  const sha = rows[0]?.spec.base_sha;
+  if (!sha) return undefined;
+  const yes = (...args: string[]) => git(repo, ...args).then(() => true, () => false);
+  return (await yes('cat-file', '-e', `${sha}^{commit}`)) && !(await yes('merge-base', '--is-ancestor', sha, 'origin/main')) ? rows[0] : undefined;
+}
+
+const lines = (s: string) => s.split('\n').filter(Boolean);
+const filesOf = async (repo: string, ...range: string[]) => lines(await git(repo, '-c', 'core.quotepath=false', 'diff', '--name-only', ...range).catch(() => ''));
+
+// Another vendor's agent looks at the exact commit of a release card. Returns what the card says about it for now.
+export async function reviewRelease(db: Db, agent: Agent, decisionId: number, sha: string, branch: string, adrPath?: string): Promise<string> {
+  const project = agent.project_id;
+  const org = loadOrg(project);
+  if (!org.review.enabled) return '';
+  const words = wordsFor(org.language);
+  const { repo } = paths(project);
+  const last = await lastReview(db, repo, project, branch);
+  const from = last?.spec.base_sha;
+  // a branch that was put onto a newer main has other people's changes in it as well: only its own files count
+  const own = await filesOf(repo, `origin/main...${sha}`);
+  let diff = await git(repo, 'diff', ...(from ? [from, sha, '--', ...own] : [`origin/main...${sha}`])).catch(() => '');
+  if (last && !diff.trim()) return said(words, last.runtime, last.result, words(` (of card #${last.decision_id}, nothing has changed since)`, `（沿用部署卡 #${last.decision_id} 的，之后没有改动）`));
+  const mustFix = last?.result.must_fix ?? [];
+  if (last?.spec.recheck && mustFix.length) {
+    const since = (await filesOf(repo, from!, sha, '--', ...own)).length;
+    return words(
+      `\n\n**Review by ${nameOf(last.runtime)}:** checked once more for card #${last.decision_id}, not again. Not looked at since then: ${since} files. What was left then:\n`,
+      `\n\n**交叉审查（${nameOf(last.runtime)}）**：部署卡 #${last.decision_id} 时已复查过，不再审查。之后又改了 ${since} 个文件，没有审查过。复查时还有的问题：\n`,
+    ) + pointsOf(words, mustFix);
+  }
+
+  // the subscription named in the org file if it can, else the first one that is with another vendor
+  const named = org.review.runtime ? accountFor(org, org.review.runtime, 'review') : null;
+  const way: Route = named && isSignedIn(named) !== false && mayStart(org, named, await getQuota(db, named), 'review')
+    ? { kind: 'review', runtime: named, skipped: [], asked: true }
+    : await route(db, org, 'review', { author: agent.runtime, onlyOthers: true });
+  const { runtime } = way;
+  if (!runtime || way.waits) {
+    const others = way.skipped.filter((s) => vendorOf(s.id) !== vendorOf(agent.runtime));
+    if (!others.length) return words('\n\n**Review by another vendor:** none this time (there is no subscription with another vendor).', '\n\n**交叉审查**：这次没有做（没有另一家的订阅）。');
+    return words(`\n\n**Review by another vendor:** none this time (${whyNot(others, 'en')}).`, `\n\n**交叉审查**：这次没有做（${whyNot(others)}）。`);
+  }
+
+  if (diff.length > MAX_CONTEXT_CHARS - 5000) diff = `${diff.slice(0, MAX_CONTEXT_CHARS - 5000)}\n…（diff 太长，后面截断了；需要时自己用 git diff 看）`;
+  const range = from ? `${from.slice(0, 8)} ${sha.slice(0, 8)}` : `origin/main...${sha.slice(0, 8)}`;
+  const what = !last
+    ? '审查下面这次将要部署到生产的改动。重点找：bug、安全问题、违反项目铁律（见 CLAUDE.md）。'
+    : mustFix.length
+      ? `这是**复查**，只做这一次。上一次审查提了下面几条上线前必须修的问题，作者已经改过。只看两件事：每一条是否修好；从那次到现在的改动有没有带来新的必须修的问题。没有改过的代码不用再看。\n${listed(mustFix)}\n`
+      : '这个分支之前审查过，没有上线前必须修的问题。只看下面这些之后的改动。';
+  const before = (await db.query(`SELECT result->'later' AS later FROM workers WHERE project_id = $1 AND purpose = 'review' AND status = 'done' AND result ? 'later' ORDER BY id DESC LIMIT 5`, [project])).rows.flatMap((r) => r.later);
+  const spec = {
+    title: `${mustFix.length ? '复查' : '审查'}部署卡 #${decisionId}`,
+    brief: `你是交叉审查员，来自和作者不同的厂商。工作区就是要上线的提交 ${sha.slice(0, 8)}。只读，不要改文件。${what}${adrPath ? ` 对应的 ADR：${adrPath}` : ''}${before.length ? `\n以前记到「以后再修」的，不用再提：\n${before.map((x) => `- ${x}`).join('\n')}` : ''}`,
+    acceptance: mustFix.length ? '上面每一条都说明修好没有；没修好的和新带来的，写进 must_fix。' : '给出结论：可以部署，或者有哪些上线前必须修的问题。',
+    context: { files: [], memory: [], snippets: [] },
+    return: { questions: mustFix.length ? ['每一条都修好了吗？'] : ['可以部署吗？'], summary_chars: 400, include_changed_files: false },
+    write: false,
+    level: 'normal' as const,
+    kind: 'review' as const,
+  } satisfies WorkerSpec;
+  const prompt = renderWorkerPrompt(spec, `### 改动（git diff ${range}）\n\`\`\`diff\n${diff}\n\`\`\``, '只读：工作区是被审查的那个提交。');
+  await createWorker(db, {
+    projectId: project,
+    leadId: null,
+    purpose: 'review',
+    runtime,
+    ...reviewSettings(org, runtime),
+    title: spec.title,
+    spec: { ...spec, base_sha: sha, recheck: mustFix.length > 0, prompt, route: way, author: agent.runtime },
+    decisionId,
+  });
+  return reviewUnderWay(words, nameOf(runtime));
+}
+
+type Words = ReturnType<typeof wordsFor>;
+const pointsOf = (words: Words, found: Finding[]) => found.map((f) => `- ${f.problem} ${words('**Steps:**', '**触发**：')}${words(' ', '')}${f.steps}`).join('\n');
+// What a card says of a finished review.
+function said(words: Words, runtime: string, r: WorkerResult, note = ''): string {
+  const head = `\n\n${words(`**Review by ${nameOf(runtime)}:** `, `**交叉审查（${nameOf(runtime)}）**：`)}${r.summary}${note}`;
+  if (!r.must_fix) return head; // it did not keep to the form
+  return head
+    + (r.must_fix.length ? `\n\n${words(`**To fix before the release (${r.must_fix.length}):**`, `**上线前必须修（${r.must_fix.length}）**：`)}\n${pointsOf(words, r.must_fix)}` : `\n\n${words('**To fix before the release:** nothing', '**上线前必须修**：没有')}`)
+    + (r.later?.length ? `\n\n${words(`**Can wait (${r.later.length}), kept under “For later”:**`, `**以后再修（${r.later.length}）**，已加入“以后再做”：`)}\n${r.later.map((x) => `- ${x}`).join('\n')}` : '');
+}
+
+// The result goes onto the card, and to whoever asked for the release if there is something to fix.
+export async function releaseReviewed(db: Db, w: Worker, result: WorkerResult | null, error: string | null): Promise<void> {
+  const org = currentOrg(w.project_id);
+  const words = wordsFor(org.language);
+  const id = w.decision_id!;
+  const found = result?.must_fix ?? [];
+  const text = result ? said(words, w.runtime, result) : `\n\n${words(`**The review was not finished** (${nameOf(w.runtime)}): `, `**交叉审查没有完成**（${nameOf(w.runtime)}）：`)}${(error ?? '').slice(0, 300)}`;
+  if (found.length) await adviseAgainst(db, id, words(`${found.length} to fix first`, `有 ${found.length} 条上线前必须修的问题`), found.map((f) => f.problem));
+  await appendDecisionContext(db, id, text, reviewUnderWay(words, nameOf(w.runtime)));
+  if (result?.later?.length) await keepForLater(db, w.project_id, `${words(`Small things from the review of release card #${id}:`, `修掉部署卡 #${id} 的交叉审查提到的小问题：`)}\n${result.later.map((x) => `- ${x}`).join('\n')}`);
+
+  const d = (await getDecision(db, id))!;
+  const director = await getDirector(db, w.project_id);
+  const tell = (to: number, body: string, priority: 'urgent' | 'info') => sendMessage(db, { projectId: w.project_id, from: null, to, kind: 'system', taskId: d.task_id, body, priority });
+  if (!found.length) return void (await tell(director.id, `部署卡 #${id} 的交叉审查${result ? '已完成，没有上线前必须修的问题' : '没有完成'}。`, 'info'));
+  const live = d.answer?.answers?.deploy?.option === 'go';
+  const next = live
+    ? '这张卡在审查完成前已经批准了。先逐条核对，属实就马上修好，再申请上线。'
+    : `先逐条核对。属实：修好、跑测试、push_branch，再用 request_deploy 交一张新卡${w.spec.recheck ? '（已经复查过一次，不会再审查，改完自己核对）' : '，会复查一次，只看修过的地方'}。不属实或决定先不修：同样交一张新卡，在 summary 里写明理由，由 CEO 决定。`;
+  await tell(d.raised_by, `部署卡 #${id} 的交叉审查提了 ${found.length} 条上线前必须修的问题：\n${listed(found)}\n\n${next}`, 'urgent');
+  if (director.id !== d.raised_by) await tell(director.id, `部署卡 #${id} 的交叉审查提了 ${found.length} 条上线前必须修的问题，已经交给申请上线的主任处理。`, 'info');
+}
+
+// The card recommends to wait, and says why where the choice is made.
+async function adviseAgainst(db: Db, id: number, why: string, problems: string[]): Promise<void> {
+  const d = await getDecision(db, id);
+  if (d?.status !== 'open') return;
+  const questions = d.card.questions.map((q: any) => ({ ...q, recommendation: 'hold', confidence: 'medium', options: q.options.map((o: any) => (o.id === 'hold' ? { ...o, cost: why, pros: problems } : o)) }));
+  await db.query(`UPDATE decisions SET card = $2 WHERE id = $1 AND status = 'open'`, [id, { ...d.card, questions }]);
+  emitChange({ projectId: d.project_id, type: 'decision' });
+}
+
+// The new card stands for what became of the findings: the one that they were on is not to be approved any more.
+export async function replaceCards(db: Db, d: Decision, branch: string): Promise<void> {
+  const { rows } = await db.query(
+    `SELECT d.id FROM decisions d JOIN workers w ON w.decision_id = d.id AND w.purpose = 'review'
+      WHERE d.project_id = $1 AND d.id < $2 AND d.kind = 'deploy' AND d.status = 'open' AND d.action->>'branch' = $3 AND jsonb_array_length(coalesce(w.result->'must_fix', '[]')) > 0`,
+    [d.project_id, d.id, branch],
+  );
+  for (const old of rows) await closeDecision(db, old.id, 'withdrawn', null, 'cast');
+}
+
+export const underReview = async (db: Db, decisionId: number): Promise<boolean> =>
+  Boolean((await db.query(`SELECT 1 FROM workers WHERE decision_id = $1 AND purpose = 'review' AND status IN ('queued', 'running') LIMIT 1`, [decisionId])).rowCount);
+
+// ---- that an agent asks for ------------------------------------------------------------
+
+export type Round = { round: number; recheck: boolean; note: string };
+// The reviews of a task come in rounds: what is handed out before anything has come back belongs to the same one. After
+// the first the next one only looks at what is new, and once a second look has found something there are no more.
+export async function nextRound(db: Db, agent: Agent, taskId: number): Promise<Round | { spent: number }> {
+  const { rows } = await db.query(
+    `SELECT id, spec, result FROM workers WHERE project_id = $1 AND task_id = $2 AND purpose = 'task' AND spec->>'kind' = 'review' AND status = 'done' AND result ? 'must_fix'
+        AND finished_at < coalesce((SELECT max(started_at) FROM runs WHERE agent_id = $3 AND status = 'running'), now()) ORDER BY id`,
+    [agent.project_id, taskId, agent.id],
+  );
+  if (!rows.length) return { round: 1, recheck: false, note: '' };
+  const round = Math.max(...rows.map((r) => r.spec.round ?? 1));
+  const last = rows.filter((r) => (r.spec.round ?? 1) === round) as Past[];
+  const found = last.flatMap((r) => r.result.must_fix ?? []);
+  if (found.length && last.some((r) => r.spec.recheck)) return { spent: last.at(-1)!.id };
+  const note = found.length
+    ? `这是**复查**，只做这一次。上一轮审查提了下面几条必须修的问题。只看两件事：每一条是否修好（或者上级说明的不修的理由是否成立）；修它们的改动有没有带来新的必须修的问题。没有改过的代码不用再看。\n${listed(found)}`
+    : '这个任务已经审查过，没有必须修的问题。只看那之后的改动。';
+  return { round: round + 1, recheck: found.length > 0, note };
+}
