@@ -67,7 +67,9 @@ before(async () => {
 });
 beforeEach(async () => {
   await scheduler?.stop();
-  await db.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public');
+  // a request of the last test may still be writing: then the two can lock each other out, once
+  const empty = () => db.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public');
+  await empty().catch((e) => (e.code === '40P01' ? empty() : Promise.reject(e)));
   await migrate(db);
   execClean();
   writeFileSync(file, ORG);
