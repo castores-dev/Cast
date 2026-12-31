@@ -17,8 +17,10 @@ import { occupancy } from './memory-budget.ts';
 import { loadMemory } from './memory.ts';
 import { getQuota, heldBy, listQuota } from './quota.ts';
 import { usageReport } from './usage.ts';
+import { runningNow } from './progress.ts';
 import { condenseLog } from './runlog.ts';
 import { listWorkers } from './workers.ts';
+import { decisionIndex, feed, overview } from './history.ts';
 import { create, draftForPage, draftOf, dropDraft, foldersIn, headsFor, languages, lookAt, orgLike, shortPath, type Kind } from './new-project.ts';
 import { Trouble } from './language.ts';
 import { KITS } from './scan.ts';
@@ -193,6 +195,20 @@ export function createApp(
       avatars,
       leadsEver: leads,
     });
+  });
+
+  // ---- for the page at /desk/: all projects, the conversation, every decision there was, and who does what right now ----
+  api.get('/overview', async (_req, res) => {
+    res.json(await overview(db));
+  });
+  api.get('/projects/:id/feed', async (req, res) => {
+    res.json(await feed(db, req.params.id, { before: String(req.query.before ?? ''), decision: Number(req.query.decision) || undefined }));
+  });
+  api.get('/projects/:id/decisions', async (req, res) => {
+    res.json(await decisionIndex(db, req.params.id, { q: String(req.query.q ?? ''), before: Number(req.query.before) || undefined }));
+  });
+  api.get('/projects/:id/now', async (req, res) => {
+    res.json(await runningNow(db, req.params.id));
   });
 
   api.get('/projects/:id/usage', async (req, res) => {

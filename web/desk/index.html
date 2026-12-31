@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f5f5f3" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0c0d0f" media="(prefers-color-scheme: dark)">
+  <script>
+    // light, dark or as the system has it; set before the first paint
+    (function () {
+      try { var t = localStorage.getItem('desk-theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}
+    })();
+  </script>
+  <title>Castores</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- the shading of every ring; it has to stand where nothing hides it -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><linearGradient id="ring-ink" gradientUnits="userSpaceOnUse" x1="20" y1="80" x2="80" y2="20"><stop offset="0" stop-color="#5d6370"/><stop offset="1" stop-color="#8d94a3"/></linearGradient></defs></svg>
+  <div id="app">
+    <nav id="side" aria-label="项目">
+      <div id="projs"></div>
+      <div id="foot">
+        <div id="meters"></div>
+        <div class="line"><button type="button" id="set-open" aria-expanded="false"><i data-ic="gear"></i>设置</button><button type="button" id="update" hidden></button></div>
+      </div>
+    </nav>
+
+    <header class="bar">
+      <button type="button" id="side-open" aria-label="项目" aria-expanded="false"><i data-ic="list"></i></button>
+      <b id="name"></b><span id="link" role="status"></span>
+      <button type="button" id="all" hidden></button>
+      <button type="button" id="fold" aria-expanded="true"></button>
+    </header>
+    <h2 id="tabs">决策</h2>
+
+    <main id="talk">
+      <p id="notice" role="status" hidden></p>
+      <div class="log" id="log" tabindex="-1"><div id="feed" role="log"></div><div id="ask"></div></div>
+      <form id="say">
+        <button type="button" id="latest" hidden>回到最新</button>
+        <div id="box">
+          <div id="chips" class="chips" hidden></div>
+          <div id="row">
+            <label id="clip" title="添加附件：文本、Markdown、PDF、照片"><i data-ic="clip"></i><input type="file" id="file" multiple accept="image/*,.pdf,.md,.markdown,.txt" aria-label="添加附件"></label>
+            <textarea id="in" rows="1" autocomplete="off"></textarea>
+            <button id="send">发送</button>
+          </div>
+        </div>
+      </form>
+    </main>
+
+    <section id="index" aria-label="决策">
+      <input id="q" type="search" placeholder="搜索决策" aria-label="搜索决策" autocomplete="off">
+      <div id="list"></div>
+    </section>
+
+    <section id="set" aria-label="设置" hidden>
+      <nav id="set-nav" aria-label="设置"></nav>
+      <button type="button" id="set-close">关闭<kbd>Esc</kbd></button>
+      <div id="set-body" tabindex="-1"></div>
+    </section>
+    <div id="toast" role="status" hidden></div>
+  </div>
+  <script src="../i18n.js"></script>
+  <script src="words.js"></script>
+  <script src="base.js"></script>
+  <script src="side.js"></script>
+  <script src="talk.js"></script>
+  <script src="settings.js"></script>
+  <script src="team.js"></script>
+  <script src="new.js"></script>
+  <script src="desk.js"></script>
+</body>
+</html>

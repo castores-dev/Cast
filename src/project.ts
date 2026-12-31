@@ -244,7 +244,7 @@ export function checkRunSettings(org: Org, name: string, s: AgentSettings): void
   const vendor = vendorOf(s.runtime);
   const rt = RUNTIMES[vendor];
   // Proposal 001 A2: other vendors start out as workers and reviewers only.
-  if (vendor !== 'claude') throw new Error(`${rt.label} 目前只能当 Worker 和审查员，不能担任 ${name}`);
+  if (!rt.standing) throw new Error(`${rt.label} 目前只能当 Worker 和审查员，不能担任 ${name}`);
   if (runtimeUse(org, s.runtime) === 'review') throw new Error(`${nameOf(s.runtime)} 现在只做审查，先在设置里改成正常使用`);
   if (s.effort && !(rt.efforts as readonly string[]).includes(s.effort))
     throw new Error(`${rt.label} 不支持思考强度 ${s.effort}`);

@@ -1,0 +1,132 @@
+'use strict';
+
+// ---- opening a project, and keeping everything on the page up to date ----
+async function refresh() {
+  if (!project) return;
+  const asked = project;
+  const [next, doing] = await Promise.all([api(inProject('/state')), api(inProject('/now'))]);
+  if (asked !== project) return; // another project was opened meanwhile
+  state = next;
+  now = doing;
+  render();
+}
+function render() {
+  const p = here();
+  if (p && state) Object.assign(p, { waiting: state.decisions.length, paused: state.project.paused });
+  renderSide();
+  renderBar();
+  renderAsk();
+  renderIndex();
+  if (state) renderDials();
+  Settings.draw();
+}
+async function openProject(id) {
+  if (project) stored.set(`desk-draft-${project}`, field.value);
+  project = id;
+  stored.set('desk-project', id);
+  state = usage = memory = agentInfo = plan = null;
+  items = [];
+  entries = [];
+  older = asking = null;
+  first = stick = true;
+  now = { agents: {}, workers: {} };
+  files = [];
+  renderChips();
+  field.value = stored.get(`desk-draft-${id}`) ?? '';
+  $('#q').value = find = '';
+  $('#feed').replaceChildren();
+  render();
+  await refresh();
+  await Promise.all([loadFeed(), loadIndex()]);
+  Settings.load();
+  if (matchMedia('(hover: hover)').matches && !Settings.open) (card() ? log : field).focus({ preventScroll: true });
+}
+
+async function loadProjects() {
+  projects = await api('/overview');
+  if (!projects.some((p) => p.id === project)) {
+    const last = projects.find((p) => p.id === stored.get('desk-project')) ?? projects[0];
+    if (last) return openProject(last.id);
+  }
+  renderSide();
+  renderBar();
+}
+
+// What has changed comes in a burst: it is fetched once, a moment later.
+const changed = new Set();
+let soon = null;
+const FEED = ['idea', 'decision', 'briefing', 'task'];
+function onChange({ projectId, type }) {
+  if (type === 'system') return void refreshSystem();
+  const mine = projectId === project || projectId === '*';
+  changed.add(mine ? type : 'elsewhere');
+  soon ??= setTimeout(() => attempt(async () => {
+    soon = null;
+    const what = [...changed];
+    changed.clear();
+    await loadProjects();
+    if (!what.some((x) => x !== 'elsewhere') || !project) return;
+    await refresh();
+    if (what.some((x) => FEED.includes(x))) await loadFeed();
+    if (what.includes('decision')) await loadIndex();
+    if (Settings.open && Settings.page === 'members' && what.some((x) => ['run', 'message'].includes(x))) await loadAgent();
+    if (Settings.open && ['ctx', 'members'].includes(Settings.page) && what.some((x) => ['memory', 'settings', 'agent'].includes(x))) await Settings.load();
+    Settings.draw();
+  }), 300);
+}
+
+// The log of a run grows without a word: while somebody is at work, the page asks what they do.
+const LOOK_MS = 3000;
+setInterval(() => {
+  if (document.hidden || !state || !here()?.running) return;
+  const asked = project;
+  api(inProject('/now')).then((next) => {
+    if (asked !== project) return;
+    now = next;
+    renderSide();
+  }, () => {});
+}, LOOK_MS);
+
+async function refreshSystem() {
+  clearTimeout(refreshSystem.timer);
+  let next;
+  try {
+    next = await api('/system');
+  } catch {
+    $('#link').textContent = t('连接已断开，正在重新连接…');
+    refreshSystem.timer = setTimeout(refreshSystem, 2000);
+    return;
+  }
+  // a new process came up: load its version of this page too
+  if (system && next.commit !== system.commit) return location.reload();
+  const back = $('#link').textContent !== '';
+  system = next;
+  $('#link').textContent = '';
+  const update = next.diskCommit && next.diskCommit !== next.commit;
+  $('#update').hidden = !update && !next.draining;
+  $('#update').textContent = next.draining ? t('正在重启…') : t('有新版本');
+  if (next.draining) refreshSystem.timer = setTimeout(refreshSystem, 3000);
+  Settings.draw();
+  if (back) onChange({ projectId: '*', type: 'task' });
+}
+$('#update').addEventListener('click', () => Settings.show('general'));
+
+$('#side-open').addEventListener('click', () => $('#side-open').setAttribute('aria-expanded', $('#app').classList.toggle('aside')));
+
+const events = new EventSource('/api/events');
+events.onmessage = (e) => onChange(JSON.parse(e.data));
+// the stream drops while the coordinator restarts; pick up the new process when it is back
+events.onerror = () => setTimeout(refreshSystem, 2000);
+
+(async () => {
+  await attempt(async () => {
+    project = null;
+    await loadProjects();
+    accounts = await api('/accounts').catch(() => ({}));
+    if (state) render();
+    // nothing there yet: the way to the first project
+    if (!projects.length) Settings.show('projects');
+  });
+  refreshSystem();
+  setInterval(refreshSystem, 60_000); // notice new code on disk
+})();

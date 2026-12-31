@@ -1,0 +1,415 @@
+'use strict';
+
+// ---- everything that is not the conversation, behind one button ----
+// A page is { title, html(), load?(), count?() }. What is pressed carries data-do (a name in DO) and data-v, what is typed
+// data-bind (a name in BIND). team.js and new.js add their pages and actions here.
+const PAGES = {};
+const DO = {};
+const BIND = {};
+const PAGE_GROUPS = [['tasks', 'ctx', 'members', 'stats'], ['subs', 'projects', 'general']]; // of the open project, of all
+const ALONE = ['projects', 'general']; // what there is before the first project
+
+const pressed = (yes) => `aria-pressed="${Boolean(yes)}"`;
+const pickOne = (name, choices, value, label) => `<div class="pick" role="group" aria-label="${esc(label)}">${choices.map(([v, text]) => `<button type="button" data-do="${name}" data-v="${esc(v)}" ${pressed(String(v) === String(value))}>${text}</button>`).join('')}</div>`;
+// A list to choose from opens in the page itself, below its button: it pushes what follows down and covers nothing.
+// `own`: a hint, if something that is not on the list can be typed in.
+let openMenu = '';
+function menu(name, choices, value, label, own = '') {
+  const open = openMenu === name;
+  const now = choices.find(([v]) => String(v) === String(value))?.[1] ?? value;
+  return `<div class="menu"><button type="button" data-do="menu" data-v="${esc(name)}" aria-expanded="${open}" aria-label="${esc(label)}: ${esc(now)}"><span>${esc(now)}</span></button>${open ? `<ul>${choices.map(([v, text]) => `<li><button type="button" data-do="${esc(name)}" data-v="${esc(v)}" ${pressed(String(v) === String(value))}>${esc(text)}</button></li>`).join('')}${own ? `<li><input data-own="${esc(name)}" placeholder="${esc(own)}" aria-label="${esc(own)}" autocomplete="off" spellcheck="false"></li>` : ''}</ul>` : ''}</div>`;
+}
+const input = (bind, value, hint = '', label = hint, more = '') => `<input data-bind="${esc(bind)}" value="${esc(value)}" placeholder="${esc(hint)}" aria-label="${esc(label)}" autocomplete="off" ${more}>`;
+const area = (bind, value, rows, hint = '', label = hint) => `<textarea data-bind="${esc(bind)}" rows="${rows}" placeholder="${esc(hint)}" aria-label="${esc(label)}">${esc(value)}</textarea>`;
+const btn = (act, label, v = '', kind = '') => `<button type="button" class="btn ${kind}" data-do="${esc(act)}" data-v="${esc(v)}">${label}</button>`;
+const setting = (name, control, note = '') => `<div class="s-row"><div><h3>${name}</h3>${note ? `<p>${note}</p>` : ''}</div>${control}</div>`;
+const heading = (title, right = '') => `<header><h1>${title}</h1>${right}</header>`;
+const none = (text) => `<p class="none">${text}</p>`;
+const bar = (share) => `<span class="pc"><i style="width:${Math.min(100, Math.round(share * 100))}%"></i></span>`;
+// a line that opens to more
+const opened = new Set();
+const folded = (key, line, inside) => `<div class="s-fold"><button type="button" data-do="fold" data-v="${esc(key)}" aria-expanded="${opened.has(key)}">${line}</button>${opened.has(key) ? `<div class="s-in">${inside()}</div>` : ''}</div>`;
+
+const Settings = (() => {
+  const root = $('#set');
+  const nav = $('#set-nav');
+  const body = $('#set-body');
+  let cur = 'tasks';
+  let held = false; // a slider is being moved
+
+  const navItem = (id) => `<button type="button" data-page="${id}"${id === cur ? ' aria-current="page"' : ''}>${PAGES[id].title()}<i>${PAGES[id].count?.() || ''}</i></button>`;
+  // what is typed must not be drawn anew under the fingers, unless something was pressed
+  function draw(force) {
+    if (root.hidden || (!state && !ALONE.includes(cur))) return;
+    const active = document.activeElement;
+    const inside = body.contains(active);
+    if (!force && (held || (inside && active.matches('textarea, input:not([type])')))) return;
+    const focused = nav.contains(active) && active.dataset.page;
+    const all = `<h2>${t('全部项目')}</h2>${PAGE_GROUPS[1].filter((id) => state || ALONE.includes(id)).map(navItem).join('')}`;
+    if (setHtml(nav, state ? `<h2>${esc(here()?.name)}</h2>${PAGE_GROUPS[0].map(navItem).join('')}${all}` : all) && focused) $(`[data-page="${focused}"]`, nav).focus();
+    const key = inside && ['do', 'bind', 'limit'].filter((k) => active.dataset[k] !== undefined).map((k) => `[data-${k}="${CSS.escape(active.dataset[k])}"]${k === 'do' ? `[data-v="${CSS.escape(active.dataset.v)}"]` : ''}`)[0];
+    const [from, to] = [active?.selectionStart, active?.selectionEnd];
+    if (!setHtml(body, PAGES[cur].html()) || !key) return;
+    const again = $(key, body);
+    again?.focus({ preventScroll: true });
+    if (again?.matches('textarea, input:not([type])')) again.setSelectionRange(from, to);
+  }
+  const load = () => (PAGES[cur].load ? attempt(async () => { await PAGES[cur].load(); draw(); }) : undefined);
+  function show(page = cur, arg) {
+    cur = page;
+    openMenu = '';
+    root.hidden = false;
+    $('#set-open').setAttribute('aria-expanded', true);
+    $('#app').classList.remove('aside');
+    $('#side-open').setAttribute('aria-expanded', false);
+    PAGES[page].open?.(arg);
+    body.shown = null;
+    draw(true);
+    body.scrollTop = 0;
+    $('[aria-expanded="true"][data-do="fold"]', body)?.scrollIntoView({ block: 'nearest' });
+    body.focus({ preventScroll: true });
+    load();
+  }
+  function close() {
+    if (root.hidden) return;
+    root.hidden = true;
+    $('#set-open').setAttribute('aria-expanded', false);
+    toEnd();
+    $('#set-open').focus({ preventScroll: true });
+  }
+
+  $('#set-open').addEventListener('click', () => (root.hidden ? show(state || ALONE.includes(cur) ? cur : 'projects') : close()));
+  $('#set-close').addEventListener('click', close);
+  nav.addEventListener('click', (e) => {
+    const page = e.target.closest('[data-page]')?.dataset.page;
+    if (page) show(page);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || root.hidden || e.isComposing) return;
+    if (openMenu) {
+      openMenu = '';
+      draw(true);
+    } else close();
+  });
+  body.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-do]');
+    if (!b) return;
+    const { do: act, v } = b.dataset;
+    const name = act.split(':')[0]; // 'use:codex' is the action 'use' for 'codex'
+    if (act !== 'menu' && act !== 'fold') openMenu = '';
+    attempt(async () => {
+      const going = DO[name](v, act.slice(name.length + 1), b);
+      draw(true);
+      await going;
+      if (going) draw(true);
+    });
+  });
+  body.addEventListener('input', (e) => {
+    const { bind, limit } = e.target.dataset;
+    if (limit) {
+      held = true;
+      BIND.limit(e.target);
+    } else if (bind) BIND[bind.split(':')[0]](e.target.value, bind.split(':')[1]);
+  });
+  body.addEventListener('change', (e) => {
+    const { limit, file } = e.target.dataset;
+    if (limit) {
+      held = false;
+      attempt(() => DO.limit(e.target.value / 100, limit).then(() => draw(true)));
+    }
+    if (file && e.target.files[0]) attempt(async () => {
+      await DO[file](e.target.files[0]);
+      draw(true);
+    });
+  });
+  body.addEventListener('keydown', (e) => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    const choices = step ? [...(e.target.closest('.menu')?.querySelectorAll('li > *') ?? [])] : [];
+    if (choices.length) {
+      e.preventDefault();
+      choices[(choices.indexOf(e.target) + step + choices.length) % choices.length].focus();
+      return;
+    }
+    if (e.key !== 'Enter' || e.isComposing || !e.target.matches('input:not([type])')) return;
+    const { own, bind, enter } = e.target.dataset;
+    if (own) {
+      openMenu = '';
+      if (e.target.value.trim()) DO[own.split(':')[0]](e.target.value.trim(), own.split(':')[1]);
+      draw(true);
+    } else if (enter) $(`[data-do="${enter}"]`, body)?.click();
+    else if (bind) e.target.blur();
+  });
+  body.addEventListener('focusout', (e) => {
+    if (e.target.dataset.leave) attempt(() => DO[e.target.dataset.leave](e.target.value, e.target.dataset.bind.split(':')[1]).then(() => draw()));
+    else if (e.target.dataset.bind) setTimeout(() => body.contains(document.activeElement) || draw(), 150);
+  });
+  return { show, close, draw, load, top: () => (body.scrollTop = 0), get open() { return !root.hidden; }, get page() { return cur; } };
+})();
+DO.menu = (name) => {
+  openMenu = openMenu === name ? '' : name;
+};
+DO.fold = (key) => {
+  if (opened.has(key)) return void opened.delete(key);
+  opened.add(key);
+  return logs.want(key);
+};
+
+// ---- what a run did, read from its log when its line is opened: 'run-12', 'worker-3' ----
+const logs = {
+  known: {},
+  async want(key) {
+    const [, kind, id] = /^(run|worker)-(\d+)$/.exec(key) ?? [];
+    if (!kind) return;
+    this.known[key] = (await api(`/${kind}s/${id}/log`)).lines;
+  },
+  html(key) {
+    const lines = this.known[key];
+    return !lines ? `<p>${t('正在读取…')}</p>` : lines.length ? `<pre>${esc(lines.join('\n'))}</pre>` : `<p>${t('暂无记录')}</p>`;
+  },
+};
+
+// ---- tasks: their status keeps its English name ----
+const STATUSES = ['doing', 'review', 'blocked', 'queuing', 'todo', 'done', 'cancelled'];
+const isOver = (x) => ['done', 'cancelled'].includes(x.status);
+let statusShown = 'all';
+PAGES.tasks = {
+  title: () => t('任务'),
+  count: () => state.tasks.filter((x) => !isOver(x)).length,
+  open(id) {
+    if (!id) return;
+    statusShown = 'all';
+    opened.add(`task-${id}`);
+  },
+  html() {
+    const count = (st) => state.tasks.filter((x) => st === 'all' || x.status === st).length;
+    const shown = ['all', ...STATUSES].filter((st) => count(st) || st === 'all' || st === 'doing' || st === statusShown);
+    const list = state.tasks.filter((x) => statusShown === 'all' || x.status === statusShown)
+      .sort((a, b) => STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || (isOver(a) ? new Date(b.updated_at) - new Date(a.updated_at) : a.id - b.id));
+    const row = (x) => {
+      const owner = agentById(x.owner_agent_id);
+      const who = owner ? titleOf(owner) : x.owner_name ? word(x.owner_name) : t('未分配');
+      const at = isOver(x) ? '' : `${bar(x.progress_pct / 100)}<code>${x.progress_pct}%</code>`;
+      const line = `<span class="t"><b>${esc(x.title)}</b><small>${esc([who, x.last_note].filter(Boolean).join(' · '))}</small></span>${at}<em lang="en">${esc(x.status)}</em>`;
+      return folded(`task-${x.id}`, line, () => `<dl>
+        <dt>${t('说明')}</dt><dd>${esc(x.brief)}</dd><dt>${t('验收标准')}</dt><dd>${esc(x.acceptance)}</dd>${x.last_note ? `<dt>${t('最近进展')}</dt><dd>${esc(x.last_note)}</dd>` : ''}<dt>${t('更新时间')}</dt><dd>${when(x.updated_at)}</dd></dl>`);
+    };
+    const WORKER = { queued: t('排队中'), running: t('运行中'), done: t('已完成') };
+    const helper = (w) => folded(`worker-${w.id}`, `<span class="t"><b>${esc(w.title)}</b><small>${esc([subName(w.runtime), w.model, w.lead && titleOf(agentByName(w.lead))].filter(Boolean).join(' · '))}</small></span><span>${WORKER[w.status] ?? esc(w.status)}</span><time>${when(w.started_at ?? w.created_at)}</time>`, () => logs.html(`worker-${w.id}`));
+    return heading(t('任务'), pickOne('status', shown.map((st) => [st, `<span lang="en">${st}</span> <i>${count(st)}</i>`]), statusShown, t('状态')))
+      + (list.map(row).join('') || none(t('暂无任务')))
+      + (state.tasks.some(isOver) ? `<p class="s-note" style="padding-top:8px">${t('已结束的任务保留显示 2 天')}</p>` : '')
+      + (state.workers.length ? `<h2>${t('临时 agent')}</h2>${state.workers.map(helper).join('')}` : '');
+  },
+};
+DO.status = (st) => void (statusShown = st);
+
+// ---- the shared context ----
+let memory = null;
+let memoryFile = 'core';
+let instruction = '';
+PAGES.ctx = {
+  title: () => t('上下文'),
+  async load() {
+    const asked = project;
+    const m = await api(inProject('/memory'));
+    if (asked === project) memory = m;
+  },
+  html() {
+    if (!memory) return heading(t('上下文')) + none(t('正在读取…'));
+    const { size, lastReview, files: all, pending, recent } = memory;
+    const VERDICT = { accepted: t('已采纳'), merged: t('已并入'), rejected: t('未采纳') };
+    const file = all.find((f) => f.name === memoryFile) ?? all[0];
+    const used = size ? `<p class="s-note">${t('已用 {n} / {all} token', { n: size.tokens.toLocaleString(), all: size.budget.toLocaleString() })}${bar(size.share)}</p>` : '';
+    const facts = [
+      size?.adjust ? `${t(size.adjust > 0 ? '容量已增加 {n}%：' : '容量已减少 {n}%：', { n: Math.abs(size.adjust) })}${size.adjustReason}` : '',
+      lastReview ? t(lastReview.level === 'T4' ? '上次全面压缩：{time}' : '上次全面整理：{time}', { time: when(lastReview.at) }) : '',
+    ].filter(Boolean).map(esc).join(' · ');
+    return heading(t('上下文'), used)
+      + (all.length ? `${pickOne('memory-file', all.map((f) => [f.name, esc(MEMORY[f.name]?.() ?? f.label)]), file.name, t('文件'))}<div class="md" style="padding-top:12px">${md(file.text)}</div>` : none(t('暂无共享上下文')))
+      + (facts ? `<p class="s-note" style="padding-top:12px">${facts}</p>` : '')
+      + `<h2>${t('待审核')}</h2>${pending.map((p) => folded(`note-${p.id}`, `<span class="t"><b>${esc(p.text)}</b></span><span>${esc(titleOf(agentByName(p.agent)) || p.agent)}</span>`, () => `<p>${esc(p.submit_reason || t('未填写原因'))}</p>`)).join('') || none(t('没有待审核的提交'))}`
+      + `<h2>${t('审核记录')}</h2>${recent.map((r) => folded(`note-${r.id}`, `<span class="t"><b>${esc(r.text)}</b></span><span>${esc(titleOf(agentByName(r.agent)) || r.agent)}</span><time>${VERDICT[r.review_status] ?? esc(r.review_status)}</time>`, () => `<p>${esc(r.review_note || t('未填写原因'))}</p>`)).join('') || none(t('暂无审核记录'))}`
+      + `<h2>${t('修改上下文')}</h2><div class="s-form">${area('instruction', instruction, 2, t('例如：删除关于旧账号表的条目'), t('修改上下文'))}<div>${btn('instruct', t('发送'), '', 'main')}</div></div>`;
+  },
+};
+const MEMORY = { core: () => t('核心'), ceo: () => t('你的决策'), decisions: () => t('决策原文'), archive: () => t('存档') };
+DO['memory-file'] = (name) => void (memoryFile = name);
+BIND.instruction = (v) => (instruction = v);
+DO.instruct = async () => {
+  if (!instruction.trim()) return toast(t('请输入修改内容'));
+  await api(inProject('/memory/instruct'), { text: instruction.trim() });
+  instruction = '';
+  toast(t('已发送'));
+};
+
+// ---- what it cost, and how accurate it was ----
+let usage = null;
+const money = (usd) => (usd ? `$${usd.toFixed(2)}` : '–'); // not every tool says what a run would have cost
+PAGES.stats = {
+  title: () => t('统计'),
+  async load() {
+    const asked = project;
+    const u = await api(inProject('/usage?days=7'));
+    if (asked === project) usage = u;
+  },
+  html() {
+    if (!usage) return heading(t('统计')) + none(t('正在读取…'));
+    const k = (n) => (n == null ? '–' : `${Math.round(n / 1000)}k`);
+    const { agents, workers, messages: m, accuracy: a } = usage;
+    const of = (n, all) => `<code>${n} / ${all}</code>`;
+    return heading(t('统计'), `<p class="s-note">${t('近 {n} 天', { n: usage.days })}</p>`)
+      + `<div class="scroll" style="overflow-x:auto"><table><thead><tr><th>${t('成员')}</th><th>${t('运行')}</th><th>${t('折算费用')}</th><th>${t('平均上下文')}</th><th>${t('最大上下文')}</th><th>${t('新会话')}</th></tr></thead><tbody>${agents.map((x) => `<tr><th>${esc(titleOf(agentByName(x.name)) || word(x.title))}</th><td>${x.runs}</td><td>${money(x.cost)}</td><td>${k(x.avg_context)}</td><td>${k(x.max_context)}</td><td>${x.fresh_sessions}</td></tr>`).join('')}</tbody></table></div>`
+      + `<p class="s-note">${t('费用按 API 价格折算，订阅内不另收费。')}</p>`
+      + (workers.length ? `<h2>${t('临时 agent')}</h2><table><thead><tr><th>${t('模型')}</th><th>${t('运行')}</th><th>${t('折算费用')}</th></tr></thead><tbody>${workers.map((w) => `<tr><th>${esc(subName(w.runtime))} · ${esc(t(w.model))}</th><td>${w.n}</td><td>${money(w.cost)}</td></tr>`).join('')}</tbody></table>` : '')
+      + `<h2>${t('准确性')}</h2>${setting(t('退回补充的决策'), of(a.reworked, a.answered))}${setting(t('交叉审查发现问题'), of(a.reviews_with_issues, a.reviews))}`
+      + `<h2>${t('消息')}</h2>${[[t('立即唤醒'), m.urgent], [t('合并唤醒'), m.normal], [t('不唤醒'), m.info], [t('拦截的无效消息'), m.refused]].map(([name, n]) => setting(name, `<code>${n}</code>`)).join('')}`;
+  },
+};
+
+// ---- the subscriptions: one list, however long; the first two in use have the dials in the sidebar ----
+const newAccount = { vendor: null, name: '' };
+const names = {}; // what is being typed as the name of a subscription
+const vendorOf = (s) => state.runtimes[s.vendor];
+const usersOf = (s) => s.agents.map((title) => titleOf(state.agents.find((a) => a.title === title)) || word(title)).join(COMMA);
+// How to sign in, for an account that is not; nothing while all is well.
+function connection(s) {
+  const a = accounts?.[s.id];
+  if (!a || a.loggedIn) return '';
+  const cli = esc(vendorOf(s).label);
+  if (!a.installed) return setting(t('登录'), '', t('{cli} 未安装', { cli }));
+  return setting(t('登录'), btn('copy-login', t('复制命令'), s.id), `${t('在终端运行一次并完成登录：')}<br><code>${esc(s.login)}</code>`);
+}
+DO['copy-login'] = async (id) => {
+  await navigator.clipboard.writeText(subscription(id).login);
+  toast(t('已复制'));
+};
+const limitText = (at) => (at < 1 ? t('上限 {at}', { at: pct(at) }) : t('不设上限'));
+function limitHtml(s, w) {
+  const note = [w.used == null ? t('暂无数据') : t('已用 {used}', { used: pct(w.used) }), w.reset && t('{time} 重置', { time: when(w.reset) }), (w.used ?? 0) >= w.at ? t('已到上限，重置后继续') : w.at < 1 && t('保留 {rest}', { rest: pct(1 - w.at) })].filter(Boolean).join(' · ');
+  return `<div class="s-limit"><h3>${w.name}</h3><output>${limitText(w.at)}</output><input type="range" min="0" max="100" step="5" value="${Math.round(w.at * 100)}" data-limit="${esc(s.id)}:${w.kind}" aria-label="${esc(`${s.name} ${w.name} ${t('用量上限')}`)}" aria-valuetext="${limitText(w.at)}" style="--at:${w.at};--u:${Math.min(w.used ?? 0, 1)}"><p>${note}</p></div>`;
+}
+// before the first use nothing is known of the windows: the usual two, so that a limit can be set at once
+const limitsOf = (s) => (windowsOf(s).length ? windowsOf(s) : [['five_hour', t('{n} 小时', { n: 5 })], ['seven_day', t('{n} 天', { n: 7 })]].map(([kind, name]) => ({ kind, name, used: null, reset: null, at: s.pauseAt[kind] })));
+PAGES.subs = {
+  title: () => t('订阅'),
+  async load() {
+    accounts = await api('/accounts').catch(() => ({}));
+    renderDials();
+  },
+  open(id) {
+    if (id) opened.add(`sub-${id}`);
+  },
+  html() {
+    const top = topSubs();
+    const row = (s) => {
+      const key = `sub-${s.id}`;
+      const plan = accounts?.[s.id]?.plan;
+      const win = windowsOf(s);
+      const facts = [s.name === vendorOf(s).label ? '' : vendorOf(s).label, plan && plan[0].toUpperCase() + plan.slice(1), restingWhy(s) || (s.use === 'review' ? t('仅用于审查') : ''), win.map((w) => `${w.name} ${pct(w.used)}`).join(' · ') || t('未提供用量')].filter(Boolean).join(' · ');
+      const who = usersOf(s);
+      const uses = [['full', t('正常使用')], ...(s.agents.length || !s.reviews ? [] : [['review', t('仅审查')]]), ['off', t('停用')]]; // what agents run on cannot be kept for reviews
+      const inside = !opened.has(key) ? '' : `<div class="o-in">
+        ${connection(s)}
+        ${setting(t('名称'), `<input class="name" data-bind="sub-name:${esc(s.id)}" data-leave="rename" value="${esc(names[s.id] ?? s.name)}" placeholder="${esc(vendorOf(s).label)}" maxlength="24" aria-label="${t('名称')}" autocomplete="off" spellcheck="false">`)}
+        ${setting(t('用途'), pickOne(`use:${s.id}`, uses, s.use, t('用途')), who ? t('使用中的成员：{who}', { who: esc(who) }) : t('暂无成员使用，可用于临时 agent 和审查'))}
+        ${s.use === 'off' ? '' : limitsOf(s).map((w) => limitHtml(s, w)).join('')}
+        ${s.extra ? `<div class="s-end">${btn('remove-sub', t('移除账号'), s.id)}</div>` : ''}</div>`;
+      return `<section class="o-row${top.includes(s) ? ' top' : ''}${restingWhy(s) ? ' off' : ''}"><button type="button" data-do="fold" data-v="${esc(key)}" aria-expanded="${opened.has(key)}"><span class="o-dial">${top.includes(s) ? dialSvg(win) : ''}</span><span><b>${esc(s.name)}</b><small>${esc(facts)}</small></span><span>${s.agents.length ? t('{n} 名成员', { n: s.agents.length }) : ''}</span></button>${inside}</section>`;
+    };
+    const vendors = Object.entries(state.runtimes).map(([id, r]) => [id, r.label]);
+    newAccount.vendor ??= vendors[0][0];
+    return heading(t('订阅')) + `<p class="s-note up">${t('前两个启用的订阅显示在侧边栏。所有项目共用这些账号，用途和上限按项目设置。')}</p>`
+      + state.subscriptions.map(row).join('')
+      + `<h2>${t('添加账号')}</h2><div class="s-form"><div class="s-mix">${menu('vendor', vendors, newAccount.vendor, t('选择 CLI'))}${input('account-name', newAccount.name, t('名称，例如：公司账号'), t('名称'), 'maxlength="24" data-enter="add-sub"')}${btn('add-sub', t('添加'))}</div><p>${t('添加后在终端登录一次即可使用。同一 CLI 可添加多个账号。')}</p></div>`;
+  },
+};
+BIND['sub-name'] = (v, id) => (names[id] = v);
+BIND['account-name'] = (v) => (newAccount.name = v);
+BIND.limit = (slider) => {
+  slider.value = Math.max(10, slider.value); // with less hardly anything would start
+  const at = slider.value / 100;
+  slider.style.setProperty('--at', at);
+  slider.setAttribute('aria-valuetext', limitText(at));
+  slider.previousElementSibling.textContent = limitText(at);
+};
+const saveSub = async (id, body) => {
+  await api(inProject(`/subscriptions/${encodeURIComponent(id)}`), body);
+  await refresh();
+};
+DO.limit = async (at, key) => {
+  const [id, kind] = key.split(':');
+  try {
+    await saveSub(id, { [kind]: at });
+    toast(t('已保存'));
+  } finally {
+    $('#set-body').shown = null; // the slider goes back to what is stored
+  }
+};
+DO.use = async (use, id) => {
+  const s = subscription(id);
+  if (s.use === use) return;
+  if (use === 'off' && s.agents.length && !confirm(t('停用 {name}？{who}正在使用，停用后暂停运行，重新启用后继续。', { name: s.name, who: usersOf(s) }))) return;
+  await saveSub(id, { use });
+  toast(t('已保存'));
+};
+DO.rename = async (name, id) => {
+  delete names[id];
+  if (name.trim() === subName(id)) return;
+  await api(`/subscriptions/${encodeURIComponent(id)}/name`, { name });
+  toast(t('已保存'));
+  await refresh();
+};
+DO['remove-sub'] = async (id) => {
+  if (!confirm(t('移除 {name}？登录信息仍保留在本机，但不再使用。', { name: subName(id) }))) return;
+  await api(`/subscriptions/${encodeURIComponent(id)}/remove`, {});
+  toast(t('已移除'));
+  await refresh();
+};
+DO.vendor = (id) => void (newAccount.vendor = id);
+DO['add-sub'] = async () => {
+  const { id } = await api('/subscriptions', { vendor: newAccount.vendor, name: newAccount.name });
+  newAccount.name = '';
+  opened.add(`sub-${id}`);
+  await Promise.all([refresh(), PAGES.subs.load()]);
+  toast(t('已添加，登录后可用'));
+  setTimeout(() => $(`#set-body [data-v="sub-${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' })); // it stands with the others of its kind, not at the end
+};
+
+// ---- general: how it looks, the language, notifications, the version ----
+let system = null;
+const theme = () => document.documentElement.dataset.theme ?? 'auto';
+PAGES.general = {
+  title: () => t('通用'),
+  html() {
+    const s = system;
+    const next = s?.diskCommit && s.diskCommit !== s.commit ? s.diskCommit : '';
+    const version = !s ? setting(t('版本'), '', t('正在读取…'))
+      : s.draining ? setting(`${t('版本')} <code>${esc(s.commit)}</code>`, btn('restart', t('立即重启'), 'now'), t('等待 {n} 个 agent 完成当前步骤', { n: s.running }))
+        : setting(`${t('版本')} <code>${esc(s.commit ?? '')}</code>`, next ? btn('restart', t('更新并重启'), '', 'main') : btn('restart', t('重启')), next ? `${t('可更新到 {version}。', { version: `<code>${esc(next)}</code>` })}${t('等待当前步骤完成后重启，任务自动继续。')}` : t('已是最新版本。等待当前步骤完成后重启，任务自动继续。'));
+    return heading(t('通用'))
+      + setting(t('外观'), pickOne('theme', [['auto', t('跟随系统')], ['light', t('浅色')], ['dark', t('深色')]], theme(), t('外观')))
+      + setting(t('语言'), pickOne('language', Object.entries(LANGUAGES), LANG, t('语言')), t('仅影响此设备。团队使用的语言在创建项目时设置。'))
+      + setting(t('手机通知'), btn('test-push', t('发送测试通知')), t('有待确认事项时通知'))
+      + version;
+  },
+};
+DO.theme = (v) => {
+  if (v === 'auto') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = v;
+  stored.set('desk-theme', v);
+};
+DO.language = (v) => {
+  if (v === LANG) return;
+  stored.set('lang', v);
+  location.reload();
+};
+DO['test-push'] = async () => {
+  await api('/notify/test', {});
+  toast(t('测试通知已发送'));
+};
+DO.restart = async (v) => {
+  if (!confirm(v === 'now' ? t('立即重启？正在运行的步骤会中断，重启后重新排队继续。') : t('重启？不再开始新的步骤，等待正在运行的步骤完成后重启。'))) return;
+  await api('/system/restart', { force: v === 'now' });
+  toast(t('已开始重启'));
+  refreshSystem();
+};

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
@@ -14,11 +14,12 @@ const page = (lang: string | null, browser = 'zh-CN') =>
     document: { documentElement: {} },
   }) as { t: (s: string, v?: object) => string; serverText: (s: string, word?: (s: string) => string) => string; EN: Record<string, string>; EN_SERVER: Record<string, string>; LANG: string; LOCALE: string };
 const en = page('en');
+// what t() is called with: a text, or one of two
+const CALL = /\bt\((?:[^()'`][^()`\n]*?\? )?'((?:[^'\\]|\\.)*)'(?: : '((?:[^'\\]|\\.)*)')?/g;
 
 test('every text of the dashboard has an English version', () => {
   const app = ['web/app.js', 'web/org.js', 'web/new-project.js'].map(read).join('\n').replace(/^\s*\/\/.*$/gm, '').replace(/ \/\/ [^'"`]*$/gm, '');
-  // what t() is called with: a text, or one of two
-  const calls = [...app.matchAll(/\bt\((?:[^()'`][^()`\n]*?\? )?'((?:[^'\\]|\\.)*)'(?: : '((?:[^'\\]|\\.)*)')?/g)].flatMap((m) => [m[1], m[2]]).filter((s): s is string => !!s && HAN.test(s));
+  const calls = [...app.matchAll(CALL)].flatMap((m) => [m[1], m[2]]).filter((s): s is string => !!s && HAN.test(s));
   assert.ok(calls.length > 150, `found only ${calls.length}`);
   const html = read('web/index.html').replace(/<script>[\s\S]*?<\/script>|<!--[\s\S]*?-->/g, '');
   const still = [...html.matchAll(/>([^<>]+)<|(?:title|placeholder|aria-label)="([^"]+)"/g)].map((m) => (m[1] ?? m[2]).trim()).filter((s) => HAN.test(s));
@@ -29,13 +30,32 @@ test('every text of the dashboard has an English version', () => {
   assert.deepEqual([...new Set(missing)], []);
 
   // and nothing on the page goes past t(): what is left are the patterns that read the director's table
-  const rest = app.replace(/\bt\((?:[^()'`][^()`\n]*?\? )?'(?:[^'\\]|\\.)*'(?: : '(?:[^'\\]|\\.)*')?/g, '').split('\n').filter((l) => /[\u4e00-\u9fff，。；：（）、]/.test(l));
+  const rest = app.replace(CALL, '').split('\n').filter((l) => /[\u4e00-\u9fff，。；：（）、]/.test(l));
   assert.ok(rest.every((l) => /col\(\/|\/状态\|/.test(l)), rest.join('\n'));
+});
+
+// The page at /desk/ has a table of its own on top.
+const deskWords = () => {
+  const table = { ...en.EN };
+  runInNewContext(read('web/desk/words.js').replace(/^if \(LANG.*$/m, ''), { EN: table });
+  return table;
+};
+test('every text of the page at /desk/ has an English version', () => {
+  const table = deskWords();
+  const app = readdirSync(join(import.meta.dirname, '../web/desk')).filter((f) => f.endsWith('.js') && f !== 'words.js').map((f) => read(`web/desk/${f}`)).join('\n').replace(/^\s*\/\/.*$/gm, '').replace(/ \/\/ [^'"`]*$/gm, '');
+  const calls = [...app.matchAll(CALL)].flatMap((m) => [m[1], m[2]]).filter((s): s is string => !!s && HAN.test(s));
+  const html = read('web/desk/index.html').replace(/<script>[\s\S]*?<\/script>|<!--[\s\S]*?-->/g, '');
+  const still = [...html.matchAll(/>([^<>]+)<|(?:title|placeholder|aria-label)="([^"]+)"/g)].map((m) => (m[1] ?? m[2]).trim()).filter((s) => HAN.test(s));
+  assert.ok(calls.length > 300 && still.length > 8, `found only ${calls.length} and ${still.length}`);
+  assert.deepEqual([...new Set([...calls, ...still])].filter((s) => !Object.hasOwn(table, s)), []);
+  assert.deepEqual(app.replace(CALL, '').split('\n').filter((l) => /[\u4e00-\u9fff，。；：（）、]/.test(l)), [], 'nothing goes past t()');
+  const used = new Set([...calls, ...still]);
+  assert.deepEqual(Object.keys(table).filter((s) => !Object.hasOwn(en.EN, s) && !used.has(s)), [], 'nor is anything translated that nobody uses');
 });
 
 test('a translation fills in the same values as the original', () => {
   const names = (s: string) => [...s.matchAll(/\{\w+\}/g)].map((m) => m[0]).sort();
-  for (const [zh, text] of [...Object.entries(en.EN), ...Object.entries(en.EN_SERVER)]) {
+  for (const [zh, text] of [...Object.entries(en.EN), ...Object.entries(deskWords()), ...Object.entries(en.EN_SERVER)]) {
     assert.deepEqual(names(text), names(zh), zh);
     assert.ok(text && !HAN.test(text), zh);
   }

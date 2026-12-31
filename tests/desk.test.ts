@@ -1,0 +1,171 @@
+import assert from 'node:assert/strict';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import { Script } from 'node:vm';
+import { makeRemote, sampleCard, setupEnv, writeOrg } from './helpers.ts';
+
+const dir = setupEnv();
+const remote = makeRemote(dir);
+writeOrg('demo', remote);
+writeOrg('other', remote);
+
+const { config } = await import('../src/config.ts');
+const { createPool } = await import('../src/db/pool.ts');
+const { migrate } = await import('../src/db/migrate.ts');
+const { initProject, loadOrg, paths } = await import('../src/project.ts');
+const { createApp } = await import('../src/server.ts');
+const { chosen } = await import('../src/history.ts');
+const { nowIn } = await import('../src/progress.ts');
+const { createWorker, updateWorker } = await import('../src/workers.ts');
+const store = await import('../src/store.ts');
+
+const db = createPool(config.testDatabaseUrl);
+const server = createServer();
+let base = '';
+const get = async (path: string): Promise<any> => (await fetch(`${base}/api${path}`)).json();
+let director: { id: number };
+let web: { id: number };
+
+// a decision of `days` ago that has been answered
+async function decided(title: string, days: number, answer: object, status: 'answered' | 'rework' = 'answered', card: object = sampleCard): Promise<number> {
+  const d = await store.insertDecision(db, { projectId: 'demo', raisedBy: web.id, level: 'ceo', kind: 'choice', title, context: `背景 ${title}`, card });
+  await store.closeDecision(db, d.id, status, answer, 'ceo');
+  await db.query('UPDATE decisions SET answered_at = now() - make_interval(days => $2) WHERE id = $1', [d.id, days]);
+  return d.id;
+}
+
+before(async () => {
+  await db.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public');
+  await migrate(db);
+  await initProject(db, loadOrg('demo'));
+  await initProject(db, loadOrg('other'));
+  director = (await store.getAgentByName(db, 'demo', 'director'))!;
+  web = (await store.getAgentByName(db, 'demo', 'web'))!;
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  server.on('request', createApp(db, null as never));
+});
+after(async () => {
+  server.close();
+  await db.end();
+});
+
+test('the page at /desk/ is served, with everything it asks for', async () => {
+  const html = await (await fetch(`${base}/desk/`)).text();
+  const parts = [...html.matchAll(/(?:src|href)="([^"]+\.(?:js|css))"/g)].map((m) => m[1]);
+  assert.ok(parts.length >= 9);
+  const scripts: string[] = [];
+  for (const part of parts) {
+    const res = await fetch(new URL(part, `${base}/desk/`));
+    assert.equal(res.status, 200, part);
+    if (part.endsWith('.js')) scripts.push(await res.text());
+  }
+  new Script(scripts.join('\n')); // they share one scope: the same name declared twice would stop the page
+  assert.equal((await fetch(`${base}/desk/img/c01.jpg`)).status, 200);
+});
+
+test('the conversation holds what was written, decided, reported and done, in order, page by page', async () => {
+  const task = await store.createTask(db, { projectId: 'demo', ownerAgentId: web.id, createdBy: director.id, title: '导出', brief: 'x', acceptance: 'y' });
+  await store.updateTask(db, task.id, { status: 'doing', progressPct: 50 }, web.id);
+  await store.updateTask(db, task.id, { status: 'done', progressPct: 100, note: '测试通过' }, web.id);
+  const { rows: [idea] } = await db.query(`INSERT INTO ideas (project_id, text) VALUES ('demo', '想要导出') RETURNING id`);
+  await store.triageIdea(db, 'demo', idea.id, { status: 'planned', note: '已安排', taskId: task.id }, director.id);
+  await store.publishBriefing(db, 'demo', { progressMd: '进行中', openQuestion: null } as never);
+  const open = await store.insertDecision(db, { projectId: 'demo', raisedBy: web.id, level: 'ceo', kind: 'choice', title: '还没有定', context: '', card: sampleCard });
+  const inside = await store.insertDecision(db, { projectId: 'demo', raisedBy: web.id, level: 'director', waitingOn: director.id, kind: 'choice', title: '团队内部', context: '', card: sampleCard });
+  const id = await decided('月报', 1, { answers: { Q1: { option: 'B' } }, files: [{ id: 7, name: 'a.png', path: '/secret/a.png' }] });
+
+  const { items, older } = await get('/projects/demo/feed');
+  assert.deepEqual(items.map((x: any) => (x.kind === 'task' ? x.what : x.kind)), ['decision', 'created', 'done', 'idea', 'reply', 'report']);
+  assert.equal(older, null);
+  assert.equal(items[0].decision.id, id);
+  assert.deepEqual(items[0].decision.answer.files, [{ id: 7, name: 'a.png' }], 'not where it lies on this computer');
+  assert.deepEqual(items[4].task, { id: task.id, title: '导出' });
+  assert.equal(items[2].note, '测试通过');
+  assert.ok(!items.some((x: any) => [open.id, inside.id].includes(x.decision?.id)), 'only what the user has decided');
+  assert.deepEqual((await get('/projects/other/feed')).items, []);
+
+  for (let i = 0; i < 70; i++) await decided(`旧决策 ${i}`, 10 + i, { answers: { Q1: { option: 'A' } } });
+  const first = await get('/projects/demo/feed');
+  assert.equal(first.items.length, 40);
+  const second = await get(`/projects/demo/feed?before=${encodeURIComponent(first.older)}`);
+  assert.equal(second.older, null);
+  const keys = [...second.items, ...first.items].map((x: any) => x.key);
+  assert.equal(new Set(keys).size, 76, 'nothing twice, nothing left out');
+
+  const old = second.items[5].decision.id;
+  const back = await get(`/projects/demo/feed?decision=${old}`);
+  assert.equal(back.items[0].decision.id, old, 'going back to a decision brings everything since');
+  assert.equal(back.items.at(-1).key, first.items.at(-1).key);
+});
+
+test('every decision can be found again, by any of its words', async () => {
+  const all = await get('/projects/demo/decisions');
+  assert.equal(all.entries.length, 60);
+  assert.equal(all.more, true);
+  assert.deepEqual([all.entries[0].title, all.entries[0].answer, all.entries[0].question], ['月报', 'CSV + xlsx', 'CSV 还是 Excel？']);
+  const rest = await get(`/projects/demo/decisions?before=${all.entries.at(-1).id}`);
+  assert.equal(rest.entries.length, 11);
+  assert.equal(rest.more, false);
+
+  const find = async (q: string) => (await get(`/projects/demo/decisions?q=${encodeURIComponent(q)}`)).entries.map((x: any) => x.title);
+  await decided('价格', 2, { rework: '缺少同类产品的 100% 对比' }, 'rework');
+  assert.deepEqual(await find('月报'), ['月报']);
+  assert.deepEqual(await find('背景 价格'), ['价格']);
+  assert.deepEqual(await find('100%'), ['价格'], 'a per cent sign is only a per cent sign');
+  assert.equal((await find('不支持多表')).length, 60, 'the options count too');
+  assert.deepEqual(await find('没有这样的词'), []);
+});
+
+test('what was decided, in a few words', () => {
+  assert.equal(chosen({ card: sampleCard, answer: { answers: { Q1: { option: 'A' } } } }), '只做 CSV');
+  assert.equal(chosen({ card: sampleCard, answer: { answers: { Q1: { other: '两种都不要' } } } }), '两种都不要');
+  assert.equal(chosen({ card: { question: '名称？' }, answer: { text: 'Notes' } }), 'Notes');
+  assert.equal(chosen({ card: sampleCard, answer: { rework: '写清楚成本' } }), '写清楚成本');
+  assert.equal(chosen({ card: sampleCard, answer: null }), '');
+});
+
+test('what a run does right now is read from its log, whichever tool writes it', () => {
+  const file = join(dir, 'run.jsonl');
+  const say = (...events: object[]) => appendFileSync(file, events.map((e) => `${JSON.stringify(e)}\n`).join(''));
+  const claude = (name: string, input: object) => ({ type: 'assistant', message: { content: [{ type: 'tool_use', name, input }] } });
+  assert.deepEqual(nowIn(file), { step: null, plan: null }, 'no log yet');
+
+  writeFileSync(file, '');
+  say({ type: 'system' }, claude('Read', { file_path: '/private/place/app.ts' }));
+  assert.deepEqual(nowIn(file).step, { kind: 'read', what: 'app.ts' }, 'the name of the file, not where it lies');
+  say(claude('TodoWrite', { todos: [{ status: 'completed' }, { status: 'pending' }] }), claude('Bash', { command: 'npm test\nsecond line' }));
+  assert.deepEqual(nowIn(file), { step: { kind: 'execute', what: 'npm test' }, plan: { done: 1, total: 2 } });
+  say(claude('mcp__coord__update_task', {}));
+  assert.deepEqual(nowIn(file).step, { kind: 'team', what: 'update_task' });
+  appendFileSync(file, '{"type":"assistant","mess');
+  assert.equal(nowIn(file).step?.kind, 'team', 'a line that is still being written waits');
+  appendFileSync(file, `age":{"content":[{"type":"text","text":"好"}]}}\nnot an event\n`);
+  assert.equal(nowIn(file).step?.kind, 'write');
+
+  writeFileSync(file, ''); // the same file, started over
+  say({ type: 'item.updated', item: { type: 'todo_list', items: [{ completed: true }, { completed: false }, { completed: false }] } }, { type: 'item.started', item: { type: 'command_execution', command: 'ls' } });
+  assert.deepEqual(nowIn(file), { step: { kind: 'execute', what: 'ls' }, plan: { done: 1, total: 3 } });
+  say({ type: 'item.completed', item: { type: 'file_change', changes: [{ path: '/x/a.ts' }, { path: '/x/b.ts' }] } });
+  assert.deepEqual(nowIn(file).step, { kind: 'edit', what: 'b.ts' });
+});
+
+test('who is at work, in one project and in all of them', async () => {
+  const run = await store.startRun(db, web.id, ['test']);
+  await db.query(`UPDATE agents SET status = 'running' WHERE id = $1`, [web.id]);
+  mkdirSync(paths('demo').runs, { recursive: true });
+  writeFileSync(join(paths('demo').runs, `${run}-web.jsonl`), `${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Grep', input: { pattern: 'export' } }] } })}\n`);
+  const worker = await createWorker(db, { projectId: 'demo', leadId: web.id, purpose: 'task', runtime: 'codex', model: null, effort: null, title: 'x', spec: {} });
+  await updateWorker(db, worker, { status: 'running' });
+
+  const now = await get('/projects/demo/now');
+  assert.deepEqual(now.agents[web.id].step, { kind: 'search', what: 'export' });
+  assert.deepEqual([now.workers[worker].step, now.workers[worker].plan], [null, null]);
+  assert.deepEqual(await get('/projects/other/now'), { agents: {}, workers: {} });
+
+  const all = await get('/overview');
+  assert.deepEqual(all.map((p: any) => [p.id, p.waiting, p.running, p.paused]), [['demo', 1, 2, false], ['other', 0, 0, false]]);
+});
