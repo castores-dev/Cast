@@ -29,7 +29,7 @@ export function notifierFromEnv(env: NodeJS.ProcessEnv = process.env): Notifier 
       if (!base) return null;
       return {
         channel: 'bark',
-        send: (title, body, url) => post(base, { title, body, url, group: 'Castores' }),
+        send: (title, body, url) => post(base, { title, body, url, group: 'Cast' }),
       };
     }
     case 'ntfy': {

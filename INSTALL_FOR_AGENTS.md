@@ -1,8 +1,8 @@
-# Installing Castores: instructions for AI agents
+# Installing Cast (Castores): instructions for AI agents
 
-For a coding agent (Claude Code, Codex or any other) whose user asked it to install Castores. People can follow it too.
+For a coding agent (Claude Code, Codex or any other) whose user asked it to install Cast. People can follow it too.
 
-Castores is a local coordinator for coding agents. It runs on the user's computer as one Node process with a PostgreSQL database in Docker, starts the official CLIs under the user's own subscriptions, and serves a dashboard on `127.0.0.1`. Source: https://github.com/castores-dev/castores (MIT).
+Cast, in full Castores, is a local coordinator for coding agents. The repository, the folder and the settings are named `castores`. It runs on the user's computer as one Node process with a PostgreSQL database in Docker, starts the official CLIs under the user's own subscriptions, and serves a dashboard on `127.0.0.1`. Source: https://github.com/castores-dev/castores (MIT).
 
 Talk to the user in their language. Say in one sentence what each step does. Run the commands yourself and hand over only the steps marked **user**.
 
@@ -10,7 +10,7 @@ Talk to the user in their language. Say in one sentence what each step does. Run
 
 Ask the user before you:
 
-- install or start anything outside the Castores folder (Node, Git, Docker, Claude Code);
+- install or start anything outside the `castores` folder (Node, Git, Docker, Claude Code);
 - connect a project: the first report uses their subscription;
 - set up start at login, remote access or push notifications;
 - delete anything, above all the Docker volume.
@@ -22,7 +22,7 @@ Leave to the user:
 
 Do not print `.env`: it holds the database password. Read single lines from it, for example `grep '^PORT=' .env`.
 
-Tell the user before you install: agents run under their user account with a list of allowed commands, not in a sandbox. Castores is for projects they trust.
+Tell the user before you install: agents run under their user account with a list of allowed commands, not in a sandbox. Cast is for projects they trust.
 
 ## 1. Check the computer
 
@@ -80,7 +80,7 @@ curl -s --retry 30 --retry-delay 1 --retry-connrefused "http://127.0.0.1:$PORT/a
 
 Ready when it returns JSON with `"supervised":true`. The dashboard is at `http://127.0.0.1:<PORT>/desk/`. Give the user this address, or open it for them (`open` on macOS, `xdg-open` on Linux).
 
-**Start at login** (macOS, ask first). Stop the copy in the background, then install the launch agent, which starts Castores at once:
+**Start at login** (macOS, ask first). Stop the copy in the background, then install the launch agent, which starts Cast at once:
 
 ```bash
 kill "$(cat logs/coordinator.pid)" && sleep 5
@@ -105,7 +105,7 @@ npm run new-project -- <name> <git-address-or-folder> [solo|standard|layered] [e
 - Team: `solo` has one member below the main agent and uses the least quota, `standard` three, `layered` six. It can be changed later under **Settings → Members**. Recommend `solo` for small projects.
 - Language: what the agents write in.
 - The output lists the commands that agents may run. If no test command was recognised, add it under `allowed_bash` in `projects/<name>.yaml`.
-- The output ends with `npm start`. Castores is running already: nothing to do, no restart.
+- The output ends with `npm start`. Cast is running already: nothing to do, no restart.
 
 The main agent starts by itself within a minute, reads the project and writes a first report, which appears on the dashboard. While it works, `"running"` in `/api/system` is 1. It changes no code before the user makes a request.
 
@@ -121,7 +121,7 @@ Tell the user, in a few lines:
 
 ## Operating
 
-Run these in the Castores folder, with `PORT` set as in step 3.
+Run these in the `castores` folder, with `PORT` set as in step 3.
 
 | Task | Command |
 |---|---|

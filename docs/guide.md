@@ -1,4 +1,4 @@
-# Castores Guide
+# Cast Guide
 
 [README](../README.md) · [Installation for AI agents](../INSTALL_FOR_AGENTS.md) · [中文](guide.zh-CN.md)
 
@@ -59,7 +59,7 @@ For push notifications, set `NOTIFY` to `bark`, `ntfy` or `telegram`. See [.env.
 ## Security
 
 > [!WARNING]
-> Agents run under your user account with a command allowlist, without a sandbox. An allowed test command can execute any code in the project. Use Castores only with projects you trust.
+> Agents run under your user account with a command allowlist, without a sandbox. An allowed test command can execute any code in the project. Use Cast only with projects you trust.
 
 - **Isolation:** Agents work in separate clones under `workspaces/`. Your checkout changes only if you connect a local folder and approve a release.
 - **Releases:** `git push` is denied for agents. The coordinator pushes `main` after your approval.
@@ -71,9 +71,9 @@ Report vulnerabilities through [SECURITY.md](../SECURITY.md).
 
 ## Subscriptions
 
-- Castores runs the official, unmodified CLIs. You sign in with each vendor directly.
-- Castores does not read, store or forward credentials. Additional accounts use separate sign-in folders under `~/.castores`.
-- Drag the subscriptions into order under **Settings → Subscriptions**. A one-off task goes to the first one that can do it and has quota left. When it runs out half-way, the next one goes on in the same branch. The task shows why a subscription was chosen.
+- Cast runs the official, unmodified CLIs. You sign in with each vendor directly.
+- Cast does not read, store or forward credentials. Additional accounts use separate sign-in folders under `~/.castores`.
+- Drag the subscriptions into order under **Settings → Subscriptions**. A one-off task goes to the first one that can do it and has quota left. When it runs out half-way, the next one goes on in the same branch. The task lists the subscriptions that were passed over, and why.
 - What a subscription can do (code, reviews, research, web search, pictures) is read from its CLI, or found out on first use.
 - Web pages are read by a separate one-off agent that sees only its instructions: no files, no commands. The agent that asked gets the result.
 - New projects stop at 80% of the 5-hour and 7-day limits. Change this under **Settings → Subscriptions**.
@@ -83,7 +83,7 @@ Report vulnerabilities through [SECURITY.md](../SECURITY.md).
 
 **Experimental, macOS only.** Any CLI that speaks the [Agent Client Protocol](https://agentclientprotocol.com) can be added under **Add an account**: choose it from the list, or enter the command that starts it as an ACP agent. It takes one-off tasks and reviews inside a macOS sandbox: of your files it can read only the worktree and write only its own branch, and its commands have no network. None of these CLIs has been tried with a real account yet, and they report no usage.
 
-Castores is not affiliated with, endorsed by or supported by any of these vendors.
+Cast is not affiliated with, endorsed by or supported by any of these vendors.
 
 ## Architecture
 
@@ -104,7 +104,7 @@ Castores is not affiliated with, endorsed by or supported by any of these vendor
 
 ## Limitations
 
-Castores 0.1 is an early release, used daily on macOS with one production project.
+Cast 0.1 is an early release, used daily on macOS with one production project.
 
 - Releases push to `main`. Pull requests are planned.
 - The main agent and the team run on Claude Code. Codex takes one-off tasks and reviews; on Linux it does not write code.

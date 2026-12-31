@@ -509,7 +509,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { outline: 2.5px solid v
 #new-kits > .menu { width: fit-content; }
 .first :is(.nav, .tabbar, .project, .quota, .btn.pause, .round.pause, #quota-short, #stats, #to-settings, #test-push) { display: none !important; }
 .first .rail-foot { min-height: 0; }
-.first .rail::before { content: "Castores"; padding: 5px 12px; font-size: 19px; font-weight: 700; }
+.first .rail::before { content: "Cast"; padding: 5px 12px; font-size: 19px; font-weight: 700; }
 
 /* ---- phones ---------------------------------------------------------------
    One page at a time with a floating tab bar, 16px inputs (iOS zooms into smaller

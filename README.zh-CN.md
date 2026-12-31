@@ -1,6 +1,8 @@
 <h1 align="center">
-  <img src="docs/brand/castores-logo.svg" width="64" alt="" valign="middle" /> Castores 海狸队
+  <img src="docs/brand/castores-logo.svg" width="64" alt="" valign="middle" /> Cast
 </h1>
+
+<p align="center"><sub>全名 Castores</sub></p>
 
 <p align="center">
   <a href="https://github.com/castores-dev/castores/actions/workflows/test.yml"><img src="https://github.com/castores-dev/castores/actions/workflows/test.yml/badge.svg" alt="测试" /></a>
@@ -13,7 +15,7 @@
   <sub><a href="README.md">English</a> · 中文</sub>
 </p>
 
-<h2 align="center">你拍板，海狸们干活。</h2>
+<h2 align="center">你拍板，Agent 干活。</h2>
 
 <p align="center">
   用足你每周的 AI 订阅额度。让同一家或不同厂商的编程 Agent 组队协作。你只管决策，不管细节。<br />
@@ -21,7 +23,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/zh/desk.jpg" width="880" alt="Castores：左侧是团队和进度，中间是对话和待确认的决策，右侧是历史决策" />
+  <img src="docs/images/zh/desk.jpg" width="880" alt="Cast：左侧是团队和进度，中间是对话和待确认的决策，右侧是历史决策" />
 </p>
 
 ## 安装
@@ -29,7 +31,7 @@
 把下面这段话发给 Claude Code、Codex 或任何编程 Agent：
 
 ```text
-帮我安装 Castores：https://github.com/castores-dev/castores
+帮我安装 Cast：https://github.com/castores-dev/castores
 按仓库里的 INSTALL_FOR_AGENTS.md 操作。
 ```
 
@@ -148,7 +150,7 @@ npm start
 
 - Agent 以你的系统用户身份运行，受命令白名单限制，没有沙箱隔离。请仅用于可信项目。[安全 →](docs/guide.zh-CN.md#安全)
 - 看板没有登录验证，默认仅限本机访问，开启远程访问后除外。
-- Castores 0.1 是早期版本。[当前限制 →](docs/guide.zh-CN.md#当前限制)
+- Cast 0.1 是早期版本。[当前限制 →](docs/guide.zh-CN.md#当前限制)
 - 与 Anthropic、OpenAI 无隶属关系，也未获其认可或支持。
 
 ## 更多

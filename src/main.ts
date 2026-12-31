@@ -59,7 +59,7 @@ const system = {
 };
 const app = createApp(db, scheduler, system);
 const server = app.listen(config.port, config.host, () => {
-  console.log(`Castores ${commit}: http://${config.host}:${config.port}`);
+  console.log(`Cast ${commit}: http://${config.host}:${config.port}`);
   // Who is signed in and can do what decides who gets the work, so ask before anyone starts; it brings usage numbers, too.
   void Promise.race([scheduler.accounts().catch(() => undefined), new Promise((r) => setTimeout(r, 10_000))]).then(() => stopping || scheduler.start());
 });

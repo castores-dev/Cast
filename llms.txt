@@ -1,14 +1,14 @@
-# Castores
+# Cast (Castores)
 
 > Local coordinator for coding agents. A main agent splits requests into tasks, agents of one or several vendors work on them through controlled shared context, and the user approves decisions and releases on a dashboard. Runs on macOS and Linux with Node 24+, Docker and the user's own subscriptions. MIT.
 
-To install Castores for a user, follow INSTALL_FOR_AGENTS.md step by step.
+To install Cast for a user, follow INSTALL_FOR_AGENTS.md step by step.
 
 ## Docs
 
 - [Installation for agents](https://raw.githubusercontent.com/castores-dev/castores/main/INSTALL_FOR_AGENTS.md): requirements, commands, checks after each step, what to ask the user first
 - [Guide](https://raw.githubusercontent.com/castores-dev/castores/main/docs/guide.md): configuration, remote access, security, subscriptions, architecture, limitations
-- [README](https://raw.githubusercontent.com/castores-dev/castores/main/README.md): what Castores does
+- [README](https://raw.githubusercontent.com/castores-dev/castores/main/README.md): what Cast does
 
 ## Optional
 

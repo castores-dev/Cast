@@ -239,7 +239,7 @@ export class AcpRuntime implements Runtime {
       child.on('close', (code) => line.hangUp(`${this.command[0]} ended (${code}): ${stderr.trim().slice(-1500)}`));
       job.signal.addEventListener('abort', kill, { once: true });
       if (job.signal.aborted) throw new Error('killed');
-      const hello = await line.ask('initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'castores', title: 'Castores', version: '0' } }, START_MS);
+      const hello = await line.ask('initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'castores', title: 'Cast', version: '0' } }, START_MS);
       if (hello.protocolVersion !== 1) throw new Error(`${this.command[0]} speaks version ${hello.protocolVersion} of the protocol, not 1`);
       const session = await line.ask('session/new', { cwd, mcpServers: [] }, START_MS);
       talk = { line, session, heard, scratch };

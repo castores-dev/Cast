@@ -34,7 +34,7 @@ test('the remote instance serves the dashboard but never the agent endpoint', as
     assert.equal(mcp.status, 403);
     const page = await fetch(`${base}/`);
     assert.equal(page.status, 200);
-    assert.match(await page.text(), /Castores/);
+    assert.match(await page.text(), /<title>Cast<\/title>/);
   } finally {
     server.close();
   }

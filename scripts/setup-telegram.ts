@@ -60,7 +60,7 @@ writeFileSync(envFile, env, 'utf8');
 
 const sent = await api('sendMessage', {
   chat_id: chatId,
-  text: say('Castores is connected: you will hear from it here when a decision card waits for long or an agent has a problem.', 'Castores 已连接：以后有决策卡长时间没答、或者 Agent 出了问题，会在这里提醒你。'),
+  text: say('Cast is connected: you will hear from it here when a decision card waits for long or an agent has a problem.', 'Cast 已连接：以后有决策卡长时间没答、或者 Agent 出了问题，会在这里提醒你。'),
 });
 console.log(
   sent.ok

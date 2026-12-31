@@ -546,7 +546,7 @@ function noticeLines() {
 function renderBar() {
   const p = here();
   $('#name').textContent = p?.name ?? '';
-  document.title = `${p?.waiting ? `(${p.waiting}) ` : ''}${p?.name ?? 'Castores'}`;
+  document.title = `${p?.waiting ? `(${p.waiting}) ` : ''}${p?.name ?? 'Cast'}`;
   field.placeholder = phone.matches ? t('发送需求或想法') : t('给 {name} 发送需求、想法、图片或文件', { name: p?.name ?? '' });
   field.setAttribute('aria-label', field.placeholder);
   $('#all').hidden = !state;

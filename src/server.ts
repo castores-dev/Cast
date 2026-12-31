@@ -147,7 +147,7 @@ export function createApp(
     const notifier = notifierFromEnv();
     const r = await push(db, notifier, {
       kind: 'test',
-      title: 'Castores: test · 测试推送',
+      title: 'Cast: test · 测试推送',
       body: `${notifier?.channel ?? ''} works. 推送已经配好了。`,
     });
     res.status(r.ok ? 200 : 400).json(r.ok ? { ok: true } : { error: r.error });

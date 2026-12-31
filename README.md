@@ -1,6 +1,8 @@
 <h1 align="center">
-  <img src="docs/brand/castores-logo.svg" width="64" alt="" valign="middle" /> Castores
+  <img src="docs/brand/castores-logo.svg" width="64" alt="" valign="middle" /> Cast
 </h1>
+
+<p align="center"><sub>Short for Castores</sub></p>
 
 <p align="center">
   <a href="https://github.com/castores-dev/castores/actions/workflows/test.yml"><img src="https://github.com/castores-dev/castores/actions/workflows/test.yml/badge.svg" alt="Tests" /></a>
@@ -13,7 +15,7 @@
   <sub>English · <a href="README.zh-CN.md">中文</a></sub>
 </p>
 
-<h2 align="center">You make the calls, the beavers build.</h2>
+<h2 align="center">You make the calls, agents do the work.</h2>
 
 <p align="center">
   Max out your weekly AI quota with a team of coding agents that work together, within one vendor or across several. You handle the decisions, not the details.<br />
@@ -21,7 +23,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/desk.jpg" width="880" alt="Castores: the team with its progress on the left, the conversation with a decision in the middle, past decisions on the right" />
+  <img src="docs/images/desk.jpg" width="880" alt="Cast: the team with its progress on the left, the conversation with a decision in the middle, past decisions on the right" />
 </p>
 
 ## Install
@@ -29,7 +31,7 @@
 Paste this into Claude Code, Codex or any other coding agent:
 
 ```text
-Install Castores for me: https://github.com/castores-dev/castores
+Install Cast for me: https://github.com/castores-dev/castores
 Follow INSTALL_FOR_AGENTS.md in that repository.
 ```
 
@@ -146,9 +148,9 @@ The same page on your phone, over your own Tailscale network. Send a request, ch
 
 ## Before You Start
 
-- Agents run under your user account with a command allowlist, without a sandbox. Use Castores with projects you trust. [Security →](docs/guide.md#security)
+- Agents run under your user account with a command allowlist, without a sandbox. Use Cast with projects you trust. [Security →](docs/guide.md#security)
 - The dashboard has no login and listens on your computer only, unless you turn on remote access.
-- Castores 0.1 is an early release. [Limitations →](docs/guide.md#limitations)
+- Cast 0.1 is an early release. [Limitations →](docs/guide.md#limitations)
 - Not affiliated with, endorsed by or supported by Anthropic or OpenAI.
 
 ## More
