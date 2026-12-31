@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
@@ -180,4 +180,11 @@ test('who is at work, in one project and in all of them', async () => {
   // a coordinator that went down in the middle: nobody is at work any more, and the sub agent starts again
   await store.recoverStaleRuns(db);
   assert.equal((await getWorker(db, worker))!.status, 'queued');
+});
+
+test('no two parts of the page at /desk/ use the same name for an action', () => {
+  const where = join(import.meta.dirname, '../web/desk');
+  const names = readdirSync(where).filter((f) => f.endsWith('.js')).flatMap((f) => [...readFileSync(join(where, f), 'utf8').matchAll(/^(DO|BIND|PAGES)(?:\.(\w+)|\['([^']+)'\]) = /gm)].map((m) => `${m[1]} ${m[2] ?? m[3]}`));
+  assert.ok(names.length > 80, `found only ${names.length}`);
+  assert.deepEqual(names.filter((n, i) => names.indexOf(n) !== i), []); // the later one would win, without a word
 });

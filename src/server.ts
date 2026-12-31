@@ -2,6 +2,8 @@ import { join } from 'node:path';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import express, { type Request, type Response } from 'express';
 import { applyCeoAnswer } from './actions.ts';
+import { MAX_PHOTO_BYTES } from './portrait.ts';
+import { pictureType } from './pictures.ts';
 import { avatarImage, drawAvatar, listAvatars, MAX_WISH, saveAvatar } from './avatars.ts';
 import { attachmentsOf, checkUploads, getAttachment, saveAttachments, type Upload } from './attachments.ts';
 import { bus, emitChange, type Change } from './bus.ts';
@@ -617,8 +619,9 @@ export function createApp(
       return;
     }
     const err = await saveAvatar(db, agent, req.body?.spec, req.body?.image);
-    if (err) res.status(400).json({ error: err });
-    else res.json({ ok: true });
+    if (err) return void res.status(400).json({ error: err });
+    scheduler?.portraits.drop(agent.id); // the choice is made
+    res.json({ ok: true });
   });
 
   // A model draws what the CEO describes. Nothing is saved: the page shows the drawing, and saves it with the
@@ -644,6 +647,32 @@ export function createApp(
     } finally {
       drawing = false;
     }
+  });
+
+  // A portrait in the manner of the page's own ones, after a photo. It takes about a minute, so the page asks for it
+  // again and again, and finds it here when it has been closed meanwhile. As above, nothing is saved.
+  api.post('/agents/:id/avatar/portrait', async (req, res) => {
+    const fail = (status: number, error: string) => void res.status(status).json({ error });
+    const agent = await getAgent(db, Number(req.params.id));
+    if (!agent) return fail(404, 'no such agent');
+    if (req.body?.drop) {
+      scheduler?.portraits.drop(agent.id);
+      return void res.json({ ok: true });
+    }
+    const photo = Buffer.from(String(req.body?.photo ?? ''), 'base64');
+    if (pictureType(photo) !== '.jpg') return fail(400, '图片格式不对');
+    if (photo.length > MAX_PHOTO_BYTES) return fail(400, '图片太大');
+    if (!scheduler) return fail(501, '没有可用来生成图片的订阅');
+    if (!scheduler.startPortrait(agent, photo)) return fail(409, '另一个头像正在生成，请稍后再试');
+    res.status(202).json({ ok: true });
+  });
+  api.get('/agents/:id/avatar/portrait', (req, res) => {
+    const job = scheduler?.portraits.look(Number(req.params.id));
+    if (!job) return void res.json({ state: 'none' });
+    const photo = 'photo' in req.query ? { photo: job.photo.toString('base64') } : {};
+    if (!job.end) return void res.json({ state: 'busy', ...photo });
+    if ('error' in job.end) return void res.json({ state: 'failed', error: job.end.error, ...photo });
+    res.json({ state: 'done', picture: job.end.picture.toString('base64'), ...photo });
   });
 
   // The page asks with ?v=<version>, so a picture can stay in the browser's cache.

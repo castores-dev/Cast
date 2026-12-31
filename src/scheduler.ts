@@ -18,6 +18,7 @@ import { quizFor } from './memory-quiz.ts';
 import { push, remindOverdueDecisions, sentRecently, type Notifier } from './notify.ts';
 import { accountFor, currentOrg, loadOrg, mayStart, paths, runtimeUse, type Org } from './project.ts';
 import { commitPicture } from './pictures.ts';
+import { portraitAfter, Portraits } from './portrait.ts';
 import { renderRole, renderSearcherRole, renderSystem, renderWake, renderWorkerRole } from './prompts.ts';
 import { dueProbes, getQuota, listQuota, markLimited, recordProbe, recordRateLimit, wakeWaitingAgents, type QuotaRow } from './quota.ts';
 import { KIND, reviewSettings, route, runSettings, whyNot, type Why } from './routing.ts';
@@ -179,6 +180,7 @@ export class Scheduler {
   private readonly ended = new Set<number>(); // workers that are to stop for good
   private readonly silenced = new Set<number>(); // agents whose turn the CEO has stopped
   private draining = false;
+  readonly portraits = new Portraits();
   private asked: { at: number; answer: Promise<Record<string, Account | null>> } | undefined; // by accounts()
   private readonly onChange = (c: Change) => {
     if (c.type === 'wake') void this.tick();
@@ -201,6 +203,7 @@ export class Scheduler {
     this.stopped = true;
     bus.off('change', this.onChange);
     clearInterval(this.timer);
+    this.portraits.dropAll();
     await this.ticking; // it may be about to start somebody
     const interrupted = [...this.running.keys()];
     for (const id of this.workerRuns.keys()) this.requeueOnAbort.add(id);
@@ -418,6 +421,16 @@ export class Scheduler {
   askOn(runtime: string): Ask | undefined {
     const it = this.runtimes(runtime);
     return it.ask && ((req) => it.ask!(req));
+  }
+
+  // A portrait of this agent after a photo; it shows up in `portraits`. False: another one is being made.
+  startPortrait(agent: Agent, photo: Buffer): boolean {
+    const org = currentOrg(agent.project_id);
+    return this.portraits.start(agent.id, photo, async (it, signal) => {
+      const end = await portraitAfter(this.db, org, (runtime, req) => this.runOn(runtime, req), it, signal);
+      await logEvent(this.db, agent.project_id, agent.id, 'avatar.portrait', 'error' in end ? { error: end.detail ?? end.error } : { by: end.by });
+      return end;
+    });
   }
 
   // The questions for a whole review are written while the archivist works, so that publishing need not wait.

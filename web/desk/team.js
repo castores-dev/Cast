@@ -10,6 +10,10 @@ let agentInfo = null; // { id, runs, messages } of the member whose page is open
 let wakeReason = '';
 let wish = '';
 let drawn = null; // a portrait that a model has made and that is not in use yet: { spec, image, preview }; 'busy' while it is made
+let photo = null; // an uploaded picture that is not in use yet: { src: the square of it, full: all of it }
+let cartoon = null; // the portrait after that photo, as a picture's address; 'busy' while it is made
+let picked = 'photo'; // which of the two is to be used
+let watching = 0; // counts up, so that whoever waits for a cartoon of earlier gives up
 
 const isHead = (name) => name === 'director' || name === 'archivist';
 const memberOf = (name, all = team()) => (isHead(name) ? all[name] : all.leads.find((l) => l.name === name));
@@ -116,7 +120,19 @@ function memberHtml(name) {
         ${field('notes', t('补充要求'), (b, v) => area(b, v, 4, '', t('补充要求')))}</div>`)
     + (agent ? historyHtml(agent) : '') + (team().fresh ? '' : saveHtml());
 }
+// an uploaded photo: as it is, or a cartoon after it
+function photoHtml() {
+  const busy = cartoon === 'busy';
+  const made = cartoon && !busy;
+  const look = (v, src, label) => `<button type="button" data-do="pick-look" data-v="${v}" ${pressed(picked === v)}><img src="${esc(src)}" alt="">${label}</button>`;
+  return `<div class="s-face">${face({ src: picked === 'cartoon' ? cartoon : photo.src }, busy ? 'big turns' : 'big')}<div>
+    ${made ? `<div class="looks" role="group" aria-label="${t('头像')}">${look('cartoon', cartoon, t('卡通'))}${look('photo', photo.src, t('照片'))}</div>` : ''}
+    <div class="s-mix">${made ? `${btn('use-look', t('使用'), '', 'main')}${btn('cartoon', t('重新生成'))}`
+      : `<button type="button" class="btn main" data-do="cartoon" data-v=""${busy ? ' disabled' : ''}>${busy ? t('正在生成…') : t('生成卡通头像')}</button>${btn('use-look', t('直接使用照片'))}`}${btn('drop-photo', t('取消'), '', 'quiet')}</div>
+    ${made ? '' : `<p>${busy ? t('约需 1 分钟，可以离开此页') : t('照片会发送给生成图片的服务商，计入订阅用量')}</p>`}</div></div>`;
+}
 function portraitHtml(agent) {
+  if (photo) return photoHtml();
   const own = state.avatars[agent.id];
   const now = own?.spec.kind === 'face' ? own.spec.face : own ? '' : faceOf(agent.role, agent.name);
   const busy = drawn === 'busy';
@@ -143,10 +159,11 @@ async function loadAgent() {
 
 DO.member = (name) => {
   team().member = name || null;
-  drawn = null;
+  drawn = photo = cartoon = null;
+  watching++;
   wish = wakeReason = '';
   Settings.top();
-  return name ? loadAgent() : undefined;
+  return name ? Promise.all([loadAgent(), loadCartoon()]) : undefined;
 };
 BIND.m = (v, key) => {
   const p = memberOf(team().member);
@@ -211,20 +228,77 @@ window.addEventListener('beforeunload', (e) => Object.values(drafts).some((d) =>
 const saveLook = async (look) => {
   const agent = agentByName(team().member);
   await api(`/agents/${agent.id}/avatar`, look);
-  drawn = null;
+  drawn = photo = cartoon = null;
+  watching++;
   toast(t('头像已更新'));
   await refresh();
 };
 DO.face = (id) => saveLook({ spec: id === faceOf(agentByName(team().member).role, team().member) ? null : { kind: 'face', face: id } });
 BIND.wish = (v) => (wish = v);
-DO.portrait = async (file) => {
-  // a square; in a tall picture the face is usually near the top
-  const canvas = await drawImage(file, ({ naturalWidth: w, naturalHeight: h }) => {
-    const side = Math.min(w, h);
-    return { from: [(w - side) / 2, (h - side) * 0.2, side, side], to: [320, 320] };
-  });
-  await saveLook({ spec: { kind: 'image', shirt: '#4d7fd6', bg: '#d5d9e0' }, image: canvas.toDataURL('image/jpeg', 0.88).split(',')[1] });
+// a square; in a tall picture the face is usually near the top
+const square = ({ naturalWidth: w, naturalHeight: h }) => {
+  const side = Math.min(w, h);
+  return { from: [(w - side) / 2, (h - side) * 0.2, side, side], to: [320, 320] };
 };
+const asJpeg = async (file, plan) => (await drawImage(file, plan)).toDataURL('image/jpeg', 0.88);
+const dataOf = (src) => src.split(',')[1];
+const fileOf = (data) => new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))]);
+const photoOf = async (file) => ({ src: await asJpeg(file, square), full: dataOf(await asJpeg(file, fit(1024))) });
+DO.portrait = async (file) => {
+  const it = await photoOf(file);
+  [photo, cartoon, picked] = [it, null, 'photo'];
+};
+DO['pick-look'] = (v) => void (picked = v);
+DO['use-look'] = () => saveLook({ spec: { kind: 'image', shirt: '#4d7fd6', bg: '#d5d9e0' }, image: dataOf(picked === 'cartoon' ? cartoon : photo.src) });
+const portraitAt = () => `/agents/${agentByName(team().member).id}/avatar/portrait`;
+DO['drop-photo'] = async () => {
+  photo = cartoon = null;
+  watching++;
+  await api(portraitAt(), { drop: true });
+};
+DO.cartoon = async () => {
+  [cartoon, picked] = ['busy', 'photo'];
+  const mine = ++watching;
+  try {
+    await api(portraitAt(), { photo: photo.full });
+  } catch (e) {
+    if (mine === watching) cartoon = null;
+    throw e;
+  }
+  void attempt(() => awaitCartoon(portraitAt()));
+};
+// Asks every two seconds. The coordinator goes on without us, so a phone may sleep meanwhile.
+async function awaitCartoon(at) {
+  const mine = watching;
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 2000));
+    if (mine !== watching) return;
+    const now = await api(at).catch(() => ({ state: 'busy' })); // no connection just now
+    if (mine !== watching) return;
+    if (now.state !== 'busy') return void (await showCartoon(at, now, mine));
+  }
+}
+async function showCartoon(at, { state: how, picture: data, error }, mine) {
+  const src = how === 'done' ? await asJpeg(fileOf(data), square) : null;
+  if (mine !== watching) return;
+  [cartoon, picked] = [src, src ? 'cartoon' : 'photo'];
+  Settings.draw(true);
+  if (src) return;
+  toast(serverText(error, word) || t('生成失败，请重试'));
+  await api(at, { drop: true });
+}
+// what was begun before the page was closed
+async function loadCartoon() {
+  const { member } = team();
+  if (team().fresh || member === 'director' || !agentByName(member)) return;
+  const [at, mine] = [portraitAt(), watching];
+  const { photo: data, ...now } = await api(`${at}?photo`);
+  const it = data && (await photoOf(fileOf(data)));
+  if (!it || mine !== watching) return;
+  [photo, cartoon, picked] = [it, now.state === 'busy' ? 'busy' : null, 'photo'];
+  if (now.state === 'busy') void attempt(() => awaitCartoon(at));
+  else await showCartoon(at, now, mine);
+}
 // The model answers with an SVG. It only ever becomes a picture: as an image it can run nothing and load nothing.
 DO.draw = async () => {
   if (!wish.trim()) return toast(t('请描述要生成的头像'));

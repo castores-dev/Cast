@@ -242,11 +242,13 @@ async function drawImage(file, plan, ground = '#fff') {
     URL.revokeObjectURL(url);
   }
 }
+// all of a picture, no side longer than `max`
+const fit = (max) => ({ naturalWidth: w, naturalHeight: h }) => {
+  const k = Math.min(1, max / Math.max(w, h));
+  return { from: [0, 0, w, h], to: [Math.round(w * k), Math.round(h * k)] };
+};
 async function smaller(file) {
-  const canvas = await drawImage(file, ({ naturalWidth: w, naturalHeight: h }) => {
-    const k = Math.min(1, MAX_SIDE / Math.max(w, h));
-    return { from: [0, 0, w, h], to: [Math.round(w * k), Math.round(h * k)] };
-  });
+  const canvas = await drawImage(file, fit(MAX_SIDE));
   const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
   return { name: `${(file.name || t('截图')).replace(/\.[^.]+$/, '')}.jpg`, data: await base64(blob), preview: canvas.toDataURL('image/jpeg', 0.5) };
 }
