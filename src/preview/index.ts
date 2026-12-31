@@ -26,8 +26,8 @@ import { canShoot, shoot, type Shoot } from './screenshot.ts';
 // The pages that a project has, to look at beside the conversation: of any agent's version while it is still being
 // worked on, or of what is live. A preview runs the project's own program on this computer, as the CEO would in a
 // terminal, so nothing starts by itself: the command is shown, and pressing the button is the go-ahead for it. The
-// same command does not have to be confirmed again. One preview runs per project; it ends when nobody has looked at
-// it for a while, and with the coordinator.
+// same command does not have to be confirmed again. One preview runs per project; it ends twenty minutes after its page has
+// been closed everywhere, so that a forgotten program does not keep its memory, and with the coordinator.
 
 export type Version = Pick<Change, 'key' | 'at' | 'agent' | 'worker' | 'title' | 'decision'>; // 'main': what is live
 export type Way = How & { from: 'files' | 'agent' | 'ceo'; approved: boolean };
@@ -49,7 +49,7 @@ const SHOWN_LINES = 40;
 const QUIET_MS = 3 * 60_000; // nothing printed and nothing there: it will not come any more
 const LONGEST_MS = 15 * 60_000;
 const NOT_A_PAGE_MS = 5000; // something answers, but not with a page: perhaps the page comes up after it
-const IDLE_MS = 30 * 60_000;
+const IDLE_MS = 20 * 60_000; // without a word from a page that shows it (web/desk/preview.js, page.js)
 const STOP_MS = 10_000;
 const LOCAL = /\b(https?):\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]|(?:[\w-]+\.)+localhost)(?![\w-]|\.\w)(?::(\d{1,5}))?(\/[\w\-.~%!$&*+,;=:@/?#]*)?/gi;
 
@@ -128,15 +128,17 @@ export class Previews {
   #turn = new Map<string, Promise<unknown>>(); // one start or stop after the other, per project
   #shooting = false;
   #idle: NodeJS.Timeout;
+  #idleMs: number;
   #told = new Map<string, NodeJS.Timeout>();
   #last = () => this.#runs.forEach((r) => signal(r, 'SIGTERM')); // also when the coordinator ends on an error
 
-  constructor(db: Db, { dashboard = config.port, closed = () => [], picture = shoot }: { dashboard?: number; closed?: () => number[]; picture?: Shoot } = {}) {
+  constructor(db: Db, { dashboard = config.port, closed = () => [], picture = shoot, idleMs = IDLE_MS }: { dashboard?: number; closed?: () => number[]; picture?: Shoot; idleMs?: number } = {}) {
     this.#db = db;
     this.#dashboard = dashboard;
     this.#closed = closed;
     this.#shoot = picture;
-    this.#idle = setInterval(() => this.#sweep(), 60_000);
+    this.#idleMs = idleMs;
+    this.#idle = setInterval(() => this.#sweep(), idleMs / 20);
     this.#idle.unref();
   }
 
@@ -207,7 +209,7 @@ export class Previews {
     return { versions, key: at ?? versions[0]?.key ?? null, way: way ? { command: whole(way), dir: way.dir, approved: way.approved } : null, run, pictures: this.#shoot !== shoot || canShoot() };
   }
 
-  // `looking`: it is on somebody's screen, which a page that asks for nothing more does not show by itself.
+  // `looking`: somebody has it open, which a page that asks for nothing more does not show by itself.
   run(projectId: string, looking = false): RunView | null {
     const r = this.#runs.get(projectId);
     if (!r) return null;
@@ -367,7 +369,7 @@ export class Previews {
     for (const r of this.#runs.values()) {
       if (r.status !== 'starting' && r.status !== 'ready') continue;
       if (!existsSync(r.root)) void this.stop(r.projectId, 'gone'); // its version was merged or thrown away
-      else if (r.proxy && r.proxy.idleMs > IDLE_MS) void this.stop(r.projectId, 'idle');
+      else if (r.proxy && r.proxy.idleMs > this.#idleMs) void this.stop(r.projectId, 'idle');
     }
   }
 

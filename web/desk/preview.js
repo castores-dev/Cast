@@ -8,6 +8,7 @@ const Preview = (() => {
   const frame = $('iframe', stage);
   const WIDE = 1280; // a page for computers is drawn this wide at least, and made smaller to fit
   const PHONE = [390, 844];
+  const AWAY_MS = 10 * 60_000; // open, but out of sight for longer than this: as good as closed
   let got = null; // { versions, key, way, run, pictures }
   let typed = null; // the command, once it has been changed by hand
   let listing = false;
@@ -15,6 +16,7 @@ const Preview = (() => {
   let size = stored.get('desk-view') === 'phone' ? 'phone' : 'computer';
   let shown = null; // which run the frame has
   let path = '/'; // where the user is in it
+  let seen = Date.now(); // when the dashboard was last in sight
 
   const alive = (r) => ['starting', 'ready'].includes(r?.status);
   const mine = () => (got?.run?.key === got?.key ? got?.run : null); // of the version that is chosen
@@ -221,8 +223,17 @@ const Preview = (() => {
   $('#view-open').addEventListener('click', () => (root.hidden ? open() : close()));
   narrow.addEventListener('change', draw);
   phone.addEventListener('change', draw);
-  // a page that is only looked at asks for nothing: this says that somebody still does
-  setInterval(() => !root.hidden && !document.hidden && project && api(inProject('/preview/run?looking')).catch(() => {}), 60_000);
+  // A page that is only looked at asks for nothing: this says that it is still open. Twenty minutes without that, and
+  // the program ends (src/preview/index.ts); whoever comes back to it, on a phone that has slept, has it run again.
+  async function stillOpen() {
+    if (!document.hidden) seen = Date.now();
+    if (root.hidden || !got || Date.now() - seen > AWAY_MS) return;
+    const asked = project;
+    const { run } = await api(inProject('/preview/run?looking'));
+    if (run?.why === 'idle' && run.key === got?.key && asked === project && !root.hidden && !document.hidden && !busy) await choose(run.key);
+  }
+  setInterval(() => stillOpen().catch(() => {}), 60_000);
+  document.addEventListener('visibilitychange', () => stillOpen().catch(() => {}));
 
   return {
     open, close,
@@ -231,11 +242,11 @@ const Preview = (() => {
       got = typed = null;
     },
     async changed() {
-      if (root.hidden || !got) return;
+      if (!got) return;
       const { run } = await api(inProject('/preview/run'));
       if (!got) return;
-      got.run = run;
-      if (alive(run) || busy) draw();
+      got.run = run; // also while it is closed: opened again, it does not show a page that has gone
+      if (alive(run) || busy || root.hidden) draw();
       else await load(got.key); // an agent may have registered another command
     },
   };

@@ -212,7 +212,8 @@ export class Proxy {
     const [path, key = ''] = req.url!.slice(OWN.length).split('?');
     if (path === 'page.js') {
       res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store', 'Cross-Origin-Resource-Policy': 'same-origin', 'X-Content-Type-Options': 'nosniff' }).end(moment ? restore(moment) : PAGE);
-    } else if (path === 'shot' && this.#moments.has(key)) {
+    } else if (path === 'open') res.writeHead(204).end(); // heard above
+    else if (path === 'shot' && this.#moments.has(key)) {
       res.writeHead(302, { Location: this.#moments.get(key)!.path, 'Set-Cookie': `${MARK}=${key}; Path=/; HttpOnly; SameSite=Lax`, 'Cache-Control': 'no-store' }).end();
     } else res.writeHead(404).end();
   }

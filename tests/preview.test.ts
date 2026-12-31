@@ -282,6 +282,40 @@ test('it is reached wherever the dashboard is, at the same port', async () => {
   app.close();
 });
 
+test('it ends a while after it has been closed, and runs again when it is opened', async () => {
+  const own = new Previews(db, { dashboard: Number(new URL(base).port), idleMs: 1000 });
+  const key = `a${web.id}`;
+  const command = 'node serve.mjs';
+  const begin = async () => {
+    await own.start('demo', key, { command, dir: '' });
+    return waitFor(async () => own.run('demo')!.status === 'ready' && own.run('demo')!, 'the page');
+  };
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  try {
+    const { port } = await begin();
+    const kid = Number(readFileSync(join(tree, 'kid.pid'), 'utf8'));
+    // open beside the conversation, then in a tab of its own
+    for (let i = 0; i < 5; i++) await wait(300).then(() => own.run('demo', true));
+    for (let i = 0; i < 5; i++) await wait(300).then(async () => assert.equal((await ask(port!, '/__cast/open')).status, 204));
+    assert.equal(own.run('demo')!.status, 'ready');
+    // closed: that somebody asks how it is does not keep it
+    const ended = await waitFor(async () => own.run('demo')!.status === 'stopped' && own.run('demo')!, 'its end');
+    assert.deepEqual([ended.why, ended.port], ['idle', null]);
+    assert.equal(await open(port!), false);
+    await waitFor(async () => {
+      try {
+        return !process.kill(kid, 0);
+      } catch {
+        return true;
+      }
+    }, 'the end of what it had started');
+    assert.equal((await own.look('demo', key)).way!.approved, true, 'nothing to confirm again');
+    assert.equal((await begin()).status, 'ready');
+  } finally {
+    await own.stopAll();
+  }
+});
+
 test('it does not outlive a coordinator that was killed', { skip: process.platform === 'win32' }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'preview-killed-'));
   writeFileSync(join(dir, 'app.mjs'), "import { writeFileSync } from 'node:fs'; writeFileSync(process.argv[2], String(process.pid)); setInterval(() => {}, 1000);");

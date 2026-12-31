@@ -19,7 +19,7 @@ The main agent reads the repository and publishes a first report. No code change
 
 **Settings → Changes** lists what is not live yet and what has gone live, down to each file. **View changes** on a release decision opens the changes it is about. **Settings → Tests** lists the tests that agents have run, with results and output, read from the logs on your computer.
 
-**Preview** runs the web page of the project beside the conversation: the version of any agent, or what is live. The start command is found in the project (`package.json`, `manage.py`, a Python package `preview`, a plain `index.html`), registered by an agent or typed by you, and is shown before it runs for the first time. A picture of the page goes into the message field. One preview runs per project; it stops after 30 minutes without use.
+**Preview** runs the web page of the project beside the conversation: the version of any agent, or what is live. The start command is found in the project (`package.json`, `manage.py`, a Python package `preview`, a plain `index.html`), registered by an agent or typed by you, and is shown before it runs for the first time. A picture of the page goes into the message field. One preview runs per project. It stops 20 minutes after it was closed and starts again when it is opened.
 
 Send a request at any time, also while the main agent is at work: it gets it with its next step. **Later** keeps an idea on a list without starting it. A task can be changed or stopped from its page or in the conversation.
 
