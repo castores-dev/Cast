@@ -135,6 +135,19 @@ test('the branch of a one-off agent, until it is merged', async () => {
   const shown = await mine();
   assert.deepEqual([shown.worker.title, shown.worker.runtime, shown.agent, shown.files, shown.plus], ['Icons', 'codex', web.id, 1, 1]);
   assert.deepEqual((await get(`changes/w${id}`)).files.map((f: any) => f.path), ['web/icon.svg']);
+
+  // the branch it came from gets another history, as it does when it is put onto a newer main
+  const was = sh(tree, 'rev-parse', 'HEAD');
+  sh(tree, 'reset', '-q', '--hard', 'origin/main');
+  assert.deepEqual((await get(`changes/w${id}`)).files.map((f: any) => f.path), ['web/icon.svg'], 'still only its own work');
+  sh(tree, 'reset', '-q', '--hard', was);
+
+  // done, and nobody has taken it: for a day it waits
+  await db.query(`UPDATE workers SET status = 'done', result = '{}', finished_at = now() - interval '23 hours' WHERE id = $1`, [id]);
+  assert.ok(await mine());
+  await db.query(`UPDATE workers SET finished_at = now() - interval '25 hours' WHERE id = $1`, [id]);
+  assert.equal(await mine(), undefined);
+  await db.query('UPDATE workers SET finished_at = now() WHERE id = $1', [id]);
   await updateWorker(db, id, { status: 'done', result: { merged: 'abc' } });
   assert.equal(await mine(), undefined);
 });

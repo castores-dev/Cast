@@ -30,7 +30,7 @@ const PAGE = 20;
 const MAX_COMMITS = 100;
 const MAX_LINES = 2000; // of one diff
 const MAX_LINE = 1000;
-const WAITS_DAYS = 3; // a one-off agent's branch that nobody has merged by then is left over
+const WAITS_DAYS = 1; // a one-off agent's branch that nobody has merged by then is left over
 
 const ok = (sha: unknown): sha is string => typeof sha === 'string' && /^[0-9a-f]{7,40}$/.test(sha);
 const commitOf = (repo: string, rev: string): Promise<string | null> => git(repo, 'rev-parse', '--verify', '--quiet', `${rev}^{commit}`).catch(() => null);
@@ -103,8 +103,13 @@ async function releaseRange(repo: string, d: Pick<Decision, 'action' | 'context'
 
 async function workerRange(repo: string, w: { branch: string; from: string | null }): Promise<Range | null> {
   const sha = await commitOf(repo, `refs/heads/${w.branch}`);
-  const base = sha && w.from && (await git(repo, 'merge-base', w.from, sha).catch(() => null));
-  return sha && base ? { base, sha } : null;
+  if (!sha) return null;
+  // Git remembers where a branch began. The branch it came from may have been put onto a newer main since then: what the
+  // two have in common would be far back, and the work of others would count as this one's.
+  const first = (await git(repo, 'reflog', 'show', '--format=%H', `refs/heads/${w.branch}`).catch(() => '')).split('\n').at(-1)!;
+  const began = ok(first) && (await git(repo, 'merge-base', '--is-ancestor', first, sha).then(() => true, () => false));
+  const base = began ? first : w.from && (await git(repo, 'merge-base', w.from, sha).catch(() => null));
+  return base ? { base, sha } : null;
 }
 const aboutWorker = (w: any): Change['worker'] => ({ id: w.id, title: w.title, short: w.short, runtime: w.runtime });
 const WORKERS = `SELECT id, lead_id, title, short, runtime, branch, worktree, status, spec->>'base_branch' AS "from" FROM workers`;
