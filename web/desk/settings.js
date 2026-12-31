@@ -6,7 +6,7 @@
 const PAGES = {};
 const DO = {};
 const BIND = {};
-const PAGE_GROUPS = [['tasks', 'reports', 'ctx', 'members', 'stats'], ['subs', 'projects', 'general']]; // of the open project, of all
+const PAGE_GROUPS = [['tasks', 'changes', 'tests', 'reports', 'ctx', 'members', 'stats'], ['subs', 'projects', 'general']]; // of the open project, of all
 const ALONE = ['projects', 'general']; // what there is before the first project
 
 const pressed = (yes) => `aria-pressed="${Boolean(yes)}"`;
@@ -64,6 +64,7 @@ const Settings = (() => {
     $('#app').classList.remove('aside');
     $('#side-open').setAttribute('aria-expanded', false);
     PAGES[page].open?.(arg);
+    body.dataset.of = page;
     body.shown = null;
     draw(true);
     body.scrollTop = 0;
@@ -157,15 +158,16 @@ DO.menu = (name) => {
 DO.fold = (key) => {
   if (opened.has(key)) return void opened.delete(key);
   opened.add(key);
-  return logs.want(key);
+  return WANTS[key.split('-', 1)[0]]?.(key);
 };
+// what is only fetched once a line is opened, by what the key of the line begins with
+const WANTS = { run: (key) => logs.want(key), worker: (key) => logs.want(key) };
 
 // ---- what a run did, read from its log when its line is opened: 'run-12', 'worker-3' ----
 const logs = {
   known: {},
   async want(key) {
-    const [, kind, id] = /^(run|worker)-(\d+)$/.exec(key) ?? [];
-    if (!kind) return;
+    const [kind, id] = key.split('-');
     this.known[key] = (await api(`/${kind}s/${id}/log`)).lines;
   },
   html(key) {

@@ -17,6 +17,11 @@ export async function fileAt(repoDir: string, sha: string, path: string): Promis
   return (await exec('git', ['cat-file', 'blob', `${sha}:${path}`], { cwd: repoDir, maxBuffer: 32 * 1024 * 1024, windowsHide: true })).stdout;
 }
 
+// The same for what is no text, a picture for one.
+export async function bytesAt(repoDir: string, sha: string, path: string): Promise<Buffer | null> {
+  return exec('git', ['cat-file', 'blob', `${sha}:${path}`], { cwd: repoDir, maxBuffer: 32 * 1024 * 1024, windowsHide: true, encoding: 'buffer' }).then((r) => r.stdout, () => null);
+}
+
 // The coordinator works in its own clone so it never touches the user's checkout
 // (and the clone has no .env, since that file is not in the repo).
 export async function ensureClone(repoUrl: string, repoDir: string): Promise<void> {

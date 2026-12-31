@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join, sep } from 'node:path';
 import { git } from './git.ts';
 
@@ -15,6 +15,18 @@ export function pictureType(data: Buffer): '.png' | '.jpg' | '.webp' | null {
   if (data.toString('latin1', 0, 4) === 'RIFF' && data.toString('latin1', 8, 12) === 'WEBP') return '.webp';
   return null;
 }
+
+// ---- pictures of what there is to choose from, on a decision card ----
+const MAX_SHOWN = 8 * 1024 * 1024;
+// `file`: in the worktree of whoever raises the card. Returns what is wrong with it in words.
+export function pictureIn(root: string, file: string): Buffer | string {
+  if (!existsSync(file) || !statSync(file).isFile()) return '没有这张图片';
+  // a link may lead out of the worktree
+  if (!realpathSync(file).startsWith(realpathSync(root) + sep)) return '不在你的工作目录里';
+  if (statSync(file).size > MAX_SHOWN) return '超过 8 MB';
+  return readFileSync(file);
+}
+export const shownType = (data: Buffer): string | null => (/^GIF8/.test(data.toString('latin1', 0, 4)) ? '.gif' : pictureType(data));
 
 // Returns where it went: `saveAs`, with the ending that fits what the picture is.
 export async function commitPicture(worktree: string, picture: string, saveAs: string, message: string): Promise<string> {

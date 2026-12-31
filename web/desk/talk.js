@@ -59,9 +59,9 @@ function pastHtml(d) {
   const questions = d.card.questions ?? [];
   const list = questions.map((q) => {
     const got = a.answers?.[q.id] ?? {};
-    return `${questions.length > 1 || q.question !== d.title ? `<h3>${inline(q.question)}</h3>` : ''}<ul>${q.options.map((o) => `<li${got.option === o.id ? ' class="on"' : ''}><b>${esc(o.label)}</b>${got.option === o.id ? `<em>${t('已选择')}</em> ` : ''}${esc(meaning(o.cost))}</li>`).join('')}${got.other ? `<li class="on"><b>${esc(got.other)}</b></li>` : ''}</ul>`;
+    return `${questions.length > 1 || q.question !== d.title ? `<h3>${inline(q.question)}</h3>` : ''}<ul${pictured(q) ? ' class="pics"' : ''}>${q.options.map((o) => `<li${got.option === o.id ? ' class="on"' : ''}>${hasPicture(o) ? `<a href="${shotOf(o)}" target="_blank" rel="noopener"><img src="${shotOf(o)}" alt=""></a>` : ''}<b>${esc(o.label)}</b>${got.option === o.id ? `<em>${t('已选择')}</em> ` : ''}${esc(meaning(o.cost))}</li>`).join('')}${got.other ? `<li class="on"><b>${esc(got.other)}</b></li>` : ''}</ul>`;
   }).join('');
-  const inside = `<div class="in"><div class="md">${md(d.context)}</div>${list || `<h3>${inline(d.card.question ?? '')}</h3>`}${!questions.length && a.text ? `<p>${esc(a.text)}</p>` : ''}${a.rework !== undefined ? `<p>${t('要求补充：')}${esc(a.rework)}</p>` : ''}${filesHtml(a.files)}</div>`;
+  const inside = `<div class="in"><div class="md">${md(d.context)}</div>${d.kind === 'deploy' ? `<p><button type="button" class="to" data-changes="d${d.id}">${t('查看改动')}</button></p>` : ''}${list || `<h3>${inline(d.card.question ?? '')}</h3>`}${!questions.length && a.text ? `<p>${esc(a.text)}</p>` : ''}${a.rework !== undefined ? `<p>${t('要求补充：')}${esc(a.rework)}</p>` : ''}${filesHtml(a.files)}</div>`;
   return `<section class="was" data-decision="${d.id}"><button type="button" data-open="d${d.id}" aria-expanded="true"><span>${esc(d.title)}</span><b>${esc(label ? (chosen && d.status === 'defaulted' ? `${chosen} · ${label}` : label) : chosen)}</b></button>${inside}</section>`;
 }
 // what was decided, in as few words as the card has for it
@@ -74,6 +74,10 @@ function answerOf(d) {
     return q.options.find((o) => o.id === got?.option)?.label ?? got?.other ?? '';
   }).filter(Boolean).join(' · ');
 }
+// An option may be shown rather than told; a question with pictures has its options side by side.
+const hasPicture = (o) => Number.isInteger(o?.picture);
+const pictured = (q) => q.options.some(hasPicture);
+const shotOf = (o) => `/api/attachments/${o.picture}`;
 const meaning = (cost) => (/^[\s—–-]*$/.test(cost ?? '') ? '' : cost); // a dash says that there is no cost
 
 // ---- what is said ----
@@ -106,6 +110,10 @@ const HAPPENED = {
   nobody: (h) => `${esc(t('没有可用于“{kind}”的订阅', { kind: KINDS[h.kind]?.() ?? h.kind }))}<button type="button" class="to" data-subs>${t('管理订阅')}</button>`,
   stopped: () => t('已停止'),
 };
+function chosenPictures(d) {
+  const taken = (d.card.questions ?? []).map((q) => q.options.find((o) => o.id === d.answer?.answers?.[q.id]?.option)).filter(hasPicture);
+  return taken.length ? `<span class="shots">${taken.map((o) => `<img src="${shotOf(o)}" alt="">`).join('')}</span>` : '';
+}
 // A decision of the CEO is something they said, too: what was asked stands over it. What was settled without them is only a line.
 function decisionHtml(d) {
   if (unfolded.has(`d${d.id}`)) return pastHtml(d);
@@ -113,7 +121,7 @@ function decisionHtml(d) {
   const open = `data-open="d${d.id}" aria-expanded="false"`;
   if (['withdrawn', 'defaulted'].includes(d.status)) return `<section class="note" data-decision="${d.id}"><button type="button" ${open}>${[d.title, chosen, SETTLED[d.status]()].filter(Boolean).map(esc).join(' · ')}</button></section>`;
   const text = esc(d.answer?.rework ?? chosen);
-  return `<section data-decision="${d.id}">${youHtml(`<button type="button" class="you set" ${open}>${text}${filesHtml(d.answer?.files)}</button>`, [d.title, d.status === 'rework' && SETTLED.rework()].filter(Boolean).map(esc).join(' · '))}</section>`;
+  return `<section data-decision="${d.id}">${youHtml(`<button type="button" class="you set" ${open}>${text}${chosenPictures(d)}${filesHtml(d.answer?.files)}</button>`, [d.title, d.status === 'rework' && SETTLED.rework()].filter(Boolean).map(esc).join(' · '))}</section>`;
 }
 function entryHtml(x, latest) {
   if (x.kind === 'decision') return decisionHtml(x.decision);
@@ -192,9 +200,10 @@ $('#latest').addEventListener('click', () => {
 $('#feed').addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b) return;
-  const { open, task, close } = b.dataset;
+  const { open, task, close, changes: of } = b.dataset;
   if (e.target.closest('a')) return; // a file inside of the answer
   if (open) fold(open);
+  else if (of) Settings.show('changes', of);
   else if (task) Settings.show('tasks', Number(task));
   else if ('subs' in b.dataset) Settings.show('subs');
   else if ('stop' in b.dataset) attempt(async () => {
@@ -219,7 +228,9 @@ const CONFIDENCE = { high: () => t('把握：高'), medium: () => t('把握：�
 function optionHtml(q, o, n, chosen) {
   const says = [o.id === q.recommendation && `<em>${t('推荐')}</em>`, o.id === q.default_option && `<em>${t('默认')}</em>`, o.reversible === false && `<em class="no">${t('不可撤销')}</em>`].filter(Boolean).join('');
   const why = [...(o.pros ?? []).map((x) => `<span><i>+</i>${esc(x)}</span>`), ...(o.cons ?? []).map((x) => `<span><i>−</i>${esc(x)}</span>`)].join('');
-  return `<button type="button" class="opt" role="radio" aria-checked="${chosen}" data-key="o-${esc(q.id)}-${esc(o.id)}" data-q="${esc(q.id)}" data-o="${esc(o.id)}"><kbd>${n + 1}</kbd><span><b>${esc(o.label)}</b>${says}<span>${esc(meaning(o.cost))}</span></span></button>${compare && why ? `<div class="pros">${why}</div>` : ''}`;
+  const button = `<button type="button" class="opt" role="radio" aria-checked="${chosen}" data-key="o-${esc(q.id)}-${esc(o.id)}" data-q="${esc(q.id)}" data-o="${esc(o.id)}">${hasPicture(o) ? `<img src="${shotOf(o)}" alt="" decoding="sync">` : ''}<kbd>${n + 1}</kbd><span><b>${esc(o.label)}</b>${says}<span>${esc(meaning(o.cost))}</span></span></button>`;
+  const more = compare && why ? `<div class="pros">${why}</div>` : '';
+  return !pictured(q) ? button + more : `<div class="${hasPicture(o) ? 'pic' : 'plain'}" role="none">${button}${hasPicture(o) ? `<a class="full" href="${shotOf(o)}" target="_blank" rel="noopener" title="${t('查看原图')}" aria-label="${t('查看原图')}: ${esc(o.label)}">${ic('full')}</a>` : ''}${more}</div>`;
 }
 function askHtml(d) {
   const a = draftFor(d.id);
@@ -231,13 +242,13 @@ function askHtml(d) {
   const body = d.kind === 'open'
     ? `<div class="q"><h3>${inline(d.card.question)}</h3><p class="from">${esc(d.card.why_no_options)}</p><div class="words">${area('text', a.text, t('回答'))}</div></div>`
     : questions.map((q) => `<div class="q">${questions.length > 1 || q.question !== d.title ? `<h3>${inline(q.question)}${CONFIDENCE[q.confidence] ? `<small>${CONFIDENCE[q.confidence]()}</small>` : ''}</h3>` : ''}
-        <div class="opts" role="radiogroup" aria-label="${esc(q.question)}">${q.options.map((o, n) => optionHtml(q, o, n, a.picked[q.id]?.option === o.id)).join('')}</div>
+        <div class="opts${pictured(q) ? ' pics' : ''}" role="radiogroup" aria-label="${esc(q.question)}">${q.options.map((o, n) => optionHtml(q, o, n, a.picked[q.id]?.option === o.id)).join('')}</div>
         ${deploy || a.back !== null ? '' : `<div class="words">${area(`other-${q.id}`, a.picked[q.id]?.other, t('其他回答或补充说明'))}</div>`}</div>`).join('');
   const back = a.back !== null
     ? `<div class="words">${area('back', a.back, t('需要补充什么？'))}</div><div class="acts"><button type="button" class="btn main" data-act="send-back">${t('退回补充')}</button><button type="button" class="btn quiet" data-act="no-back">${t('取消')}</button></div>`
     : `<div class="acts"><button type="button" class="btn main" data-act="send" data-key="send">${t('确认')}</button>
         ${questions.length > 1 ? `<button type="button" class="btn" data-act="all">${t('全部按推荐')}</button>` : ''}
-        ${deploy ? '' : `<label class="btn quiet">${t('附件')}<input type="file" multiple accept="image/*,.pdf,.md,.markdown,.txt" data-files aria-label="${t('添加附件')}"></label>`}
+        ${deploy ? `<button type="button" class="btn" data-act="changes" data-key="changes">${t('查看改动')}</button>` : `<label class="btn quiet">${t('附件')}<input type="file" multiple accept="image/*,.pdf,.md,.markdown,.txt" data-files aria-label="${t('添加附件')}"></label>`}
         <span></span>${questions.length ? `<button type="button" class="btn quiet" data-act="compare" data-key="compare" aria-expanded="${compare}">${t('对比')}</button>` : ''}
         ${d.kind === 'choice' ? `<button type="button" class="btn quiet" data-act="back">${t('要求补充')}</button>` : ''}</div>`;
   const keys = questions.length === 1 && a.back === null ? `<p class="hint" style="margin-top:10px"><kbd style="margin-left:0">1–${questions[0].options.length}</kbd>${t('选择')}<kbd>Enter</kbd>${t('确认')}</p>` : '';
@@ -257,6 +268,7 @@ function renderAsk({ typed = false } = {}) {
   const other = Number(box.dataset.id) !== asking;
   box.dataset.id = asking ?? '';
   if (!setHtml(box, d ? askHtml(d) : '')) return;
+  box.querySelectorAll('img').forEach((i) => i.complete || (i.onload = toEnd));
   const again = key && $(`[data-key="${CSS.escape(key)}"]`, box);
   if (again) {
     again.focus({ preventScroll: true });
@@ -312,6 +324,7 @@ $('#ask').addEventListener('click', (e) => {
   else if (b.dataset.o) return choose(b.dataset.q, b.dataset.o);
   switch (b.dataset.act) {
     case 'send': return void confirmCard();
+    case 'changes': return void Settings.show('changes', `d${asking}`);
     case 'send-back': return void (a.back.trim() ? answer({ rework: a.back.trim() }) : toast(t('请写明需要补充什么')));
     case 'all':
       for (const q of card().card.questions) (a.picked[q.id] ??= {}).option = q.recommendation;
@@ -357,7 +370,7 @@ document.addEventListener('keydown', (e) => {
   const picked = draftFor(asking).picked;
   const q = questions.find((x) => x.id === e.target.dataset?.q) ?? questions.find((x) => !picked[x.id]?.option) ?? questions.at(-1);
   const at = q.options.findIndex((o) => o.id === picked[q.id]?.option);
-  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  const step = { ArrowDown: 1, ArrowUp: -1, ...(pictured(q) && { ArrowRight: 1, ArrowLeft: -1 }) }[e.key];
   if (/^[1-9]$/.test(e.key) && q.options[e.key - 1]) {
     const { id } = q.options[e.key - 1];
     if (id !== picked[q.id]?.option) choose(q.id, id);
@@ -559,7 +572,7 @@ function renderPlace() {
   const row = (p) => `<li><button type="button" data-place="${esc(p.id)}"${p.id === project ? ' aria-current="true"' : ''}><b>${esc(p.place.name)}</b><small>${esc(p.place.shown)}</small></button></li>`;
   setHtml(box, `<div><span lang="en">${ic('computer')}Local</span><button type="button" data-choose aria-expanded="${choosing}" title="${esc(at.shown)}">${ic('folder')}<span>${esc(at.name)}</span></button>${at.url ? `<a href="${esc(at.url)}" target="_blank" rel="noreferrer" title="${esc(at.shown)}">${branch}</a>` : `<span>${branch}</span>`}</div>${choosing ? `<ul>${projects.filter((p) => p.place).map(row).join('')}<li><button type="button" data-elsewhere>${ic('plus')}${t('选择其他文件夹')}</button></li></ul>` : ''}`);
 }
-async function choose(open) {
+async function openPlaces(open) {
   if (open === choosing || (!open && !(await slide($('#place ul'), false)))) return;
   choosing = open;
   renderPlace();
@@ -567,7 +580,7 @@ async function choose(open) {
 }
 $('#place').addEventListener('click', (e) => {
   const { place, choose: toggle, elsewhere } = e.target.closest('button')?.dataset ?? {};
-  if (toggle !== undefined) choose(!choosing);
+  if (toggle !== undefined) openPlaces(!choosing);
   else if (place || elsewhere !== undefined) {
     choosing = false;
     renderPlace();
@@ -575,10 +588,10 @@ $('#place').addEventListener('click', (e) => {
     else if (place !== project) attempt(() => openProject(place));
   }
 });
-document.addEventListener('click', (e) => $('#place').contains(e.target) || !e.target.isConnected || choose(false));
+document.addEventListener('click', (e) => $('#place').contains(e.target) || !e.target.isConnected || openPlaces(false));
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || !choosing || e.isComposing) return;
-  choose(false);
+  openPlaces(false);
   $('#place [data-choose]').focus();
 });
 

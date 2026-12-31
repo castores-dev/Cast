@@ -64,6 +64,9 @@ test('the page at /desk/ is served, with everything it asks for', async () => {
     if (part.endsWith('.js')) scripts.push(await res.text());
   }
   new Script(scripts.join('\n')); // they share one scope: the same name declared twice would stop the page
+  // of two functions with one name the later one silently takes the place of the other
+  const names = scripts.flatMap((s) => [...s.matchAll(/^(?:async )?function (\w+)/gm)].map((m) => m[1]));
+  assert.deepEqual(names.filter((n, i) => names.indexOf(n) !== i), []);
   assert.equal((await fetch(`${base}/desk/img/c01.jpg`)).status, 200);
 });
 

@@ -53,6 +53,15 @@ export async function openBranch(projectId: string, org: Org, lead: string): Pro
   if (trunk !== 'origin/main') await git(p.repo, 'update-ref', mark(lead), branch);
 }
 
+// What a branch has that the one it is based on does not: from which commit to which. Null without a branch.
+export async function ownRange(projectId: string, org: Org, lead: string): Promise<{ base: string; sha: string } | null> {
+  const { repo } = paths(projectId);
+  const sha = await shaOf(repo, `refs/heads/${leadBranch(lead)}`);
+  if (!sha) return null;
+  const base = trunkOf(org, lead) === 'origin/main' ? await git(repo, 'merge-base', 'origin/main', sha).catch(() => null) : await markOf(repo, lead);
+  return base ? { base, sha } : null;
+}
+
 export type OwnWork = {
   sha: string;
   base: string;

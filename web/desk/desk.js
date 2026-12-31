@@ -26,7 +26,7 @@ async function openProject(id) {
   if (project) stored.set(`desk-draft-${project}`, field.value);
   project = id;
   stored.set('desk-project', id);
-  state = usage = memory = agentInfo = plan = reported = null;
+  state = usage = memory = agentInfo = plan = reported = changes = change = tested = null;
   earlier = [];
   moreEarlier = true;
   items = [];
@@ -76,6 +76,7 @@ function onChange({ projectId, type }) {
     if (what.some((x) => FEED.includes(x))) await loadFeed();
     if (what.includes('decision')) await loadIndex();
     if (Settings.open && Settings.page === 'reports' && what.includes('briefing')) await Settings.load();
+    if (Settings.open && ['changes', 'tests'].includes(Settings.page) && what.some((x) => ['run', 'worker', 'agent', 'decision'].includes(x))) await Settings.load();
     if (Settings.open && Settings.page === 'members' && what.some((x) => ['run', 'message'].includes(x))) await loadAgent();
     if (Settings.open && ['ctx', 'members'].includes(Settings.page) && what.some((x) => ['memory', 'settings', 'agent'].includes(x))) await Settings.load();
     Settings.draw();
@@ -84,8 +85,10 @@ function onChange({ projectId, type }) {
 
 // The log of a run grows without a word: while somebody is at work, the page asks what they do.
 const LOOK_MS = 3000;
+let looks = 0;
 setInterval(() => {
   if (document.hidden || !state || !here()?.running) return;
+  if (++looks % 5 === 0 && Settings.open && ['changes', 'tests'].includes(Settings.page)) Settings.load(); // both grow without a word, too
   const asked = project;
   api(inProject('/now')).then((next) => {
     if (asked !== project) return;

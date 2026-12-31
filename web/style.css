@@ -245,6 +245,7 @@ main[data-view="briefing"] #briefing-panel > h2 { font-size: 0; gap: 0; margin: 
 .option + .option::before { content: ""; position: absolute; left: 14px; right: 0; top: 0; height: .5px; background: var(--sep); }
 .option:hover { background: var(--fill2); }
 .option.selected { background: var(--tint); }
+.option-picture { grid-column: 1 / -1; max-width: 100%; max-height: 260px; border-radius: 8px; margin-bottom: 6px; }
 .option-label { font-weight: 600; }
 .option-label .tag { margin-right: 5px; }
 .option-label .key { color: var(--ink2); margin-right: 7px; }

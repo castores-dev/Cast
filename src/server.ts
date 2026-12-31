@@ -20,6 +20,8 @@ import { getQuota, heldBy, listQuota, sinceReset } from './quota.ts';
 import { usageReport } from './usage.ts';
 import { runningNow } from './progress.ts';
 import { condenseLog } from './runlog.ts';
+import { changeAt, diffOf, live, notLive, pictureOf } from './changes.ts';
+import { testRun, testRuns } from './test-runs.ts';
 import { getWorker, listWorkers, updateWorker } from './workers.ts';
 import { isOpen, stopTask } from './change-task.ts';
 import { ceoSays, dropLater, keepForLater, laterIdeas, startLater } from './talk.ts';
@@ -249,6 +251,32 @@ export function createApp(
   api.get('/projects/:id/decisions', async (req, res) => {
     res.json(await decisionIndex(db, req.params.id, { q: String(req.query.q ?? ''), before: Number(req.query.before) || undefined }));
   });
+  // The changes of the agents and the tests they have run. What a page asks for by name has to be part of the change.
+  const orNone = (res: Response, found: object | null) => (found ? res.json(found) : res.status(404).json({ error: '已经没有这处改动了，请刷新' }));
+  api.get('/projects/:id/changes', async (req, res) => {
+    const before = Number(req.query.before) || undefined;
+    const [open, past] = await Promise.all([before ? [] : notLive(db, req.params.id), live(db, req.params.id, before)]);
+    res.json({ open, live: past.list, more: past.more });
+  });
+  api.get('/projects/:id/changes/:key', async (req, res) => {
+    orNone(res, await changeAt(db, req.params.id, req.params.key));
+  });
+  api.get('/projects/:id/changes/:key/diff', async (req, res) => {
+    orNone(res, await diffOf(db, req.params.id, req.params.key, String(req.query.sha), String(req.query.path)));
+  });
+  api.get('/projects/:id/changes/:key/picture', async (req, res) => {
+    const found = await pictureOf(db, req.params.id, req.params.key, String(req.query.sha), String(req.query.path), 'before' in req.query);
+    if (!found) return void res.status(404).end();
+    res.set({ 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=3600' }).type(found.mime).send(found.data);
+  });
+  api.get('/projects/:id/tests', async (req, res) => {
+    res.json(await testRuns(db, req.params.id, String(req.query.before ?? '')));
+  });
+  api.get('/projects/:id/tests/:key', async (req, res) => {
+    const found = await testRun(db, req.params.id, req.params.key);
+    if (found) res.json(found);
+    else res.status(404).json({ error: '这次运行的日志已经不在了' });
+  });
   api.get('/projects/:id/now', async (req, res) => {
     res.json(await runningNow(db, req.params.id));
   });
@@ -358,7 +386,7 @@ export function createApp(
       res.status(404).end();
       return;
     }
-    res.type(a.mime).sendFile(a.path, { headers: { 'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(a.filename)}` } });
+    res.type(a.mime).sendFile(a.path, { immutable: true, maxAge: '30d', headers: { 'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(a.filename)}` } });
   });
 
   api.post('/projects/:id/pause', async (req, res) => {

@@ -10,7 +10,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { nowIn } from '../src/progress.ts';
 import { condenseLog } from '../src/runlog.ts';
-import { AcpRuntime, answerTo, teamTool } from '../src/runtimes/acp.ts';
+import { AcpRuntime, answerTo, printedBy, teamTool } from '../src/runtimes/acp.ts';
 import { NoProgram, programOf } from '../src/runtimes/program.ts';
 import type { RunRequest } from '../src/runtimes/types.ts';
 
@@ -222,4 +222,13 @@ test('what a run is allowed to do when the tool asks', () => {
   assert.deepEqual([ask('edit', {}), ask('edit', { write: true }), ask('fetch', {}), ask('fetch', { online: true }), ask('execute', { commands: false }), ask('read', {})], ['r', 'a', 'r', 'a', 'r', 'a']);
   assert.deepEqual([ask('other', {}), ask('other', { standing: true }), ask('team', { standing: true })], ['a', 'r', 'a']);
   assert.deepEqual(answerTo('edit', [options[0]], { write: false, online: false, commands: true }), { outcome: { outcome: 'cancelled' } });
+});
+
+test('what a command has printed, and its code, wherever the tool puts them', () => {
+  const said = [{ type: 'content', content: { type: 'text', text: '4 passed' } }, { type: 'diff', path: 'a' }];
+  assert.deepEqual(printedBy({ content: said }), { output: '4 passed' });
+  assert.deepEqual(printedBy({ content: said, rawOutput: { stdout: '3 passed', exitCode: 0 } }), { output: '3 passed', exit: 0 });
+  assert.deepEqual(printedBy({ rawOutput: { output: 'x'.repeat(9000), metadata: { exit: 1 } } }), { output: 'x'.repeat(4000), exit: 1 });
+  assert.deepEqual(printedBy({ content: said, rawOutput: { output: {} } }), { output: '4 passed' });
+  assert.deepEqual(printedBy({}), { output: '' });
 });

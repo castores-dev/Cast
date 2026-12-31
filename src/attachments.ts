@@ -72,6 +72,24 @@ export async function saveAttachments(db: Db, projectId: string, owner: Owner, f
   return saved;
 }
 
+// The pictures that show what there is to choose from on a decision card. Their names have a + in them, which no name
+// of an upload has: the files that come with the answer lie in the same place.
+export async function saveOptionPictures(db: Db, projectId: string, decision: number, pictures: { data: Buffer; type: string }[]): Promise<Saved[]> {
+  const dir = ownerDir(projectId, ['decision', decision]);
+  mkdirSync(dir, { recursive: true });
+  const saved: Saved[] = [];
+  for (const [i, { data, type }] of pictures.entries()) {
+    const name = `option+${i + 1}${type}`;
+    writeFileSync(join(dir, name), data);
+    const { rows } = await db.query(
+      'INSERT INTO idea_attachments (decision_id, filename, mime, size, path) VALUES ($1, $2, $3, $4, $5) RETURNING id',
+      [decision, name, ALLOWED[type], data.length, join(dir, name)],
+    );
+    saved.push({ id: Number(rows[0].id), name, path: join(dir, name) });
+  }
+  return saved;
+}
+
 // What came with one of the CEO's texts goes along when that becomes another one.
 export async function moveAttachments(db: Db, projectId: string, from: Owner, to: Owner): Promise<void> {
   const [a, b] = [kindAndId(from), kindAndId(to)];

@@ -429,13 +429,23 @@ export async function insertDecision(
     taskId?: number | null;
     defaultDeadline?: Date | null;
   },
+  finish?: (id: number) => Promise<object>, // what of the card can only be filled in once it has a number; nobody sees it before
 ): Promise<Decision> {
-  const { rows } = await db.query(
+  let { rows } = await db.query(
     `INSERT INTO decisions (project_id, raised_by, level, kind, title, context, card, action, task_id, default_deadline, waiting_on)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`,
     [d.projectId, d.raisedBy, d.level, d.kind, d.title, d.context, d.card, d.action ?? null, d.taskId ?? null,
       d.defaultDeadline ?? null, d.waitingOn ?? null],
   );
+  if (finish) {
+    const { id } = rows[0];
+    try {
+      ({ rows } = await db.query('UPDATE decisions SET card = $2 WHERE id = $1 RETURNING *', [id, await finish(id)]));
+    } catch (e) {
+      await db.query('DELETE FROM decisions WHERE id = $1', [id]);
+      throw e;
+    }
+  }
   await logEvent(db, d.projectId, d.raisedBy, 'decision.raised', { id: rows[0].id, level: d.level, kind: d.kind });
   emitChange({ projectId: d.projectId, type: 'decision' });
   return rows[0];

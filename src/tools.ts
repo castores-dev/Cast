@@ -16,7 +16,7 @@ import {
   raiseChoice,
   raiseOpen,
 } from './decisions.ts';
-import { fileAt, git, leadBranch, matching, pushBranch, summarizeBranch } from './git.ts';
+import { bytesAt, fileAt, git, leadBranch, matching, pushBranch, summarizeBranch } from './git.ts';
 import { offerFullCompression } from './full-compression.ts';
 import { reviewUnderWay, wordsFor } from './language.ts';
 import { MAX_ADJUST, occupancy, occupancyLine, openReview, percent, publishGate, sizeReport } from './memory-budget.ts';
@@ -26,7 +26,7 @@ import { attachmentsDir, attachmentsOf } from './attachments.ts';
 import { changeTask, isOpen, stopTask, type Hands } from './change-task.ts';
 import { condenseLog } from './runlog.ts';
 import { getQuota } from './quota.ts';
-import { PICTURE } from './pictures.ts';
+import { PICTURE, pictureIn, shownType } from './pictures.ts';
 import { KIND, reviewSettings, route, runSettings, whyNot, type Route } from './routing.ts';
 import type { Ask } from './runtimes/types.ts';
 import {
@@ -354,7 +354,15 @@ export function buildMcpServer(db: Db, agent: Agent, ask?: Ask, hands: Hands | n
     async (args) => {
       const parsed = choiceCard.safeParse(args);
       if (!parsed.success) return fail(`决策卡不合格：\n${formatIssues(parsed.error)}`);
-      const d = await raiseChoice(db, agent, parsed.data);
+      const pictures: { data: Buffer; type: string }[] = [];
+      for (const { picture } of parsed.data.questions.flatMap((q) => q.options)) {
+        if (picture === undefined) continue;
+        const data = await optionPicture(db, agent, org, picture);
+        const type = typeof data === 'string' ? null : shownType(data);
+        if (typeof data === 'string' || !type) return fail(`选项的图片 ${picture}：${typeof data === 'string' ? data : '不是 PNG、JPEG、WebP 或 GIF 图片'}`);
+        pictures.push({ data, type });
+      }
+      const d = await raiseChoice(db, agent, parsed.data, pictures);
       return ok(`已提交决策卡 #${d.id}。等待答复期间，先做不依赖它的工作。`);
     },
   );
@@ -867,7 +875,7 @@ function registerBranchTools(db: Db, agent: Agent, org: Org, tool: ToolFn): void
           ],
           protected_hits: hits,
         },
-        action: { type: 'deploy', branch, sha: s.sha },
+        action: { type: 'deploy', branch, sha: s.sha, base: await git(p.repo, 'rev-parse', 'origin/main') },
       });
       const reviewNote = await requestCrossReview(db, agent, d.id, s.sha, adr_path);
       if (reviewNote) await appendDecisionContext(db, d.id, reviewNote);
@@ -1179,6 +1187,22 @@ function registerWorkerTools(db: Db, agent: Agent, tool: ToolFn, hands: Hands | 
     const all = (await listWorkers(db, project, 50)).filter((w) => w.lead_id === agent.id).slice(0, 15);
     return ok(all.length ? all.map((w) => ({ id: w.id, title: w.title, runtime: w.runtime, status: w.status, result: w.result_status, branch: w.branch })) : '还没有派过 Worker。');
   });
+}
+
+// The picture an option names: a file in the agent's worktree, or what one of its one-shot agents has drawn, which is on
+// that one's branch until it is merged. A text says what is wrong.
+async function optionPicture(db: Db, agent: Agent, org: Org, picture: string): Promise<Buffer | string> {
+  const p = paths(agent.project_id);
+  const id = /^#(\d+)$/.exec(picture)?.[1];
+  if (id) {
+    const w = await getWorker(db, Number(id));
+    const file = w?.lead_id === agent.id && w.status === 'done' && w.result?.changed_files?.find((f: string) => PICTURE.test(f));
+    if (!file) return '这个 Worker 没有画好的图片';
+    return (await bytesAt(p.repo, w!.branch!, file)) ?? `已经合并或丢弃了：写图片的路径 ${file}`;
+  }
+  const root = p.worktree(agent.name);
+  const at = projectPath(root, picture, org.denied_paths);
+  return 'error' in at ? at.error : pictureIn(root, join(root, at.rel));
 }
 
 // Before a deploy card reaches the CEO, another vendor's agent reviews the exact commit.

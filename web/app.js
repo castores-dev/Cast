@@ -777,7 +777,8 @@ function renderCard(d) {
     .map((q) => `<div class="question" data-q="${esc(q.id)}">
       <div class="question-text"><span>${d.card.questions.length > 1 ? `${esc(q.id)}. ` : ''}${inline(q.question)}</span>${CONFIDENCE[q.confidence] ? `<span class="s">${t('把握：')}${CONFIDENCE[q.confidence]}</span>` : ''}</div>
       <div class="options">${q.options
-        .map((o) => `<button type="button" class="option" data-opt="${esc(o.id)}" aria-pressed="false">
+        .map((o) => `<button type="button" class="option" data-opt="${esc(o.id)}" aria-pressed="false">${Number.isInteger(o.picture) ? `
+          <img class="option-picture" src="/api/attachments/${o.picture}" alt="">` : ''}
           <span class="option-label"><span class="key">${esc(o.id)}</span>${esc(o.label)} ${o.id === q.recommendation ? `<span class="tag">${t('推荐')}</span>` : ''}${o.id === q.default_option ? `<span class="tag gray">${t('默认')}</span>` : ''}${o.reversible ? '' : `<span class="tag red">${t('不可逆')}</span>`}</span>
           <span class="s">${esc(o.cost)}</span>${ic('check')}
           <span class="pc">${o.pros.map((x) => `<span>${esc(x)}</span>`).join('')}${o.cons.map((x) => `<span class="con">${esc(x)}</span>`).join('')}</span>

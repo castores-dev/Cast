@@ -58,6 +58,17 @@ export function teamTool(call: any, tools: ReadonlySet<string>): string | null {
   return tool && tools.has(tool) ? tool : null;
 }
 
+// The end of what a command has printed and what it came back with, where the agent hands that on: that is where tests
+// say how they went (test-runs.ts).
+const MAX_PRINTED = 4000;
+export function printedBy(call: any): { output: string; exit?: number } {
+  const raw = call.rawOutput;
+  const told = (Array.isArray(call.content) ? call.content : []).map((c: any) => c?.content?.text ?? '').filter(Boolean).join('\n');
+  const own = typeof raw === 'string' ? raw : raw?.formatted_output ?? raw?.aggregated_output ?? raw?.output ?? raw?.stdout;
+  const exit = [raw?.exit_code, raw?.exitCode, raw?.metadata?.exit].find((n) => typeof n === 'number');
+  return { output: String(typeof own === 'string' && own ? own : told).slice(-MAX_PRINTED), ...(exit !== undefined && { exit }) };
+}
+
 type Team = { url: string; token: string };
 async function toolsOf({ url, token }: Team): Promise<Set<string>> {
   const client = new Client({ name: 'castores', version: '0' });
@@ -248,7 +259,8 @@ class Heard {
       for (const c of u.content ?? []) this.picture(c.content);
       const { content: _c, rawOutput: _o, ...short } = u; // what a tool returned can be megabytes
       const tool = teamTool(u, this.tools);
-      this.job.log?.({ type: 'acp', ...short, ...(tool && { title: tool }), kind });
+      const ended = kind === 'execute' && ['completed', 'failed'].includes(u.status) && printedBy(u);
+      this.job.log?.({ type: 'acp', ...short, ...(tool && { title: tool }), kind, ...ended });
       return;
     }
     if (u.sessionUpdate === 'plan') this.job.log?.({ type: 'acp', ...u });
@@ -400,7 +412,7 @@ export class AcpRuntime implements Runtime {
     const lead = resume ? [] : [rules && readFileSync(rules, 'utf8').trim(), ABOUT(may), readFileSync(req.roleFile, 'utf8')];
     const prompt = [...lead, req.prompt].filter(Boolean).join('\n\n---\n\n');
     const out = await this.turn(
-      { cwd: req.cwd, may, team, resume, images: req.images, signal: req.signal, env: req.env, addDirs: req.addDirs, denied: req.deniedPaths, log: (o) => log.write(JSON.stringify(o) + '\n'), pictures: `${req.logPath}.pictures` },
+      { cwd: req.cwd, may, team, resume, images: req.images, signal: req.signal, env: req.env, addDirs: req.addDirs, denied: req.deniedPaths, log: (o) => log.write(JSON.stringify({ at: new Date().toISOString(), ...o }) + '\n'), pictures: `${req.logPath}.pictures` },
       prompt, req.model, req.effort,
     );
     if (out.error) log.write(JSON.stringify({ type: 'error', message: out.error }) + '\n');

@@ -182,6 +182,7 @@ const EN = {
 };
 // what the coordinator itself answers when something cannot be done
 const EN_SERVER = {
+  '已经没有这处改动了，请刷新': 'This change is not there any more. Reload the page', '这次运行的日志已经不在了': 'The log of this run is gone',
   '组织刚刚在别处改过，请重新打开再改': 'The team has just been changed somewhere else. Open this again and redo it', '先选好离开的人没做完的事交给谁': 'Choose who takes over from the people who leave',
   '每个人都要有职位名称': 'Everybody needs a title', '每个人都要有代号': 'Everybody needs a short name',
   '代号 {name} 不能用：要以小写英文字母开头，只用小写字母、数字和短横线，最多 24 个': 'The short name {name} does not work: it starts with a lowercase letter and has lowercase letters, digits and hyphens only, 24 at most',

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { saveOptionPictures, type Saved } from './attachments.ts';
 import type { Db } from './db/pool.ts';
 import { recordCeoDecision } from './memory.ts';
 import { superiorsOf } from './org-tree.ts';
@@ -26,6 +27,11 @@ const option = z.object({
   cons: z.array(z.string().min(1)).min(1),
   cost: z.string().min(1).describe('Effort / money / time, e.g. "0.5 天"'),
   reversible: z.boolean(),
+  picture: z
+    .string()
+    .max(300)
+    .optional()
+    .describe('What this option looks like: the path of a picture (png/jpg/webp/gif) in your worktree, or "#12" for the picture that your worker 12 has made. Give one whenever the options can be told apart by looking (layouts, icons, drawings, charts), and then to every option that has a look'),
 });
 
 export const question = z
@@ -107,9 +113,16 @@ export function formatIssues(e: z.ZodError): string {
 
 // A card goes to the raiser's superior, who answers it or passes it on; the director's go to the CEO.
 
-export async function raiseChoice(db: Db, agent: Agent, card: ChoiceCard): Promise<Decision> {
+// `pictures`: those of the options, in the order of the card. The card then has their attachments instead of the paths.
+export async function raiseChoice(db: Db, agent: Agent, card: ChoiceCard, pictures: { data: Buffer; type: string }[] = []): Promise<Decision> {
   const { task_id, ...rest } = card;
   const to = await superiorOf(db, agent);
+  let saved: Saved[] = [];
+  const shown = async (id: number) => {
+    saved = await saveOptionPictures(db, agent.project_id, id, pictures);
+    const left = [...saved];
+    return { ...rest, questions: rest.questions.map((q) => ({ ...q, options: q.options.map(({ picture, ...o }) => (picture === undefined ? o : { ...o, picture: left.shift()!.id })) })) };
+  };
   const d = await insertDecision(db, {
     projectId: agent.project_id,
     raisedBy: agent.id,
@@ -121,8 +134,9 @@ export async function raiseChoice(db: Db, agent: Agent, card: ChoiceCard): Promi
     card: rest,
     taskId: task_id,
     defaultDeadline: !to && card.default_after_hours ? new Date(Date.now() + card.default_after_hours * 3600_000) : null,
-  });
-  if (to) await handTo(db, d, agent, to, `${agent.name} 提交了决策卡 #${d.id}「${d.title}」。`);
+  }, pictures.length ? shown : undefined);
+  const seen = saved.length ? `选项的图片（按选项顺序，用 Read 打开）：${saved.map((f) => f.path).join('、')}。` : '';
+  if (to) await handTo(db, d, agent, to, `${agent.name} 提交了决策卡 #${d.id}「${d.title}」。${seen}`);
   return d;
 }
 

@@ -94,6 +94,9 @@ export function codexPermissions(write: boolean, denied: string[], readable: str
   return ['-c', 'default_permissions="coordinator"', '-c', `permissions.coordinator.filesystem=${toml(filesystem)}`];
 }
 
+// Its events do not say when they happened; the log does (test-runs.ts).
+const timed = (line: string): string => (/^\{"/.test(line) ? `{"at":"${new Date().toISOString()}",${line.slice(1)}` : line);
+
 // Reads one JSONL event; returns what it tells us.
 export function readCodexEvent(ev: any): {
   threadId?: string;
@@ -195,7 +198,7 @@ export class CodexRuntime implements Runtime {
       log.write(JSON.stringify({ type: 'stderr', text: String(d) }) + '\n');
     });
     createInterface({ input: child.stdout! }).on('line', (line) => {
-      log.write(line + '\n');
+      log.write(`${timed(line)}\n`);
       let ev: any;
       try {
         ev = JSON.parse(line);

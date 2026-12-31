@@ -24,6 +24,11 @@ Object.assign(EN, {
   '不可撤销': 'Cannot be undone', '回答': 'Answer', '其他回答或补充说明': 'Another answer, or a comment', '确认': 'Confirm', '选择': 'Choose', '对比': 'Compare', '要求补充': 'Ask for more', '需要补充什么？': 'What is missing?', '退回补充': 'Send back',
   '请先填写回答': 'Write an answer first', '请先选择一项': 'Choose an option first', '还没有选择：{question}': 'Not chosen yet: {question}', '请写明需要补充什么': 'Say what is missing', '已确认': 'Confirmed', '已批准发布 {commit}': 'Release of {commit} approved',
   '已退回补充': 'Sent back', '超时，按默认执行': 'not answered in time, default applied', '已选择': 'chosen', '要求补充：': 'Asked for: ',
+  '查看改动': 'View changes', '查看原图': 'Open the picture',
+  // settings: what has changed, and the tests
+  '改动': 'Changes', '未上线': 'Not live yet', '已上线': 'Live', '暂无改动': 'No changes yet', '显示更早的改动': 'Show earlier changes', '返回决策卡': 'Back to the decision', '已删除': 'Deleted', '{n} 个提交': 'Commits: {n}',
+  '受保护的文件，不显示内容': 'A protected file: its content is not shown', '二进制文件': 'A binary file', '仅移动位置': 'Moved only', '没有内容改动': 'No change in content', '另有 {n} 行未显示': 'Lines not shown: {n}',
+  '测试': 'Tests', '全部测试': 'All tests', '通过': 'Passed', '未通过': 'Failed', '运行 {n} 次': 'Run {n} times', '选择运行': 'Choose a run', '暂无测试': 'No tests yet', '显示更早的测试': 'Show earlier tests',
   // settings: tasks, reports and context
   '停止“{title}”？它的下级任务和临时 agent 一起停止，已提交的改动保留。': 'Stop “{title}”? The tasks and one-off agents below it stop too. Committed changes are kept.', '停止“{title}”？': 'Stop “{title}”?', '删除这一条？': 'Delete this entry?', '显示更早的任务': 'Show earlier tasks',
   '汇报': 'Reports', '暂无汇报': 'No reports yet', '显示更早的汇报': 'Show earlier reports',
