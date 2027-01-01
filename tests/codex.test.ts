@@ -39,7 +39,7 @@ const standing = (o: Partial<RunRequest> = {}) =>
   run({ name: 'director', kind: undefined, token: TOKEN, toolsUrl: URL_OF_TOOLS, permissionMode: 'dontAsk', autocompactTokens: 250000, ...o });
 
 const FENCE = [
-  '--disable', 'apps', '--disable', 'browser_use', '--disable', 'computer_use', '--web-search', 'disabled', '-c', 'project_doc_fallback_filenames=["CLAUDE.md"]',
+  '--disable', 'apps', '--disable', 'browser_use', '--disable', 'computer_use', '-c', 'web_search="disabled"', '-c', 'project_doc_fallback_filenames=["CLAUDE.md"]',
   '-c', 'default_permissions="coordinator"', '-c', 'RIGHTS', ...(process.platform === 'win32' ? ['-c', 'windows.sandbox="mxc"'] : []), '-c', 'approval_policy="never"',
 ];
 const TEAM = [
@@ -49,7 +49,7 @@ const TEAM = [
 
 test('a worker runs once: no session, no tools of the team, no token', async () => {
   const { out, args, prompt, token, rights } = await run({ autocompactTokens: 250000, outputSchemaPath: '/schema.json' });
-  assert.deepEqual(args, ['exec', '--json', '--ephemeral', '--ignore-user-config', '--no-subagents', '--skip-git-repo-check', '-C', dir, ...FENCE, '-m', 'small', '--effort', 'low', '--output-schema', '/schema.json', '-']);
+  assert.deepEqual(args, ['exec', '--json', '--ephemeral', '--ignore-user-config', '-c', 'agents.enabled=false', '--skip-git-repo-check', '-C', dir, ...FENCE, '-m', 'small', '-c', 'model_reasoning_effort="low"', '--output-schema', '/schema.json', '-']);
   assert.match(rights, /":workspace_roots"=\{"\."="write","\*\*\/\.env"="deny"/);
   assert.doesNotMatch(rights, /slash_tmp/);
   assert.deepEqual([prompt, token], ['THE ROLE\n\n---\n\nTHE TASK', null]);
@@ -58,13 +58,13 @@ test('a worker runs once: no session, no tools of the team, no token', async () 
 
 test('an agent of the team has a session that goes on, with the tools of the team', async () => {
   const first = await standing();
-  assert.deepEqual(first.args, ['exec', '--json', '--ignore-user-config', '--no-subagents', '--skip-git-repo-check', '-C', dir, ...FENCE, ...TEAM, '-m', 'small', '--effort', 'low', '-']);
+  assert.deepEqual(first.args, ['exec', '--json', '--ignore-user-config', '-c', 'agents.enabled=false', '--skip-git-repo-check', '-C', dir, ...FENCE, ...TEAM, '-m', 'small', '-c', 'model_reasoning_effort="low"', '-']);
   assert.match(first.rights, /":slash_tmp"="read".*":workspace_roots"=\{"\."="read"/, 'the main agent writes nowhere');
   assert.equal(first.prompt, 'THE ROLE\n\n---\n\nTHE TASK');
   assert.deepEqual([first.out.isError, first.out.inputTokens, first.out.outputTokens, first.out.contextTokens], [false, 8000, 30, 5010]);
 
   const { out, args, prompt } = await standing({ sessionId: first.out.sessionId, prompt: 'GO ON' });
-  assert.deepEqual(args, ['exec', '--json', '--ignore-user-config', '--skip-git-repo-check', '-C', dir, ...FENCE, ...TEAM, '-m', 'small', '--effort', 'low', 'resume', first.out.sessionId, '-']);
+  assert.deepEqual(args, ['exec', '--json', '--ignore-user-config', '-c', 'agents.enabled=false', '--skip-git-repo-check', '-C', dir, ...FENCE, ...TEAM, '-m', 'small', '-c', 'model_reasoning_effort="low"', 'resume', first.out.sessionId, '-']);
   assert.equal(prompt, 'GO ON', 'the role is in the session already');
   assert.equal(out.sessionId, first.out.sessionId);
   assert.deepEqual([out.inputTokens, out.outputTokens, out.contextTokens], [8000, 30, 5010], 'the numbers of this run, not of the whole session');
@@ -74,10 +74,37 @@ test('a project without limits has it in no sandbox, online, and free to write',
   for (const o of [{}, { kind: 'review', permissionMode: 'dontAsk' }, { kind: 'search', permissionMode: 'dontAsk' }] as Partial<RunRequest>[]) {
     const { args } = await run({ access: 'full', ...o }).catch((e) => assert.fail(e));
     assert.equal(args[args.indexOf('--sandbox') + 1], 'danger-full-access');
-    assert.equal(args[args.indexOf('--web-search') + 1], 'live');
+    assert.ok(args.includes('web_search="live"'));
     assert.ok(!args.some((a) => /^(default_permissions|windows\.sandbox)=/.test(a)) && !args.includes('shell_tool'));
     assert.ok(args.includes('approval_policy="never"'), 'nobody is there to be asked');
   }
+});
+
+// What `codex exec` has taken since 0.160.0 at the latest. A flag that the installed version does not know ends the run.
+const LONG_KNOWN = ['--json', '--ephemeral', '--ignore-user-config', '--skip-git-repo-check', '--disable', '--sandbox', '--output-schema', '-i', '-C', '-c', '-m', '-'];
+test('an older version is started with nothing that it does not know', async () => {
+  const all = [await run({ outputSchemaPath: '/schema.json', images: ['/a.png'], skillsOff: ['x'] }), await run({ access: 'full', kind: 'search' }), await standing(), await run({ kind: 'search' })];
+  for (const { args } of all) assert.deepEqual(args.filter((a) => a.startsWith('-') && !LONG_KNOWN.includes(a)), []);
+});
+
+test('a newer one gets the flags it lists, as it advises', async () => {
+  const bin = join(dir, 'newer.mjs');
+  copyFileSync(new URL('./codex-agent.mjs', import.meta.url), bin);
+  chmodSync(bin, 0o755);
+  writeFileSync(`${bin}.help`, '  -c, --config <key=value>\n      --web-search <MODE>\n      --no-subagents\n      --effort <LEVEL>\n');
+  const newer = new CodexRuntime(bin, { CODEX_HOME: join(dir, 'home') });
+  const { args, out } = await run({ token: TOKEN, toolsUrl: URL_OF_TOOLS }, newer);
+  assert.deepEqual([args[args.indexOf('--web-search') + 1], args[args.indexOf('--effort') + 1], args.includes('--no-subagents')], ['disabled', 'low', true]);
+  assert.ok(!args.some((a) => /^(web_search|model_reasoning_effort|agents\.enabled)=/.test(a)));
+  const again = await run({ token: TOKEN, toolsUrl: URL_OF_TOOLS, sessionId: out.sessionId }, newer);
+  assert.ok(!again.args.includes('--no-subagents'), 'the session keeps it, and codex refuses to be told again');
+
+  // one that only mentions a flag does not take it
+  writeFileSync(`${bin}.help`, 'Use --model and --effort to update those defaults.\n');
+  const mentions = new CodexRuntime(join(dir, 'mentions.mjs'), { CODEX_HOME: join(dir, 'home') });
+  copyFileSync(bin, join(dir, 'mentions.mjs'));
+  copyFileSync(`${bin}.help`, join(dir, 'mentions.mjs.help'));
+  assert.ok(!(await run({}, mentions)).args.includes('--effort'));
 });
 
 test('the token goes by the environment, never by the command line or into the log', async () => {

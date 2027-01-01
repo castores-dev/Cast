@@ -16,6 +16,10 @@ if (args[0] === 'app-server') {
   });
 } else if (args[0] === 'sandbox') {
   process.exit(process.env.NO_SANDBOX?.split(',').some((s) => args.includes(`windows.sandbox="${s}"`)) ? 1 : 0);
+} else if (args.includes('--help')) {
+  // what a version lists stands next to the program
+  const help = `${process.argv[1]}.help`;
+  process.stdout.write(existsSync(help) ? readFileSync(help, 'utf8') : 'Usage: codex exec\n');
 } else if (args[0] === 'exec') {
   const prompt = readFileSync(0, 'utf8');
   writeFileSync(process.env.SEEN, JSON.stringify({ args, prompt, token: process.env.CASTORES_TOKEN ?? null, home: process.env.USERPROFILE ?? null, temp: process.env.TEMP ?? null }));

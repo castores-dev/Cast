@@ -155,8 +155,7 @@ if (process.argv[2] === 'app-server') {
   assert.ok(args.some((a: string) => a.startsWith('permissions.coordinator.filesystem=') && a.includes('"."="read"') && a.includes('"secret/**"="deny"')));
   assert.ok(args.includes('default_permissions="coordinator"') && args.includes('approval_policy="never"'));
   assert.ok(args.includes('project_doc_fallback_filenames=["CLAUDE.md"]'), 'the project rules reach it');
-  assert.equal(args[args.indexOf('--web-search') + 1], 'disabled');
-  assert.equal(args[args.indexOf('--effort') + 1], 'high');
+  assert.ok(args.includes('web_search="disabled"') && args.includes('model_reasoning_effort="high"'));
 
   // refused with an error that does not say why: the numbers do
   answer = { rateLimits: { primary: { usedPercent: 100, windowDurationMins: 43200, resetsAt: 9000 } } };

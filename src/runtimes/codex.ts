@@ -16,7 +16,7 @@ import type { Account, Model, ProbeResult, RunOutcome, RunRequest, Runtime } fro
 // Drives the OpenAI Codex CLI headless (`codex exec --json`) on the user's ChatGPT login: one-shot workers and
 // reviewers, and the agents of the team, whose session goes on over many runs (`codex exec resume`).
 // Flags and event shapes checked against codex-cli 0.180.0 (thread.started / turn.started /
-// item.completed / turn.completed / error / turn.failed). The events carry no usage windows:
+// item.completed / turn.completed / error / turn.failed). Older versions: see takenBy(). The events carry no usage windows:
 // those come from its app server (readCodexLimits).
 
 const LIMIT_TEXT = /usage limit|rate limit|too many requests|quota|429/i;
@@ -84,6 +84,17 @@ function askCodex(bin: string, signIn: Record<string, string>, methods: string[]
 export const readCodexLimits = async (bin: string, signIn: Record<string, string> = {}): Promise<RateLimitInfo | null> =>
   parseCodexRateLimits((await askCodex(bin, signIn, [LIMITS]))[0]);
 
+// A flag that the installed version does not know ends the run at once: --no-subagents came with 0.179.0, --web-search and
+// --effort with 0.180.0. The setting behind it does the same in all of them, but the newer ones advise against it, as if
+// it were to go. So each version gets what its own help lists.
+const helps = new Map<string, Promise<string>>();
+function takenBy(bin: string, signIn: Record<string, string>): Promise<string> {
+  const asked = helps.get(bin) ?? runCli(bin, ['exec', '--help'], signIn).then(({ ok, out }) => (ok || helps.delete(bin), out));
+  helps.set(bin, asked);
+  return asked;
+}
+const listed = (help: string, flag: string) => new RegExp(`^\\s+(-\\w, )?${flag}\\b`, 'm').test(help);
+
 // For a project without limits: no sandbox, on any system.
 const UNLIMITED = ['--sandbox', 'danger-full-access'];
 
@@ -147,19 +158,21 @@ export class CodexRuntime implements Runtime {
   // Isolated: none of the user's own config, MCP servers or connected apps (login still comes from CODEX_HOME), no
   // nested subagents; the final message can be held to a JSON schema. Only an agent of the team, which has a token,
   // gets a saved session and the coordinator's tools.
-  private args(req: Pick<RunRequest, 'cwd' | 'model' | 'effort'> & Partial<RunRequest>, permissions: string[]): string[] {
+  private args(req: Pick<RunRequest, 'cwd' | 'model' | 'effort'> & Partial<RunRequest>, permissions: string[], help: string): string[] {
     const { model, effort, sessionId } = req;
     const free = permissions === UNLIMITED;
     const online = free || req.kind === 'search';
     const args = ['exec'];
+    const say = (flag: string, value: string, setting: string) => args.push(...(listed(help, flag) ? [flag, value] : ['-c', `${setting}=${JSON.stringify(value)}`]));
     if (req.images?.length) args.push('-i', ...req.images); // takes all that follows up to the next flag, so never last
     args.push('--json');
     if (!req.token) args.push('--ephemeral');
     args.push('--ignore-user-config');
-    if (!sessionId) args.push('--no-subagents'); // a session keeps it, and codex refuses to be told again
+    if (!listed(help, '--no-subagents')) args.push('-c', 'agents.enabled=false');
+    else if (!sessionId) args.push('--no-subagents'); // a session keeps it, and codex refuses to be told again
     args.push('--skip-git-repo-check', '-C', req.cwd);
     for (const f of ['apps', 'browser_use', 'computer_use']) args.push('--disable', f);
-    args.push('--web-search', online ? 'live' : 'disabled'); // done by the vendor: the commands of a run stay without a network
+    say('--web-search', online ? 'live' : 'disabled', 'web_search'); // done by the vendor: the commands of a run stay without a network
     if (online && !free) args.push('--disable', 'shell_tool'); // whoever reads web pages runs nothing
     if (req.skillsOff?.length && req.kind !== 'image') args.push('-c', `skills.config=[${req.skillsOff.map((s) => `{name=${JSON.stringify(s)},enabled=false}`).join(',')}]`); // how to draw is in one of them
     args.push('-c', 'project_doc_fallback_filenames=["CLAUDE.md"]'); // the project's rules, which Claude Code loads by itself
@@ -173,7 +186,7 @@ export class CodexRuntime implements Runtime {
     if (without.length) args.push('-c', `shell_environment_policy.filters={${without.map((k) => `"${k}"="exclude"`).join(',')}}`);
     if (req.token && req.autocompactTokens) args.push('-c', `model_auto_compact_token_limit=${req.autocompactTokens}`);
     if (model) args.push('-m', model);
-    if (effort) args.push('--effort', effort);
+    if (effort) say('--effort', effort, 'model_reasoning_effort');
     if (req.outputSchemaPath) args.push('--output-schema', req.outputSchemaPath);
     if (sessionId) args.push('resume', sessionId); // takes the flags before it, too
     args.push('-'); // prompt from stdin
@@ -203,8 +216,9 @@ export class CodexRuntime implements Runtime {
     const commits = write && COMMITS && history ? commitPaths(history) : { write: [], keep: [] };
     if (temp) commits.write.push(temp);
     const permissions = free ? UNLIMITED : this.permissions(fence, write, req.deniedPaths ?? DENIED, readable, commits);
+    const args = this.args(req, permissions, await takenBy(this.bin, this.signIn));
     const log = createWriteStream(req.logPath, { flags: 'a' });
-    const child = start(this.bin, this.args(req, permissions), {
+    const child = start(this.bin, args, {
       cwd: req.cwd,
       // git gives up on a config it may not read
       env: { ...agentEnv({ ...req.env, ...this.signIn, ...(req.token && { [TOKEN_VAR]: req.token }), ...this.env(fence, temp) }), ...(!free && { GIT_CONFIG_GLOBAL: '/dev/null' }) },
@@ -363,8 +377,9 @@ export class CodexRuntime implements Runtime {
     const fence = await this.fence();
     // with nothing to hold it, it gets nothing that could do anything
     const permissions = onWindows && !fence ? ['--disable', 'shell_tool', ...UNLIMITED] : this.permissions(fence, false, DENIED, []);
+    const args = this.args({ cwd: tmpdir(), model, effort: null }, permissions, await takenBy(this.bin, this.signIn));
     return new Promise((resolve) => {
-      const child = start(this.bin, this.args({ cwd: tmpdir(), model, effort: null }, permissions), { env: agentEnv({ ...this.signIn, ...this.env(fence) }), stdio: ['pipe', 'pipe', 'pipe'] });
+      const child = start(this.bin, args, { env: agentEnv({ ...this.signIn, ...this.env(fence) }), stdio: ['pipe', 'pipe', 'pipe'] });
       child.stdin!.end('Reply with the single word ok.');
       let message = '';
       let error = '';
