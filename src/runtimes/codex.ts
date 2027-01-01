@@ -207,7 +207,7 @@ export class CodexRuntime implements Runtime {
     const inside = req.access === 'project' && req.kind !== 'search';
     const free = req.access === 'full' || (inside && !COMMITS);
     const fence = free ? null : await this.fence();
-    if (onWindows && !free && !fence) return { sessionId: req.sessionId, resultText: null, isError: true, error: NO_FENCE };
+    if (onWindows && !free && !fence) return { sessionId: req.sessionId, resultText: null, isError: true, unstarted: true, error: NO_FENCE };
     const temp = fence === 'elevated' ? ownTemp() : undefined;
     if (temp) for (const d of [req.cwd, temp]) showParents(d);
     const write = req.permissionMode === 'acceptEdits';
@@ -241,6 +241,7 @@ export class CodexRuntime implements Runtime {
     const out: RunOutcome = { sessionId: req.sessionId, resultText: null, isError: false };
     let stderr = '';
     let completed = false;
+    let begun = false; // it has said something
     child.stderr!.on('data', (d) => {
       stderr += d;
       log.write(JSON.stringify({ type: 'stderr', text: String(d) }) + '\n');
@@ -253,6 +254,7 @@ export class CodexRuntime implements Runtime {
       } catch {
         return;
       }
+      begun = true;
       const r = readCodexEvent(ev);
       if (r.threadId) out.sessionId = r.threadId;
       if (r.message) out.resultText = r.message;
@@ -279,12 +281,16 @@ export class CodexRuntime implements Runtime {
         if (temp) try { clear(temp); } catch { /* still held by something: it stays among the temporary files */ }
         resolve(o);
       };
-      child.on('error', (e) => finish({ ...out, isError: true, error: `cannot start ${this.bin}: ${e.message}` }));
+      child.on('error', (e) => finish({ ...out, isError: true, unstarted: true, error: `cannot start ${this.bin}: ${e.message}` }));
       child.on('close', (code) => {
         if (req.signal.aborted) Object.assign(out, { isError: true, error: 'killed (timeout or pause)' });
         else if (code !== 0 && !out.isError) Object.assign(out, { isError: true, error: `exit ${code}: ${stderr.slice(-1500)}` });
         if (out.isError && req.sessionId && /no rollout found/i.test(stderr)) out.sessionLost = true;
         else if (out.isError) out.limited = LIMIT_TEXT.test(`${out.error ?? ''}\n${stderr}`);
+        if (out.isError && !begun && !out.limited && !out.sessionLost && !req.signal.aborted) {
+          out.unstarted = true;
+          helps.delete(this.bin); // it may be another version by now
+        }
         finish(out);
       });
     });
@@ -304,17 +310,19 @@ export class CodexRuntime implements Runtime {
 
   // What the run used, from codex's own record of the session: the events count from the start of the session, and
   // say nothing of the size of the context. Without a record a resumed run has no numbers, rather than wrong ones.
-  private usage(session: string, resumed: boolean): Pick<RunOutcome, 'inputTokens' | 'outputTokens' | 'contextTokens'> {
+  private usage(session: string, resumed: boolean): Pick<RunOutcome, 'inputTokens' | 'outputTokens' | 'contextTokens' | 'contextWindow'> {
     const none = resumed ? { inputTokens: undefined, outputTokens: undefined } : {};
     try {
       const dir = this.home('sessions');
       const file = readdirSync(dir, { recursive: true, encoding: 'utf8' }).find((f) => f.endsWith(`-${session}.jsonl`));
-      const lines = file ? readFileSync(join(dir, file), 'utf8').split('\n').filter((l) => l.includes('"token_usage_record"')) : [];
+      const record = file ? readFileSync(join(dir, file), 'utf8') : '';
+      const room = Number(record.match(/.*"model_context_window":(\d+)/s)?.[1]) || undefined; // the last one
+      const lines = record.split('\n').filter((l) => l.includes('"token_usage_record"'));
       const calls = lines.map((l) => JSON.parse(l)).filter((r) => r.type === 'token_usage_record').map((r) => r.payload);
       const turn = calls.at(-1)?.turn_token_usage;
       if (!turn) return none;
       const sizes = calls.filter((c) => c.turn_id === calls.at(-1).turn_id).map((c) => c.usage.total_tokens);
-      return { inputTokens: turn.input_tokens, outputTokens: turn.output_tokens, contextTokens: Math.max(...sizes) };
+      return { inputTokens: turn.input_tokens, outputTokens: turn.output_tokens, contextTokens: Math.max(...sizes), ...(room && { contextWindow: room }) };
     } catch {
       return none; // no record, or one of another shape
     }

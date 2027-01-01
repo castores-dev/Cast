@@ -12,7 +12,7 @@ export const TALK = 'talk'; // the reason to wake for a message; what was said f
 export type Said = { missed: boolean; id: number; who: 'ceo' | 'agent' | 'system'; text: string; task: { id: number; title: string } | null; payload: Happened | null; at: Date; files: { name: string; mime: string; path: string }[] };
 // What the conversation tells by itself, as one line.
 export type Happened =
-  | { what: 'handover'; from: string; to: string; why: 'limit' | 'off' | 'signed-out' | 'choice' } // the main agent goes on with another subscription
+  | { what: 'handover'; from: string; to: string; why: 'limit' | 'off' | 'signed-out' | 'broken' | 'choice' } // the main agent goes on with another subscription
   | { what: 'nobody'; kind: string } // no subscription can do this kind of work
   | { what: 'stopped' }; // the CEO stopped the main agent's turn
 

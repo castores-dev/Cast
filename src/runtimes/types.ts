@@ -51,6 +51,7 @@ export type RunOutcome = {
   resultText: string | null; // the final message
   isError: boolean;
   error?: string;
+  unstarted?: boolean; // it ended before it had begun: the tool itself does not run like this
   sessionLost?: boolean; // the session to resume no longer exists; start fresh next time
   hitTurnLimit?: boolean; // stopped at max turns with work left; continue right away
   limited?: boolean; // refused because the subscription limit is reached
@@ -58,6 +59,7 @@ export type RunOutcome = {
   inputTokens?: number;
   outputTokens?: number;
   contextTokens?: number; // the largest context one model call of this run saw
+  contextWindow?: number; // how much fits into one, when the runtime says so
   costUsd?: number;
   model?: string; // that it ran on, when the runtime says so
   signedOut?: boolean; // refused because nobody is signed in

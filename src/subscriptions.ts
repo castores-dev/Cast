@@ -143,6 +143,21 @@ export const canLead = (id: string): boolean => specOf(vendorOf(id)).standing ||
 // undefined: it has not said
 export const canSee = (id: string): boolean | undefined => said.get(id)?.sees;
 
+// A tool that ends before it has begun, as another version or a broken installation does, will do so with the next task,
+// too. So it is left alone for a while, and then tried again.
+const REST_MINUTES = [10, 20, 30];
+const broken = new Map<string, { times: number; until: number; error: string }>();
+export function noteStart(id: string, failed: string | null): void {
+  if (failed === null) return void broken.delete(id);
+  const times = (broken.get(id)?.times ?? 0) + 1;
+  broken.set(id, { times, until: Date.now() + REST_MINUTES[Math.min(times, REST_MINUTES.length) - 1] * 60_000, error: failed });
+}
+// What it said when it did not start, as long as it is left alone for that; null: nothing is wrong
+export const brokenWhy = (id: string): string | null => {
+  const b = broken.get(id);
+  return b && b.until > Date.now() ? b.error : null;
+};
+
 // The models that each account was offered when it was last asked (scheduler.ts); before that, nothing.
 const offered = new Map<string, Model[]>();
 export const noteModels = (id: string, list: Model[]): void => void offered.set(id, list);

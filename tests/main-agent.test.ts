@@ -407,6 +407,18 @@ test('at the limit the next subscription goes on with the conversation and the w
   assert.deepEqual((await told()).at(-1), { what: 'handover', from: 'codex', to: 'claude', why: 'choice' });
 });
 
+test('when its tool does not start, the next subscription answers at once', async () => {
+  try {
+    fake.script('director', async () => ({ isError: true, unstarted: true, error: 'exit 2: unexpected argument' }), async (t) => void (await answer(t, '在。')));
+    await tell('在吗');
+    await waitFor(async () => (await spoken()).length === 2, 'the answer');
+    assert.deepEqual(turns().map((r) => r.on), ['claude', 'codex']);
+    assert.deepEqual(await told(), [{ what: 'handover', from: 'claude', to: 'codex', why: 'broken' }]);
+  } finally {
+    subs.noteStart('claude', null);
+  }
+});
+
 test('the one the CEO has chosen comes first; without one that can, it waits', async () => {
   await api('/projects/solo/agents/director/settings', { runtime: 'codex' });
   assert.match(readFileSync(file, 'utf8'), /runtime: codex/);

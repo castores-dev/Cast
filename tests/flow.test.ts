@@ -961,14 +961,18 @@ test('a session that grows too big gets one last turn for its handoff, then star
   fake.script(
     'web',
     async (_t, req) => void record(req), // settles role and session
-    async (_t, req) => (record(req), { contextTokens: 70_000 }), // past 75% of 80k
+    async (_t, req) => (record(req), { contextTokens: 90_000, contextWindow: 1_000_000 }), // room for more
+    async (_t, req) => (record(req), { contextTokens: 130_000, contextWindow: 1_000_000 }), // past 75% of 160k
     async (_t, req) => void record(req), // the session's last turn
-    async (_t, req) => void record(req), // a new session
+    async (_t, req) => (record(req), { contextTokens: 90_000, contextWindow: 1_000_000 }), // a new session
+    async (t, req) => void (record(req), await t.call('note_append', { kind: 'handoff', text: '导出做到一半' })), // it has rested: a turn for the note
+    async (_t, req) => void record(req), // and a new one
   );
   const s = new Scheduler(db, () => fake, { mcpUrl: `${base}/mcp`, tickMs: 100 });
   s.start();
   try {
-    for (let i = 1; i <= 4; i++) {
+    for (let i = 1; i <= 7; i++) {
+      if (i === 6) await db.query(`UPDATE runs SET finished_at = finished_at - interval '1 hour' WHERE agent_id = $1`, [web.id]);
       await store.requestWake(db, web.id, `第 ${i} 轮`);
       await waitFor(async () => seen.length === i, `run ${i}`);
       await waitFor(async () => (await store.getAgent(db, web.id))!.status === 'idle', `idle after ${i}`);
@@ -977,11 +981,16 @@ test('a session that grows too big gets one last turn for its handoff, then star
     await s.stop();
   }
   assert.ok(seen[1].sessionId, 'second run resumes');
-  assert.match(seen[2].prompt, /最后一轮/);
-  assert.ok(seen[2].sessionId, 'the last turn still resumes');
-  assert.equal(seen[3].sessionId, null, 'then a new session');
-  assert.match(seen[3].prompt, /上个会话的上下文太大/);
-  assert.match(seen[3].prompt, /导出 xlsx/, 'open tasks travel into the new session');
+  assert.ok(seen[2].sessionId, 'in use it goes on past the threshold');
+  assert.doesNotMatch(seen[2].prompt, /最后一轮/);
+  assert.match(seen[3].prompt, /最后一轮/);
+  assert.ok(seen[3].sessionId, 'the last turn still resumes');
+  assert.equal(seen[4].sessionId, null, 'then a new session');
+  assert.match(seen[4].prompt, /上个会话的上下文太大/);
+  assert.match(seen[4].prompt, /导出 xlsx/, 'open tasks travel into the new session');
+  assert.ok(seen[5].sessionId, 'a rested one that left no note gets a turn for it');
+  assert.match(seen[5].prompt, /最后一轮/);
+  assert.equal(seen[6].sessionId, null, 'and then starts over');
 });
 
 test('a switched-off runtime is not used: no codex workers', async () => {
@@ -1021,7 +1030,7 @@ test('settings page: a subscription that is switched off starts nothing, not eve
   await db.query(`UPDATE agents SET wake_requested_at = NULL, wake_reasons = '{}' WHERE project_id = 'demo'`);
   await post('/projects/demo/subscriptions/claude', { use: 'off', five_hour: 0.8 });
   assert.deepEqual(await of('claude'), {
-    ...{ id: 'claude', vendor: 'claude', name: 'Claude Code', named: false, extra: false, login: 'claude auth login', can: { code: true, review: true, research: true }, models: [], leads: true },
+    ...{ id: 'claude', vendor: 'claude', name: 'Claude Code', named: false, broken: null, extra: false, login: 'claude auth login', can: { code: true, review: true, research: true }, models: [], leads: true },
     ...{ use: 'off', agents: ['看板主任', '档案员'], pauseAt: { five_hour: 0.8, seven_day: 0.95 } },
   });
   await post('/projects/demo/subscriptions/codex', { use: 'off' });

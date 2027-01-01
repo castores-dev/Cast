@@ -40,7 +40,7 @@ import { underReview } from './reviews.ts';
 import { usualFor, usualReview } from './routing.ts';
 import { addRuntime, runtimes } from './runtimes/catalog.ts';
 import { which } from './runtimes/program.ts';
-import { abilitiesOf, addSubscription, canLead, listSubscriptions, loginCommand, modelsOf, nameOf, orderSubscriptions, removeSubscription, renameSubscription } from './subscriptions.ts';
+import { abilitiesOf, addSubscription, brokenWhy, canLead, listSubscriptions, loginCommand, modelsOf, nameOf, orderSubscriptions, removeSubscription, renameSubscription } from './subscriptions.ts';
 import type { Scheduler } from './scheduler.ts';
 import {
   activeProjects,
@@ -95,7 +95,7 @@ const ONLY_THERE = '只有用户能在看板上做这件事';
 const subscriptionsFor = (org: Org) =>
   listSubscriptions().map(({ id, vendor, name, named, home }) => {
     const limits = pauseLimits(org, id);
-    return { id, vendor, name, named, extra: home !== null, login: loginCommand(id), can: abilitiesOf(id, KINDS, org.permissions.access), models: modelsOf(id), leads: canLead(id), use: runtimeUse(org, id), agents: agentsOn(org, id), pauseAt: { five_hour: limits.pause_at_utilization, seven_day: limits.pause_at_weekly_utilization } };
+    return { id, vendor, name, named, broken: brokenWhy(id), extra: home !== null, login: loginCommand(id), can: abilitiesOf(id, KINDS, org.permissions.access), models: modelsOf(id), leads: canLead(id), use: runtimeUse(org, id), agents: agentsOn(org, id), pauseAt: { five_hour: limits.pause_at_utilization, seven_day: limits.pause_at_weekly_utilization } };
   });
 
 // The agents' tools (stateless: one server per request, identity from the bearer token).

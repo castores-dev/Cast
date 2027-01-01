@@ -7,7 +7,7 @@ import { currentOrg, accountFor, loadOrg, mayStart, paths } from './project.ts';
 import { getQuota } from './quota.ts';
 import { reviewSettings, route, whyNot, type Route } from './routing.ts';
 import { appendDecisionContext, closeDecision, getDecision, getDirector, sendMessage, type Agent, type Decision } from './store.ts';
-import { isSignedIn, nameOf, sameMaker } from './subscriptions.ts';
+import { brokenWhy, isSignedIn, nameOf, sameMaker } from './subscriptions.ts';
 import { keepForLater } from './talk.ts';
 import { createWorker, MAX_CONTEXT_CHARS, renderWorkerPrompt, type Finding, type Worker, type WorkerResult, type WorkerSpec } from './workers.ts';
 
@@ -64,7 +64,7 @@ export async function reviewRelease(db: Db, agent: Agent, decisionId: number, sh
 
   // the subscription named in the org file if it can, else the first one that is with another vendor
   const named = org.review.runtime ? accountFor(org, org.review.runtime, 'review') : null;
-  const way: Route = named && isSignedIn(named, org.permissions.access) !== false && mayStart(org, named, await getQuota(db, named), 'review')
+  const way: Route = named && isSignedIn(named, org.permissions.access) !== false && !brokenWhy(named) && mayStart(org, named, await getQuota(db, named), 'review')
     ? { kind: 'review', runtime: named, skipped: [], asked: true }
     : await route(db, org, 'review', { author: agent.runtime, onlyOthers: true });
   const { runtime } = way;

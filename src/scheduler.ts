@@ -29,7 +29,7 @@ import { KIND, reviewSettings, route, runSettings, whyNot, type Why } from './ro
 import { TOOL_CALL_MS } from './runtimes/env.ts';
 import { specOf } from './runtimes/catalog.ts';
 import type { Account, Ask, RunOutcome, RunRequest, Runtime } from './runtimes/types.ts';
-import { learn, listSubscriptions, nameOf, noteAccount, noteModels, noteSignedOut, vendorOf } from './subscriptions.ts';
+import { learn, listSubscriptions, nameOf, noteAccount, noteModels, noteSignedOut, noteStart, vendorOf } from './subscriptions.ts';
 import { giveBack, inWords, recentTalk, say, settleTalk, TALK, takeTalk } from './talk.ts';
 import { nameless, nameShortly } from './short-names.ts';
 import { askAboutSkills } from './skill-care.ts';
@@ -69,6 +69,7 @@ import {
   setRotation,
   latestHandoff,
   leftNoHandoff,
+  lastContext,
   lastRunEnd,
   setAgentRevisions,
   setAgentRuntime,
@@ -185,14 +186,22 @@ const ALERT_EVERY_HOURS = 6;
 const TALK_TO_GO_ON = 20; // so much of the conversation a new session of the main agent gets to read
 
 // Runtime, model and effort for an agent: the org file wins over the DB so edits apply on the next run.
-// After a run: keep the session, give it one last turn (to write a full handoff), or start over.
-export function nextRotation(agent: Agent, resumed: boolean, contextTokens: number | undefined, org: Org): 'last' | 'now' | null {
+// After a run: keep the session, give it one last turn (to write a full handoff), or start over. That is for one that is
+// in use: as long as the tool has room for it, it may grow to twice the size at which one that has rested starts over.
+export function nextRotation(agent: Agent, resumed: boolean, run: Pick<RunOutcome, 'contextTokens' | 'contextWindow'>, org: Org): 'last' | 'now' | null {
   const limit = org.limits.rotate_context_tokens;
+  const most = run.contextWindow ? Math.max(limit, Math.min(limit * 2, run.contextWindow * 0.7)) : limit;
   if (resumed && agent.rotation === 'last') return 'now';
-  if (!contextTokens) return null;
-  if (contextTokens >= limit) return 'now';
-  if (contextTokens >= limit * 0.75) return 'last';
+  if (!run.contextTokens) return null;
+  if (run.contextTokens >= most) return 'now';
+  if (run.contextTokens >= most * 0.75) return 'last';
   return null;
+}
+// Before a run: a big session that has rested so long that its context is no longer in the cache costs as much as a new
+// one, with every step. Where its last run left no note of where things stand, it gets that one turn for it.
+export function restedRotation(contextTokens: number | null, noted: boolean, org: Org): 'last' | 'now' | null {
+  if (!contextTokens || contextTokens < org.limits.rotate_context_tokens) return null;
+  return noted ? 'now' : 'last';
 }
 
 export function runSettingsOf(agent: Agent, org: Org): { model: string | null; effort: string | null } {
@@ -610,9 +619,11 @@ export class Scheduler {
   }
 
   // Whoever is stopped while the run is being prepared does not start at all.
-  private runOn(runtime: string, req: RunRequest): Promise<RunOutcome> {
-    if (req.signal.aborted) return Promise.resolve({ sessionId: req.sessionId, resultText: null, isError: true, error: 'stopped before it began' });
-    return this.runtimes(runtime).run(req);
+  private async runOn(runtime: string, req: RunRequest): Promise<RunOutcome> {
+    if (req.signal.aborted) return { sessionId: req.sessionId, resultText: null, isError: true, error: 'stopped before it began' };
+    const outcome = await this.runtimes(runtime).run(req);
+    if (!req.signal.aborted) noteStart(runtime, outcome.unstarted ? (outcome.error ?? 'error') : null);
+    return outcome;
   }
 
   private async runAgent(agent: Agent, reasons: string[], org: Org, abort: AbortController, leaving?: string): Promise<void> {
@@ -646,6 +657,10 @@ export class Scheduler {
     const roleHash = createHash('sha1').update(role).digest('hex').slice(0, 12);
     const roleChanged = Boolean(agent.session_id) && agent.role_hash !== null && agent.role_hash !== roleHash;
     // L0: a session that grew past the threshold starts over from its handoff note.
+    const lastEnd = await lastRunEnd(this.db, agent.id);
+    const warm = lastEnd !== null && Date.now() - lastEnd.getTime() < CACHE_MINUTES * 60_000;
+    if (agent.session_id && !agent.rotation && !warm)
+      agent = { ...agent, rotation: restedRotation(await lastContext(this.db, agent.id), !(await leftNoHandoff(this.db, agent.id)), org) };
     const rotating = agent.rotation === 'now' && Boolean(agent.session_id);
     const sessionId = roleChanged || rotating || agent.role_hash === null ? null : agent.session_id;
     if (roleChanged) reasons = [...reasons, '你的角色说明更新了，这是新会话：按新的说明工作'];
@@ -658,8 +673,7 @@ export class Scheduler {
     if (leaving) reasons = [...reasons, `这是你在 ${nameOf(agent.runtime)} 上的最后一轮，之后由 ${nameOf(leaving)} 接着做：做完眼前这一步，写一条完整的 handoff（在做的事、已定的决定及原因、下一步、注意事项）`];
     if (rotating) await logEvent(this.db, agent.project_id, agent.id, 'session.rotated', {});
     const [seen, seenRecent] = sessionId ? (agent.memory_rev ?? '').split('.') : [];
-    const lastEnd = await lastRunEnd(this.db, agent.id);
-    const cached = agent.role_hash === roleHash && lastEnd !== null && Date.now() - lastEnd.getTime() < CACHE_MINUTES * 60_000;
+    const cached = agent.role_hash === roleHash && warm;
     const m = published && (await sessionMemory(agent, published, { resumed: Boolean(sessionId), seen: seen || null, base: cached ? agent.memory_base : null }));
     writeFileSync(roleFile, renderSystem(role, m?.system || null));
     if (m) {
@@ -746,7 +760,7 @@ export class Scheduler {
         await say(this.db, agent.project_id, { who: 'system', payload: { what: 'stopped' }, runId });
         await noteReason(this.db, agent.id, 'CEO 停下了你的上一轮：以他接下来说的为准，没做完的先不要接着做');
       }
-      if (!outcome.isError) await setRotation(this.db, agent.id, leaving ? 'now' : nextRotation(agent, Boolean(sessionId), outcome.contextTokens, org));
+      if (!outcome.isError) await setRotation(this.db, agent.id, leaving ? 'now' : nextRotation(agent, Boolean(sessionId), outcome, org));
       // A session that failed on its first turn holds nothing worth resuming.
       await releaseAgent(this.db, agent.id, outcome.isError && !sessionId ? null : outcome.sessionId);
       if (!outcome.isError) await setAgentRevisions(this.db, agent.id, roleHash, view ? `${published.rev}.${view.recentRev}` : null, kit?.rev ?? null);
@@ -763,7 +777,10 @@ export class Scheduler {
         await requestWake(this.db, agent.id, '上一轮用完了轮数上限，工作还没做完：接着做');
       } else if (outcome.isError && (timedOut || !abort.signal.aborted)) {
         const note = `上一轮超过 ${limit} 分钟的时限被中止（电脑睡眠的时间也算）：先看看做到哪了，再接着做`;
-        await this.retryLater(agent, timedOut ? [...reasons.filter((r) => r !== note), note] : reasons);
+        // another subscription can take over from a tool that does not start: no reason to wait
+        const others = isMain && outcome.unstarted ? mainNow(org, new Map((await listQuota(this.db)).map((q) => [q.runtime, q]))) : null;
+        if (others && others !== agent.runtime) await requeueAfterError(this.db, agent.id, reasons, 0);
+        else await this.retryLater(agent, timedOut ? [...reasons.filter((r) => r !== note), note] : reasons);
         await this.alertIfStuck(agent, outcome.error);
       }
       if (owes) await requestWake(this.db, agent.id, TALK);
@@ -835,7 +852,7 @@ export class Scheduler {
   // Gives a queued worker to the next subscription that can do it. False: there is none that could start now.
   // With `why` the one it has been given to has turned out not to be able to.
   private async moveOn(w: Worker, org: Org, lead: Agent | null, why?: Why): Promise<boolean> {
-    if (!w.spec.route || w.spec.route.asked && w.purpose === 'task') return false; // the CEO wanted this one
+    if (!w.spec.route || (w.spec.route.asked && w.purpose === 'task' && why !== 'broken')) return false; // the CEO wanted this one
     const kind = kindOf(w);
     const tried = [...(w.spec.tried ?? []), ...(why ? [{ id: w.runtime, why }] : [])];
     const way = await route(this.db, org, kind, { author: w.spec.author, onlyOthers: w.purpose === 'review', not: tried, sees: Boolean(w.spec.pictures?.length) });
@@ -959,13 +976,14 @@ export class Scheduler {
       const nothing = kind === 'image' ? !outcome.pictures?.length : outcome.cannot;
       const none = !outcome.isError && ((['image', 'search'].includes(kind) && !outcome.pictures?.length && outcome.resultText?.includes(NO_TOOL)) || (nothing && w.spec.route?.trial));
       const signedOut = outcome.signedOut || (outcome.isError && !abort.signal.aborted && (await this.isSignedOut(w.runtime)));
-      if (signedOut || none) {
+      if (signedOut || outcome.unstarted || none) {
         if (signedOut) noteSignedOut(w.runtime);
-        else learn(w.runtime, kind, false);
-        const why = signedOut ? 'signed-out' : 'cannot';
+        else if (none) learn(w.runtime, kind, false);
+        const why = signedOut ? 'signed-out' : outcome.unstarted ? 'broken' : 'cannot';
         if (await this.moveOn(w, org, lead, why)) return void (await updateWorker(this.db, w.id, costs));
         const tried = [...(w.spec.tried ?? []), { id: w.runtime, why } as const];
-        const error = wordsFor(org.language)(`no subscription could do this: ${whyNot(tried, 'en')}`, `没有订阅能做「${KIND[kind]}」：${whyNot(tried)}`);
+        const said = why === 'broken' && outcome.error ? ` (${outcome.error.slice(0, 400)})` : '';
+        const error = wordsFor(org.language)(`no subscription could do this: ${whyNot(tried, 'en')}${said}`, `没有订阅能做「${KIND[kind]}」：${whyNot(tried)}${said}`);
         await updateWorker(this.db, w.id, { status: 'failed', error, finished_at: new Date(), ...costs });
         await this.workerFinished(w, null, error);
         return;

@@ -182,6 +182,36 @@ test('a tool that turns out not to have it, or not to be signed in, is passed ov
   await post(`/subscriptions/${third}/remove`, {});
 });
 
+test('a tool that does not start is left alone for a while: the work goes to another, even if it was asked for', async () => {
+  const fails = async () => ({ isError: true, unstarted: true, error: "exit 2: error: unexpected argument '--web-search' found" });
+  await post('/subscriptions/order', { ids: ['codex', 'claude'] }); // the lead itself is on claude, and starts
+  try {
+    fake.script('worker', fails, async () => ({ resultText: json({}) }), async () => ({ resultText: json({}) }));
+    const moved = await ended((await spawn({ kind: 'research' })).id);
+    assert.deepEqual([ran.map((r) => r.on), moved.status, moved.runtime, moved.spec.route?.skipped], [['codex', 'claude'], 'done', 'claude', [{ id: 'codex', why: 'broken' }]]);
+    assert.match((await state()).subscriptions[0].broken, /unexpected argument/);
+
+    ran = [];
+    const next = await ended((await spawn({ kind: 'research' })).id);
+    assert.deepEqual([ran.map((r) => r.on), next.spec.route?.skipped], [['claude'], [{ id: 'codex', why: 'broken' }]], 'it is not tried with every task');
+    assert.match((await spawn({ kind: 'research', runtime: 'codex' })).said, /Codex CLI 现在无法启动：exit 2[\s\S]*去掉 runtime/i);
+
+    subs.noteStart('codex', null); // it is tried again after a while
+    ran = [];
+    fake.script('worker', fails, async () => ({ resultText: json({}) }));
+    const asked = await ended((await spawn({ kind: 'research', runtime: 'codex' })).id);
+    assert.deepEqual([ran.map((r) => r.on), asked.status], [['codex', 'claude'], 'done']);
+
+    // with nobody left, what it said goes to whoever handed out the work
+    subs.noteStart('codex', null);
+    fake.script('worker', fails, fails);
+    const lost = await ended((await spawn({ kind: 'research' })).id);
+    assert.match(lost.error!, /没有订阅能做「调研」：Codex CLI 无法启动，Claude Code 无法启动.*\(exit 2: .*--web-search/);
+  } finally {
+    for (const id of ['codex', 'claude']) subs.noteStart(id, null);
+  }
+});
+
 test('switched off or at its limit while the work is still queued: it goes to another; one the CEO named waits', async () => {
   // the lead may run no worker for now, so both stay in the queue
   const file = join(process.env.PROJECTS_DIR!, 'demo.yaml');

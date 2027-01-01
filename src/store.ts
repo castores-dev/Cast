@@ -681,7 +681,7 @@ export async function latestHandoff(db: Db, agentId: number): Promise<string | n
 export async function leftNoHandoff(db: Db, agentId: number): Promise<boolean> {
   const { rows } = await db.query(
     `SELECT NOT EXISTS (SELECT 1 FROM notebook_entries n WHERE n.agent_id = $1 AND n.kind = 'handoff' AND n.created_at >= r.started_at) AS none
-     FROM runs r WHERE r.agent_id = $1 ORDER BY r.id DESC LIMIT 1`,
+     FROM runs r WHERE r.agent_id = $1 AND r.finished_at IS NOT NULL ORDER BY r.id DESC LIMIT 1`,
     [agentId],
   );
   return Boolean(rows[0]?.none);
@@ -755,6 +755,12 @@ export async function setMemoryBase(db: Db, agentId: number, commit: string | nu
 
 export async function lastRunEnd(db: Db, agentId: number): Promise<Date | null> {
   return (await db.query('SELECT max(finished_at) AS at FROM runs WHERE agent_id = $1', [agentId])).rows[0].at;
+}
+
+// How big the context of the agent's session was when it last said so.
+export async function lastContext(db: Db, agentId: number): Promise<number | null> {
+  const { rows } = await db.query('SELECT context_tokens FROM runs WHERE agent_id = $1 AND context_tokens IS NOT NULL ORDER BY id DESC LIMIT 1', [agentId]);
+  return rows[0] ? Number(rows[0].context_tokens) : null;
 }
 
 // Did the archivist complete a run that began after `since`?

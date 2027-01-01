@@ -109,7 +109,7 @@ const youHtml = (bubble, over = '', under = '') => `${over ? `<p class="over">${
 const bubble = (x) => `<div class="you">${typedHtml(x.text)}${filesHtml(x.files)}</div>`;
 
 // what the conversation tells by itself, in one line
-const LEFT = { limit: () => t('{name} 已到上限'), off: () => t('{name} 已停用'), 'signed-out': () => t('{name} 未登录') };
+const LEFT = { limit: () => t('{name} 已到上限'), off: () => t('{name} 已停用'), 'signed-out': () => t('{name} 未登录'), broken: () => t('{name} 无法启动') };
 const HAPPENED = {
   handover: (h) => esc([t('主 agent 改用 {name}', { name: subName(h.to) }), LEFT[h.why]?.().replace('{name}', subName(h.from))].filter(Boolean).join(' · ')),
   nobody: (h) => `${esc(t('没有可用于“{kind}”的订阅', { kind: KINDS[h.kind]?.() ?? h.kind }))}<button type="button" class="to" data-subs>${t('管理订阅')}</button>`,

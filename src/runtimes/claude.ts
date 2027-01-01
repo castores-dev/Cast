@@ -111,6 +111,7 @@ export class ClaudeCodeRuntime implements Runtime {
 
     const out: RunOutcome = { sessionId: req.sessionId, resultText: null, isError: false };
     let stderr = '';
+    let begun = false; // it has said something
     let rateLimit: RateLimitInfo | null = null;
     child.stderr!.on('data', (d) => {
       stderr += d;
@@ -127,6 +128,7 @@ export class ClaudeCodeRuntime implements Runtime {
         return;
       }
       if (ev.session_id) out.sessionId = ev.session_id;
+      begun = true;
       if (ev.type === 'system' && ev.subtype === 'init' && ev.model) out.model = String(ev.model);
       const callUsage = ev.type === 'assistant' ? ev.message?.usage : null;
       if (callUsage) {
@@ -147,6 +149,8 @@ export class ClaudeCodeRuntime implements Runtime {
         out.inputTokens =
           (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
         out.outputTokens = u.output_tokens;
+        const room = Object.values<any>(ev.modelUsage ?? {}).map((m) => m?.contextWindow).filter((n) => n > 0);
+        if (!there && room.length) out.contextWindow = Math.min(...room); // it does not know the other models
       }
     });
 
@@ -157,7 +161,7 @@ export class ClaudeCodeRuntime implements Runtime {
         settled = true;
         req.signal.removeEventListener('abort', kill);
         log.end();
-        resolve({ ...out, isError: true, error: `cannot start ${this.bin}: ${e.message}` });
+        resolve({ ...out, isError: true, unstarted: true, error: `cannot start ${this.bin}: ${e.message}` });
       });
       child.on('close', (code) => {
         if (settled) return;
@@ -179,6 +183,7 @@ ${stderr}`;
           out.limited = !out.signedOut && (CLAUDE_LIMIT_TEXT.test(text) || rateLimit?.status === 'rejected' || (there !== null && LIMITED_THERE.test(out.error ?? '')));
           const resetAt = claudeLimitResetAt(text) ?? (out.limited ? rateLimit?.resetsAt : undefined);
           if (resetAt) out.quotaResetAt = resetAt;
+          out.unstarted = !begun && !out.limited && !out.signedOut && !out.sessionLost && !req.signal.aborted;
         }
         resolve(out);
       });

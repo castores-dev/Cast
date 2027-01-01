@@ -2,7 +2,7 @@ import { mayStart, runtimeUse, type Org } from './project.ts';
 import type { QuotaRow } from './quota.ts';
 import { runtimes, specOf } from './runtimes/catalog.ts';
 import type { Happened } from './talk.ts';
-import { canLead, hasModel, isSignedIn, listSubscriptions, vendorOf } from './subscriptions.ts';
+import { brokenWhy, canLead, hasModel, isSignedIn, listSubscriptions, vendorOf } from './subscriptions.ts';
 
 // Which subscription the main agent runs on. The CEO may have chosen one; without that it is the one on top of
 // the list. When that one cannot do it now (switched off, signed out, at its limit) the next one takes over, and
@@ -16,9 +16,10 @@ export function mainOrder(org: Org): string[] {
 }
 
 // Why it cannot go on with this one; null: it can.
-export function whyNotOn(org: Org, runtime: string, quota: Map<string, QuotaRow>): 'off' | 'signed-out' | 'limit' | null {
+export function whyNotOn(org: Org, runtime: string, quota: Map<string, QuotaRow>): 'off' | 'signed-out' | 'broken' | 'limit' | null {
   if (runtimeUse(org, runtime) !== 'full' || !canLead(runtime)) return 'off';
   if (isSignedIn(runtime, org.permissions.access) === false) return 'signed-out';
+  if (brokenWhy(runtime)) return 'broken';
   return mayStart(org, runtime, quota.get(runtime)) ? null : 'limit';
 }
 

@@ -4,13 +4,13 @@ import type { Language } from './language.ts';
 import { pauseLimits, runtimeUse, type LeadConfig, type Org } from './project.ts';
 import { canStart, listQuota } from './quota.ts';
 import { specOf } from './runtimes/catalog.ts';
-import { canDo, canSee, hasModel, isSignedIn, listSubscriptions, nameOf, sameMaker, vendorOf } from './subscriptions.ts';
+import { brokenWhy, canDo, canSee, hasModel, isSignedIn, listSubscriptions, nameOf, sameMaker, vendorOf } from './subscriptions.ts';
 
 // Which subscription does a piece of work. Whoever hands it out says what kind of work it is; from there on the
 // user's own order decides: the first subscription from the top that can do this kind, is switched on, signed in
 // and below its limit. Why the ones above it were passed over is kept, to be shown.
 
-export type Why = 'off' | 'reviews-only' | 'signed-out' | 'cannot' | 'limit' | 'same-vendor' | 'unsure';
+export type Why = 'off' | 'reviews-only' | 'signed-out' | 'broken' | 'cannot' | 'limit' | 'same-vendor' | 'unsure';
 export type Skipped = { id: string; why: Why };
 export type Route = {
   kind: Kind;
@@ -38,6 +38,7 @@ export async function route(db: Db, org: Org, kind: Kind, opts: Options = {}): P
     if (use === 'off') return 'off';
     if (use === 'review' && kind !== 'review') return 'reviews-only';
     if (isSignedIn(id, access) === false) return 'signed-out';
+    if (brokenWhy(id)) return 'broken';
     if (canDo(id, kind, access) === false || (opts.sees && canSee(id) === false)) return 'cannot';
     return canStart(quota.get(id), pauseLimits(org, id)) ? null : 'limit';
   };
@@ -61,6 +62,7 @@ const WHY: Record<Why, Record<Language, string>> = {
   off: { en: 'is switched off', zh: '目前停用了' },
   'reviews-only': { en: 'only does reviews', zh: '只留给审查' },
   'signed-out': { en: 'is not signed in', zh: '没有登录' },
+  broken: { en: 'does not start', zh: '无法启动' },
   cannot: { en: 'cannot do this', zh: '做不了这类任务' },
   limit: { en: 'has not enough quota left', zh: '的额度不够了' },
   'same-vendor': { en: 'is with the same vendor as the author', zh: '和作者是同一家' },

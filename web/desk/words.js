@@ -53,7 +53,7 @@ Object.assign(EN, {
   '不支持：{kinds}': 'Not supported: {kinds}', '首次使用时识别：{kinds}': 'Found out on first use: {kinds}',
   '{cli}（未安装）': '{cli} (not installed)', '其他 CLI': 'Another CLI', '启动命令': 'Command', '启动命令，例如：goose acp': 'Command, for example: goose acp',
   // why a one-off agent runs where it does
-  '{name} 仅用于审查': '{name} does reviews only', '{name} 未登录': '{name} is not signed in', '{name} 不支持{kind}': '{name} does not support {kind}', '{name} 已到上限': '{name} has reached its limit', '{name} 是否支持{kind}尚未确认': '{name} may not support {kind}', '{name} 与作者同属一家': '{name} is with the author’s vendor',
+  '{name} 仅用于审查': '{name} does reviews only', '{name} 未登录': '{name} is not signed in', '{name} 无法启动': '{name} does not start', '{name} 不支持{kind}': '{name} does not support {kind}', '{name} 已到上限': '{name} has reached its limit', '{name} 是否支持{kind}尚未确认': '{name} may not support {kind}', '{name} 与作者同属一家': '{name} is with the author’s vendor',
   '另有 {n} 个不可用': '{n} more not available', '指定的订阅': 'subscription asked for', '等待用量重置': 'waits for the reset',
   '添加账号': 'Add an account', '选择 CLI': 'Choose a CLI', '名称，可留空': 'Name, optional', '已添加': 'Added', '拖动排序': 'Drag to reorder', '实验性': 'experimental',
   '停用 {name}？{who}正在使用，停用后暂停运行，重新启用后继续。': 'Turn off {name}? These run on it and pause until it is on again: {who}.', '移除 {name}？登录信息仍保留在本机，但不再使用。': 'Remove {name}? Its sign-in stays on this computer but is no longer used.',

@@ -48,7 +48,7 @@ import {
 } from './workers.ts';
 import { borrowed, ownWork, syncBranch, takeOver, trunkOf } from './org-code.ts';
 import { cardReached, contactsOf, DIRECTOR, isNear, managerOf, reportsOf, titleOf } from './org-tree.ts';
-import { canDo, isSignedIn, listSubscriptions, nameOf, vendorOf } from './subscriptions.ts';
+import { brokenWhy, canDo, isSignedIn, listSubscriptions, nameOf, vendorOf } from './subscriptions.ts';
 import { accountFor, currentOrg, loadOrg, mayStart, paths, runtimeUse, type Org } from './project.ts';
 import { SHORT_HINT, shortName } from './short-names.ts';
 import { answer, inWords, keepForLater, laterIdeas, say, takeTalk } from './talk.ts';
@@ -1183,6 +1183,7 @@ function registerWorkerTools(db: Db, agent: Agent, tool: ToolFn, hands: Hands | 
         const why = { off: 'off', review: 'reviews-only', full: null }[runtimeUse(org, runtime)] ?? (canDo(runtime, kind, org.permissions.access) === false ? 'cannot' : null);
         if (why === 'cannot') return fail(`${args.runtime} 做不了「${KIND[kind]}」。去掉 runtime，由协调器来选`);
         if (why) return fail(`${args.runtime} ${why === 'off' ? '目前停用了' : '只留给部署前的交叉审查'}（CEO 的设置）。去掉 runtime，由协调器来选`);
+        if (brokenWhy(runtime)) return fail(`${nameOf(runtime)} 现在无法启动：${brokenWhy(runtime)!.slice(0, 300)}。去掉 runtime，由协调器来选`);
         way = { kind, runtime, skipped: [], asked: true, ...(canDo(runtime, kind, org.permissions.access) === undefined && { trial: true }) };
       } else {
         way = await route(db, org, kind, { ...(kind === 'review' && { author: agent.runtime }), sees: pictures.length > 0 });

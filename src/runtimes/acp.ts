@@ -191,6 +191,7 @@ class Heard {
   online = false; // it has looked something up
   strayed = false; // … although it may not
   used = 0; // the largest context it reported
+  room: number | undefined; // and how much fits into it
   tools: ReadonlySet<string> = new Set(); // the coordinator's
   private total: number | undefined; // what the session has cost
   private before: number | undefined = 0; // … up to this run
@@ -258,6 +259,7 @@ class Heard {
     this.flush();
     if (u.sessionUpdate === 'usage_update') {
       this.used = Math.max(this.used, u.used ?? 0);
+      if (u.size > 0) this.room = u.size;
       if (u.cost?.currency === 'USD') this.total = u.cost.amount;
       return;
     }
@@ -400,9 +402,11 @@ export class AcpRuntime implements Runtime {
 
   private async turn(job: Job, prompt: string, model?: string | null, effort?: string | null): Promise<RunOutcome> {
     const out: RunOutcome = { sessionId: job.resume ?? null, resultText: null, isError: false };
+    let begun = false;
     try {
       await this.open(job, async (talk) => {
         await this.enter(talk, job);
+        begun = true;
         if (job.team) out.sessionId = talk.session.sessionId;
         await this.choose(talk, 'model', model);
         await this.choose(talk, 'thought_level', effort);
@@ -412,7 +416,7 @@ export class AcpRuntime implements Runtime {
         heard.begin();
         const { stopReason } = await line.ask('session/prompt', { sessionId: session.sessionId, prompt: [{ type: 'text', text: prompt }, ...blocks] }).finally(() => heard.flush());
         heard.collect(scratch);
-        Object.assign(out, { resultText: heard.final || null, pictures: heard.pictures, contextTokens: heard.used || undefined, costUsd: heard.cost });
+        Object.assign(out, { resultText: heard.final || null, pictures: heard.pictures, contextTokens: heard.used || undefined, contextWindow: heard.room, costUsd: heard.cost });
         if (heard.strayed) Object.assign(out, { isError: true, error: 'stopped: it went online in a task that may not' });
         else if (stopReason === 'max_turn_requests' || stopReason === 'max_tokens') out.hitTurnLimit = true;
         else if (stopReason !== 'end_turn') Object.assign(out, { isError: true, error: `it ended with "${stopReason}"` });
@@ -422,6 +426,7 @@ export class AcpRuntime implements Runtime {
       Object.assign(out, { isError: true, error: String(e?.message ?? e), signedOut: e instanceof AcpError && e.code === SIGNED_OUT });
       if (e instanceof SessionLost) out.sessionLost = true;
       out.limited = !out.signedOut && !out.sessionLost && LIMITED.test(out.error!);
+      out.unstarted = !begun && !out.signedOut && !out.sessionLost && !out.limited && !job.signal.aborted;
     }
     if (job.signal.aborted) Object.assign(out, { isError: true, error: 'killed (timeout or pause)', limited: false, signedOut: false });
     return out;

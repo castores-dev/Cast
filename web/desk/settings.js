@@ -450,7 +450,7 @@ function crewHtml(s) {
 }
 // what was passed over before a one-shot agent got the subscription it runs on, and why
 const SKIPPED = {
-  off: (name) => t('{name} 已停用', { name }), 'reviews-only': (name) => t('{name} 仅用于审查', { name }), 'signed-out': (name) => t('{name} 未登录', { name }),
+  off: (name) => t('{name} 已停用', { name }), 'reviews-only': (name) => t('{name} 仅用于审查', { name }), 'signed-out': (name) => t('{name} 未登录', { name }), broken: (name) => t('{name} 无法启动', { name }),
   cannot: (name, kind) => t('{name} 不支持{kind}', { name, kind }), limit: (name) => t('{name} 已到上限', { name }), 'same-vendor': (name) => t('{name} 与作者同属一家', { name }),
   unsure: (name, kind) => t('{name} 是否支持{kind}尚未确认', { name, kind }),
 };

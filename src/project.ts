@@ -12,7 +12,7 @@ import { ensureMemory } from './memory.ts';
 import { openBranch } from './org-code.ts';
 import { DIRECTOR, orgProblems, superiorsOf } from './org-tree.ts';
 import { canStart, type PauseLimits, type QuotaRow } from './quota.ts';
-import { canLead, isSignedIn, isSubscriptionId, listSubscriptions, looksLikeId, nameOf, vendorOf } from './subscriptions.ts';
+import { brokenWhy, canLead, isSignedIn, isSubscriptionId, listSubscriptions, looksLikeId, nameOf, vendorOf } from './subscriptions.ts';
 import { keepLayout } from './yaml-layout.ts';
 import { disableAgentsExcept, getAgentByName, requestWake, upsertAgent, upsertProject, type Agent } from './store.ts';
 
@@ -74,7 +74,8 @@ const orgSchema = z.object({
       max_concurrent_runs: z.number().int().positive().default(2),
       run_timeout_minutes: z.number().positive().default(40),
       max_turns_per_run: z.number().int().positive().default(80),
-      // L0: a session whose context passes this starts over from its handoff note
+      // L0: a session whose context has passed this starts over from its handoff note once it has rested; while it is in
+      // use it goes on to twice as much, for its context is still in the cache and a new one would have to read everything
       rotate_context_tokens: z.number().int().min(20000).default(80000),
       // Safety net inside one long run: the runtime compacts its own context, about 33k before this.
       // Each time costs about $0.63 and a minute, more than carrying the context on.
@@ -190,7 +191,8 @@ export function accountFor(org: Org, runtime: string, what: 'work' | 'review' = 
   const all = listSubscriptions().map((s) => s.id).filter((id) => vendorOf(id) === vendor);
   const on = (id: string) => [what, 'full'].includes(runtimeUse(org, id));
   const these = [...asked, ...(own && vendorOf(own) === vendor ? [own] : []), ...all].filter(on);
-  return these.find((id) => isSignedIn(id, org.permissions.access) !== false) ?? these[0] ?? runtime;
+  const well = (id: string) => isSignedIn(id, org.permissions.access) !== false;
+  return these.find((id) => well(id) && !brokenWhy(id)) ?? these.find(well) ?? these[0] ?? runtime;
 }
 
 export function pauseLimits(org: Org, runtime: string): PauseLimits {
