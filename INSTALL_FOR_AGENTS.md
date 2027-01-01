@@ -57,7 +57,13 @@ npm run setup
 
 **User:** if `Signed in to Claude Code` is marked `✗`, ask them to run `claude auth login` in a terminal and finish the sign-in in the browser. A paid plan is needed.
 
-Codex is optional. It takes on work and reviews releases as a second vendor. If the user has a plan: `npm install -g @openai/codex`, then **user:** `codex login`. On Windows, Cast uses it only on Windows 11 24H2 or later with current updates: its sandbox needs them.
+Codex is optional. It takes on work and reviews releases as a second vendor. If the user has a plan: `npm install -g @openai/codex`, then **user:** `codex login`.
+
+On Windows 10, and on Windows 11 before 24H2, Codex needs one more step, which sets up its sandbox. Cast does not start Codex before that. Tell the user that Windows will ask for an administrator, then run this; **user:** confirm the prompt.
+
+```bash
+npm run codex:sandbox
+```
 
 ## 3. Start
 
@@ -175,7 +181,7 @@ A change in `.env` counts after a full stop and start.
 | `docker info` fails | Docker is not running. macOS: `open -a Docker`, Windows: `docker desktop start`; wait up to a minute |
 | `db:up` cannot download the image | The network does not reach Docker Hub: see [Without Docker](#without-docker) |
 | Windows: `npm.ps1 cannot be loaded` | PowerShell runs no scripts. Use Git Bash, or `npm.cmd` in place of `npm` |
-| Windows: Codex is listed as `Does not start` | Its sandbox needs Windows 11 24H2 or later with current updates. Cast works without Codex |
+| Windows: Codex is listed as `Not set up` | Run `npm run codex:sandbox`; Windows asks for an administrator. Cast works without Codex, too |
 | Windows: `Git Bash` is marked `✗` | Git is there without its Bash. Install Git for Windows, or set `CLAUDE_CODE_GIT_BASH_PATH` to its `bash.exe` |
 | `set POSTGRES_PASSWORD in .env` | `.env` is missing: `npm run setup` |
 | Port in use | Another program took it after setup. Change `PORT`, or `DB_PORT` and the port in both database addresses, in `.env` |

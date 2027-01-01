@@ -71,6 +71,7 @@ export type Account = {
   standing?: boolean; // whether it can carry an agent of the team: it takes the coordinator's tools (toolsUrl)
   sees?: boolean; // whether it can look at pictures
   trouble?: string; // why it cannot be used although it is installed
+  fix?: string; // the command that the user runs once to change that
 };
 
 // One question to a model without tools, with the answer in the shape of a JSON schema.

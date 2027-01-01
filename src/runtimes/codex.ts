@@ -2,8 +2,11 @@ import { createWriteStream, existsSync, readdirSync, readFileSync, realpathSync,
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { ROOT } from '../config.ts';
+import { clear } from '../files.ts';
 import type { RateLimitInfo } from '../quota.ts';
 import { specOf } from './catalog.ts';
+import { elevatedEnv, ownTemp, PROXIES, setupIn, showParents, signIns, type Fence } from './codex-windows.ts';
 import { agentEnv, runCli, TOOL_CALL_MS } from './env.ts';
 import { commitPaths, historyOf } from './history.ts';
 import { skillsIn, type OwnSkill } from './own-skills.ts';
@@ -90,16 +93,21 @@ const DENIED = ['**/.env', '**/.env.*'];
 // code to others.
 const COMMITS = process.platform === 'darwin';
 const TOOLS = onWindows ? [dirname(realpathSync.native(process.execPath))] : ['/opt/homebrew', '/usr/local', '/home/linuxbrew/.linuxbrew', '/Library/Developer/CommandLineTools'];
-// Of codex's three sandboxes on Windows only the one that Windows 11 itself brings along (MXC) keeps to such rules: the
-// other two want the whole disk to be readable, and refuse every command (tried 2027-01-01 with 0.180.0).
-const SANDBOX = onWindows ? ['-c', 'windows.sandbox="mxc"'] : [];
-const NO_SANDBOX = 'Codex needs Windows 11 24H2 or later with current updates: before that nothing would keep it from reading your files';
 
-export function codexPermissions(write: boolean, denied: string[], readable: string[], writable: string[] = [], kept: string[] = []): string[] {
+export const codexHome = (signIn: Record<string, string> = {}): string => signIn[specOf('codex').homeVar] ?? process.env.CODEX_HOME ?? join(homedir(), '.codex');
+// Which of its sandboxes holds on this Windows, by the directory of the account: remembered, asking takes a moment.
+const fences = new Map<string, Fence | null>();
+const ONE_ACCOUNT = 'Before Windows 11 24H2, Codex works with one account only';
+const NO_FENCE = 'Nothing on this Windows keeps Codex to the project yet';
+const SETUP = `npm --prefix "${ROOT}" run codex:sandbox`; // works in any folder
+const ELEVATED = 'windows.sandbox="elevated"';
+
+// `fence`: on Windows, see codex-windows.ts.
+export function codexPermissions(write: boolean, denied: string[], readable: string[], writable: string[] = [], kept: string[] = [], fence: Fence | null = null, shut: string[] = []): string[] {
   const toml = (o: Record<string, string>) => `{${Object.entries(o).map(([k, v]) => `${JSON.stringify(k)}=${v.startsWith('{') ? v : JSON.stringify(v)}`).join(',')}}`;
   const inside = Object.fromEntries([['.', write ? 'write' : 'read'], ...denied.map((p) => [p, 'deny'])]);
-  const filesystem = { ':minimal': 'read', ...Object.fromEntries([...readable.map((p) => [p, 'read']), ...writable.map((p) => [p, 'write']), ...kept.map((p) => [p, 'read'])]), ':workspace_roots': toml(inside) };
-  return ['-c', 'default_permissions="coordinator"', '-c', `permissions.coordinator.filesystem=${toml(filesystem)}`, ...SANDBOX];
+  const filesystem = { [fence === 'elevated' ? ':root' : ':minimal']: 'read', ...Object.fromEntries([...shut.map((p) => [p, 'deny']), ...readable.map((p) => [p, 'read']), ...writable.map((p) => [p, 'write']), ...kept.map((p) => [p, 'read'])]), ':workspace_roots': toml(inside) };
+  return ['-c', 'default_permissions="coordinator"', '-c', `permissions.coordinator.filesystem=${toml(filesystem)}`, ...(fence ? ['-c', `windows.sandbox="${fence}"`] : [])];
 }
 
 // Its events do not say when they happened; the log does (test-runs.ts).
@@ -156,9 +164,10 @@ export class CodexRuntime implements Runtime {
     if (req.token) {
       const coord = `url=${JSON.stringify(req.toolsUrl)},bearer_token_env_var="${TOKEN_VAR}",default_tools_approval_mode="approve",tool_timeout_sec=${TOOL_CALL_MS / 1000},required=true`;
       args.push('-c', `mcp_servers.coord={${coord}}`);
-      args.push('-c', `shell_environment_policy.filters={"${TOKEN_VAR}"="exclude"}`); // the commands of a run do without it
-      if (req.autocompactTokens) args.push('-c', `model_auto_compact_token_limit=${req.autocompactTokens}`);
     }
+    const without = [...(req.token ? [TOKEN_VAR] : []), ...(permissions.includes(ELEVATED) ? PROXIES : [])]; // what the commands of a run do without
+    if (without.length) args.push('-c', `shell_environment_policy.filters={${without.map((k) => `"${k}"="exclude"`).join(',')}}`);
+    if (req.token && req.autocompactTokens) args.push('-c', `model_auto_compact_token_limit=${req.autocompactTokens}`);
     if (model) args.push('-m', model);
     if (effort) args.push('--effort', effort);
     if (req.outputSchemaPath) args.push('--output-schema', req.outputSchemaPath);
@@ -176,6 +185,10 @@ export class CodexRuntime implements Runtime {
     // That is why contextTokens is the largest context of the run, not the last: one that was compacted counts as
     // full, and the scheduler starts a new session after it.
     const prompt = req.sessionId ? req.prompt : `${readFileSync(req.roleFile, 'utf8')}\n\n---\n\n${req.prompt}`;
+    const fence = await this.fence();
+    if (onWindows && !fence) return { sessionId: req.sessionId, resultText: null, isError: true, error: NO_FENCE };
+    const temp = fence === 'elevated' ? ownTemp() : undefined;
+    if (temp) for (const d of [req.cwd, temp]) showParents(d);
     const write = req.permissionMode === 'acceptEdits';
     const history = await historyOf(req.cwd);
     const readable = [...TOOLS.filter((d) => existsSync(d)), ...(history ? [history.common] : []), ...(req.addDirs ?? [])];
@@ -183,12 +196,13 @@ export class CodexRuntime implements Runtime {
     if (req.kind !== 'search') readable.push(...[this.home('skills'), this.home('plugins', 'cache')].filter((d) => existsSync(d)));
     if (req.token && !write) readable.push(':slash_tmp'); // ':minimal' lets a run write there
     const commits = write && COMMITS && history ? commitPaths(history) : { write: [], keep: [] };
-    const permissions = codexPermissions(write, req.deniedPaths ?? DENIED, readable, commits.write, commits.keep);
+    if (temp) commits.write.push(temp);
+    const permissions = this.permissions(fence, write, req.deniedPaths ?? DENIED, readable, commits);
     const log = createWriteStream(req.logPath, { flags: 'a' });
     const child = start(this.bin, this.args(req, permissions), {
       cwd: req.cwd,
       // git gives up on a config it may not read
-      env: { ...agentEnv({ ...req.env, ...this.signIn, ...(req.token && { [TOKEN_VAR]: req.token }) }), GIT_CONFIG_GLOBAL: '/dev/null' },
+      env: { ...agentEnv({ ...req.env, ...this.signIn, ...(req.token && { [TOKEN_VAR]: req.token }), ...this.env(fence, temp) }), GIT_CONFIG_GLOBAL: '/dev/null' },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     child.stdin!.end(prompt);
@@ -234,6 +248,7 @@ export class CodexRuntime implements Runtime {
         settled = true;
         req.signal.removeEventListener('abort', kill);
         log.end();
+        if (temp) try { clear(temp); } catch { /* still held by something: it stays among the temporary files */ }
         resolve(o);
       };
       child.on('error', (e) => finish({ ...out, isError: true, error: `cannot start ${this.bin}: ${e.message}` }));
@@ -256,7 +271,7 @@ export class CodexRuntime implements Runtime {
   }
 
   private home(...path: string[]): string {
-    return join(this.signIn[specOf('codex').homeVar] ?? process.env.CODEX_HOME ?? join(homedir(), '.codex'), ...path);
+    return join(codexHome(this.signIn), ...path);
   }
 
   // What the run used, from codex's own record of the session: the events count from the start of the session, and
@@ -285,16 +300,35 @@ export class CodexRuntime implements Runtime {
     return readdirSync(dir).filter((f) => /\.(png|jpe?g|webp)$/i.test(f)).map((f) => join(dir, f)).sort((a, b) => at(a) - at(b));
   }
 
-  // Whether commands run in the sandbox at all on this computer.
-  private async fenced(): Promise<boolean> {
-    return !onWindows || (await runCli(this.bin, ['sandbox', ...codexPermissions(false, [], []), '-P', 'coordinator', '--', 'cmd.exe', '/d', '/c', 'exit 0'], this.signIn)).ok;
+  private permissions(fence: Fence | null, write: boolean, denied: string[], readable: string[], commits: { write: string[]; keep: string[] } = { write: [], keep: [] }): string[] {
+    return codexPermissions(write, denied, readable, commits.write, commits.keep, fence, fence === 'elevated' ? signIns(this.home()) : []);
+  }
+
+  private env(fence: Fence | null, temp?: string): Record<string, string> {
+    return fence === 'elevated' ? elevatedEnv(this.home(), temp) : {};
+  }
+
+  // What holds the commands of a run on this Windows; null where nothing does, and elsewhere, where codex knows itself.
+  private async fence(again = false): Promise<Fence | null> {
+    if (!onWindows) return null;
+    const home = this.home();
+    const known = fences.get(home);
+    if (known !== undefined && !(again && known !== 'mxc')) return known;
+    const holds = async (fence: Fence) =>
+      (await runCli(this.bin, ['sandbox', ...this.permissions(fence, false, [], []), '-P', 'coordinator', '--', 'cmd.exe', '/d', '/c', 'exit 0'], { ...this.signIn, ...this.env(fence) })).ok;
+    // the second is not even tried before it has been set up: it would ask for an administrator, and wait
+    const fence = (await holds('mxc')) ? 'mxc' : setupIn(home) && (await holds('elevated')) ? 'elevated' : null;
+    fences.set(home, fence);
+    return fence;
   }
 
   async account(): Promise<Account> {
-    const [login, [limits, offers], fenced] = await Promise.all([runCli(this.bin, ['login', 'status'], this.signIn), askCodex(this.bin, this.signIn, [LIMITS, CAPABILITIES]), this.fenced()]);
+    const [login, [limits, offers], fence] = await Promise.all([runCli(this.bin, ['login', 'status'], this.signIn), askCodex(this.bin, this.signIn, [LIMITS, CAPABILITIES]), this.fence(true)]);
+    const fenced = !onWindows || fence !== null;
     const info = parseCodexRateLimits(limits);
     const can = { code: COMMITS, review: true, research: true, search: offers?.webSearch, image: offers?.imageGeneration };
-    const trouble = login.installed && !fenced ? { trouble: NO_SANDBOX } : {};
+    // a second setup would take the first one's away
+    const trouble = !login.installed || fenced ? {} : this.home() === codexHome() ? { trouble: NO_FENCE, fix: SETUP } : { trouble: ONE_ACCOUNT };
     return { installed: login.installed, loggedIn: login.ok && fenced, plan: (info?.raw as any)?.plan ?? null, info: info ?? undefined, can, standing: true, sees: true, ...trouble };
   }
 
@@ -322,8 +356,10 @@ export class CodexRuntime implements Runtime {
     const info = (await readCodexLimits(this.bin, this.signIn)) ?? undefined;
     if (info?.status === 'rejected') return { ok: false, error: 'usage limit reached', info, resetAt: info.resetsAt ?? null };
     const model = specOf('codex').probeModel || null;
+    const fence = await this.fence();
+    if (onWindows && !fence) return { ok: false, error: NO_FENCE };
     return new Promise((resolve) => {
-      const child = start(this.bin, this.args({ cwd: tmpdir(), model, effort: null }, codexPermissions(false, DENIED, [])), { env: agentEnv(this.signIn), stdio: ['pipe', 'pipe', 'pipe'] });
+      const child = start(this.bin, this.args({ cwd: tmpdir(), model, effort: null }, this.permissions(fence, false, DENIED, [])), { env: agentEnv({ ...this.signIn, ...this.env(fence) }), stdio: ['pipe', 'pipe', 'pipe'] });
       child.stdin!.end('Reply with the single word ok.');
       let message = '';
       let error = '';

@@ -8,7 +8,7 @@ Object.assign(EN, {
   '归档 {name}？正在运行的步骤会立即中断，进度保留，恢复后接着做。': 'Archive {name}? Steps that are running stop at once. Progress is kept and work continues when you restore it.',
   '全部项目': 'All projects', '已暂停': 'Paused', '{n} 项待确认': '{n} to confirm', '{n} 个 agent 运行中': 'Agents running: {n}', '运行中': 'Running', '待确认': 'To confirm', '{name} 已停用': '{name} is off', '{time} 继续': 'Continues {time}',
   '读取': 'Reading', '修改': 'Editing', '搜索': 'Searching', '查阅': 'Looking up', '与团队同步': 'Syncing with the team', '撰写说明': 'Writing', '使用': 'Use', '运行': 'Run',
-  '未安装': 'Not installed', '未登录': 'Not signed in', '已停用': 'Off', '已到上限': 'Limit reached', '未提供用量': 'No usage reported', '无法启动': 'Does not start',
+  '未安装': 'Not installed', '未登录': 'Not signed in', '已停用': 'Off', '已到上限': 'Limit reached', '未提供用量': 'No usage reported', '无法启动': 'Does not start', '未设置': 'Not set up',
   '有新版本': 'New version', '正在重启…': 'Restarting…', '连接已断开，正在重新连接…': 'Connection lost. Reconnecting…',
   // what is put into it
   '复制表格': 'Copy the table', '下载 CSV': 'Download CSV', '下载': 'Download', '打开': 'Open', '表格': 'Table', '复制全文': 'Copy this message', '原始大小': 'Full size', '上一张': 'Previous', '下一张': 'Next', '浏览器不允许复制': 'The browser does not allow copying', '无法读取这个文件': 'This file could not be read',
@@ -46,7 +46,7 @@ Object.assign(EN, {
   '统计': 'Statistics', '近 {n} 天': 'Last {n} days', '成员': 'Members', '折算费用': 'Cost at API prices',
   '准确性': 'Accuracy', '退回补充的决策': 'Decisions sent back', '交叉审查发现必须修的问题': 'Cross reviews that found something to fix first', '交叉审查还没有完成，仍要批准？': 'The cross review is not finished yet. Approve anyway?', '立即唤醒': 'Woke at once', '合并唤醒': 'Woke together', '不唤醒': 'Did not wake', '拦截的无效消息': 'Blocked as useless',
   // subscriptions
-  '在终端登录': 'Sign in from a terminal', '复制': 'Copy', '已复制': 'Copied',
+  '在终端登录': 'Sign in from a terminal', '在终端设置隔离，需要管理员确认': 'Set up its sandbox from a terminal, as an administrator', '复制': 'Copy', '已复制': 'Copied',
   '上限 {at}': 'Limit {at}', '用量上限': 'usage limit',
   '仅审查': 'Reviews only', '名称': 'Name', '用途': 'Use', '移除账号': 'Remove account',
   '调整 {name} 的顺序：第 {i} 位，共 {n} 位，按上下键移动': 'Move {name}: number {i} of {n}, use the up and down keys', '能力': 'Abilities', '编码': 'Code', '审查': 'Reviews', '调研': 'Research', '联网搜索': 'Web search', '生图': 'Pictures',

@@ -211,7 +211,7 @@ function windowsOf(s) {
 function restingWhy(s) {
   const q = state.quota.find((x) => x.runtime === s.id);
   if (accounts?.[s.id] && !accounts[s.id].installed) return t('未安装');
-  if (accounts?.[s.id]?.trouble) return t('无法启动');
+  if (accounts?.[s.id]?.trouble) return accounts[s.id].fix ? t('未设置') : t('无法启动');
   if (accounts?.[s.id] && !accounts[s.id].loggedIn) return t('未登录');
   if (s.use === 'off') return t('已停用');
   return q?.limited || q?.held ? t('已到上限') : '';

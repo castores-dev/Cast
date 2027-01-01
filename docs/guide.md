@@ -141,11 +141,11 @@ Cast 0.2 is an early release, used daily on macOS with one production project.
 
 - Releases push to `main`. Pull requests are planned.
 - On Linux and Windows, Codex does not write code or commit: team members that do need Claude Code there.
-- On Windows, Codex needs Windows 11 24H2 or later with current updates. Elsewhere its sandbox cannot keep it to the project, and Cast does not use it.
+- On Windows 11 24H2 or later with current updates, Codex can read the project and nothing else of yours, as on macOS. On earlier versions, Windows 10 included, its sandbox has to be set up once with `npm run codex:sandbox`, which asks for an administrator. It then keeps Codex out of your user folder, but not out of files that every user of the computer can read, such as those on a second drive. Codex used outside Cast with the same sandbox opens your user folder to it, except for sign-ins. Only one Codex account can be used there.
 - Other CLIs are experimental and work on macOS only.
 - Preview is for web pages. Pictures need macOS, or an installed Chrome, Edge or Chromium.
 - Role prompts and tool responses are in Chinese. Agents write in the project language.
-- Linux and Windows are covered by automated tests, not by daily use.
+- Linux and Windows are covered by automated tests, not by daily use. The tests run on Windows 11 and Windows Server; Windows 10 has not been tried yet.
 - No installer or desktop app.
 
 ## Developing

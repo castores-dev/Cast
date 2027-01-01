@@ -432,7 +432,7 @@ export function createApp(
   // Whether each vendor's CLI is there and signed in, and on which plan.
   api.get('/accounts', async (_req, res) => {
     const accounts = (await scheduler?.accounts()) ?? {};
-    res.json(Object.fromEntries(Object.entries(accounts).map(([id, a]) => [id, a && { installed: a.installed, loggedIn: a.loggedIn, plan: a.plan, trouble: a.trouble }])));
+    res.json(Object.fromEntries(Object.entries(accounts).map(([id, a]) => [id, a && { installed: a.installed, loggedIn: a.loggedIn, plan: a.plan, trouble: a.trouble, fix: a.fix }])));
   });
 
   // The subscriptions of this machine: a further account at a vendor, a name of the CEO's own, one that goes.

@@ -141,10 +141,10 @@ Cast 0.2 是早期版本，目前在 macOS 上用于一个生产项目的日常�
 
 - 上线直接推送 `main`，计划支持 Pull Request。
 - 在 Linux 和 Windows 上，Codex 不写代码、不提交；需要写代码的团队成员请使用 Claude Code。
-- 在 Windows 上，Codex 需要已更新的 Windows 11 24H2 或更高版本。其他版本上，它的沙箱无法把它限制在项目内，Cast 不会使用它。
+- 在已更新的 Windows 11 24H2 或更高版本上，Codex 只能读取项目，与 macOS 一致。在更早的版本（包括 Windows 10）上，需要先运行一次 `npm run codex:sandbox` 设置沙箱，会请求管理员确认。设置后 Codex 读不到你的用户文件夹，但能读取本机所有用户都能读的文件，例如第二块硬盘上的文件。如果在 Cast 之外也用这种沙箱运行 Codex，它会向沙箱开放你的用户文件夹（登录信息除外）。这些版本上只能使用一个 Codex 账号。
 - 其他 CLI 为试验功能，仅支持 macOS。
 - 预览仅支持网页。截图需要 macOS，或已安装 Chrome、Edge、Chromium。
-- Linux 和 Windows 通过自动化测试验证，尚未经过日常使用。
+- Linux 和 Windows 通过自动化测试验证，尚未经过日常使用。测试在 Windows 11 和 Windows Server 上进行，Windows 10 尚未实测。
 - 暂无安装包和桌面应用。
 
 ## 开发

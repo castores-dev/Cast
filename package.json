@@ -21,6 +21,7 @@
     "background:stop": "node scripts/windows/background.ts stop",
     "autostart:install": "node scripts/windows/background.ts install",
     "autostart:remove": "node scripts/windows/background.ts remove",
+    "codex:sandbox": "node scripts/windows/codex-sandbox.ts",
     "notify:telegram": "node scripts/setup-telegram.ts",
     "autostart:mac:install": "node scripts/mac/autostart.ts install",
     "autostart:mac:remove": "node scripts/mac/autostart.ts remove",

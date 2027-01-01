@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Stands in for the Codex CLI: `exec` with its sessions kept in CODEX_HOME, `login status`, `sandbox` and the app server's limits.
-// What it was started with goes to the file named by SEEN; words in the prompt decide how the run goes.
+// NO_SANDBOX names those that do not hold. What it was started with goes to the file named by SEEN; words in the prompt decide how the run goes.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -15,10 +15,10 @@ if (args[0] === 'app-server') {
     if (id) say({ id, result: method === 'account/rateLimits/read' ? { rateLimits: { planType: 'free', primary: { usedPercent: 10, windowDurationMins: 300 } } } : {} });
   });
 } else if (args[0] === 'sandbox') {
-  process.exit(process.env.NO_SANDBOX ? 1 : 0);
+  process.exit(process.env.NO_SANDBOX?.split(',').some((s) => args.includes(`windows.sandbox="${s}"`)) ? 1 : 0);
 } else if (args[0] === 'exec') {
   const prompt = readFileSync(0, 'utf8');
-  writeFileSync(process.env.SEEN, JSON.stringify({ args, prompt, token: process.env.CASTORES_TOKEN ?? null }));
+  writeFileSync(process.env.SEEN, JSON.stringify({ args, prompt, token: process.env.CASTORES_TOKEN ?? null, home: process.env.USERPROFILE ?? null, temp: process.env.TEMP ?? null }));
   const at = args.indexOf('resume');
   const id = at < 0 ? '01a2ca56-0000-7000-8000-000000000001' : args[at + 1];
   const dir = join(process.env.CODEX_HOME, 'sessions', '2026', '01', '02');

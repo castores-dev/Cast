@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { chmodSync, copyFileSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { CodexRuntime } from '../src/runtimes/codex.ts';
+import { setupIn, signIns } from '../src/runtimes/codex-windows.ts';
+import { codexPermissions, CodexRuntime } from '../src/runtimes/codex.ts';
 import type { RunRequest } from '../src/runtimes/types.ts';
+import { waitFor } from './helpers.ts';
 
 // How codex is called and what is made of its answers; tests/codex-agent.mjs plays the CLI.
 const TOKEN = 'the-token-of-the-agent';
@@ -22,16 +24,16 @@ before(() => {
 });
 after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
-async function run(o: Partial<RunRequest> = {}) {
+async function run(o: Partial<RunRequest> = {}, runtime = codex) {
   const seen = join(dir, 'seen.json');
   rmSync(seen, { force: true });
-  const out = await codex.run({
+  const out = await runtime.run({
     name: 'worker', kind: 'code', cwd: dir, prompt: 'THE TASK', roleFile: join(dir, 'role.md'), sessionId: null, mcpConfigPath: '', settingsPath: '',
     permissionMode: 'acceptEdits', model: 'small', effort: 'low', maxTurns: 9, logPath: join(dir, 'run.jsonl'), env: { SEEN: seen }, signal: new AbortController().signal, ...o,
   });
-  const { args, prompt, token } = JSON.parse(readFileSync(seen, 'utf8')) as { args: string[]; prompt: string; token: string | null };
+  const { args, prompt, token, home, temp } = JSON.parse(readFileSync(seen, 'utf8')) as { args: string[]; prompt: string; token: string | null; home: string | null; temp: string | null };
   const rights = args.find((a) => a.startsWith('permissions.coordinator.filesystem='))!; // names what this machine has installed
-  return { out, prompt, token, rights, args: args.map((a) => (a === rights ? 'RIGHTS' : a)) };
+  return { out, prompt, token, home, temp, rights, args: args.map((a) => (a === rights ? 'RIGHTS' : a)) };
 }
 const standing = (o: Partial<RunRequest> = {}) =>
   run({ name: 'director', kind: undefined, token: TOKEN, toolsUrl: URL_OF_TOOLS, permissionMode: 'dontAsk', autocompactTokens: 250000, ...o });
@@ -104,10 +106,74 @@ test('codex says that it can carry an agent of the team and look at pictures', a
   assert.deepEqual({ loggedIn, plan, standing, sees }, { loggedIn: true, plan: 'free', standing: true, sees: true });
 });
 
-test('on Windows it is left alone where its sandbox would not keep to the rules', { skip: process.platform === 'win32' ? false : 'Windows only' }, async () => {
-  const { installed, loggedIn, trouble } = await new CodexRuntime(join(dir, 'codex.mjs'), { CODEX_HOME: join(dir, 'home'), NO_SANDBOX: '1' }).account();
-  assert.deepEqual([installed, loggedIn], [true, false]);
-  assert.match(trouble!, /Windows 11/);
+test('a sandbox that opens the whole disk is told what stays shut, and only what is there', () => {
+  const home = join(dir, 'signed-in');
+  mkdirSync(home, { recursive: true });
+  writeFileSync(join(home, 'auth.json'), '{}');
+  assert.ok(signIns(home).includes(join(home, 'auth.json')));
+  assert.ok(signIns(home).every((f) => existsSync(f)), 'codex would make a folder of any other');
+  const [, , , rights, ...rest] = codexPermissions(false, ['**/.env'], ['/skill'], [], [], 'elevated', ['/auth.json']);
+  assert.equal(rights, 'permissions.coordinator.filesystem={":root"="read","/auth.json"="deny","/skill"="read",":workspace_roots"={"."="read","**/.env"="deny"}}');
+  assert.deepEqual(rest, ['-c', 'windows.sandbox="elevated"']);
+});
+
+const ON_WINDOWS = { skip: process.platform === 'win32' ? false : 'Windows only' };
+const setUp = (home: string, version = 5) => {
+  for (const [d, f, text] of [['.sandbox', 'setup_marker.json', JSON.stringify({ version, proxy_ports: [7890] })], ['.sandbox-secrets', 'sandbox_users.json', '{}']]) {
+    mkdirSync(join(home, d), { recursive: true });
+    writeFileSync(join(home, d, f), text);
+  }
+};
+
+test('a setup of its sandbox counts when it is whole and not of an earlier kind', () => {
+  const home = join(dir, 'set-up');
+  assert.equal(setupIn(home), null);
+  setUp(home, 4);
+  assert.equal(setupIn(home), null);
+  setUp(home);
+  assert.deepEqual(setupIn(home)?.proxy_ports, [7890]);
+  rmSync(join(home, '.sandbox-secrets'), { recursive: true });
+  assert.equal(setupIn(home), null);
+});
+
+test('on Windows it is left alone until something keeps it to the project, and says what to do', ON_WINDOWS, async () => {
+  const was = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = join(dir, 'bare');
+  process.env.NO_SANDBOX = 'mxc';
+  try {
+    const bin = join(dir, 'codex.mjs');
+    const { installed, loggedIn, trouble, fix } = await new CodexRuntime(bin).account();
+    assert.deepEqual([installed, loggedIn], [true, false]);
+    assert.ok(trouble);
+    assert.match(fix!, /run codex:sandbox$/);
+    await assert.rejects(run({}, new CodexRuntime(bin)), /ENOENT/, 'it is not even started');
+
+    const second = await new CodexRuntime(bin, { CODEX_HOME: join(dir, 'second') }).account();
+    assert.deepEqual([second.loggedIn, second.fix], [false, undefined], 'a second setup would take the first one away');
+  } finally {
+    delete process.env.NO_SANDBOX;
+    if (was === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = was;
+  }
+});
+
+test('before Windows 11 24H2 its own sandbox is used once it has been set up, without the home directory', ON_WINDOWS, async () => {
+  const home = join(dir, 'windows-10');
+  setUp(home);
+  const old = new CodexRuntime(join(dir, 'codex.mjs'), { CODEX_HOME: home, NO_SANDBOX: 'mxc' });
+  const { loggedIn, trouble } = await old.account();
+  assert.deepEqual([loggedIn, trouble], [true, undefined]);
+  const seen = await run({}, old);
+  assert.match(seen.rights, /\{":root"="read".*":workspace_roots"=\{"\."="write","\*\*\/\.env"="deny"/);
+  assert.ok(seen.args.includes('windows.sandbox="elevated"'));
+  const without = [...seen.args.find((a) => a.startsWith('shell_environment_policy.filters='))!.matchAll(/"(\w+)"="exclude"/g)].map((m) => m[1].toLowerCase());
+  assert.ok(without.includes('https_proxy'));
+  assert.equal(new Set(without).size, without.length, 'codex refuses a name that it gets twice, whatever its case');
+  assert.notEqual(seen.home, process.env.USERPROFILE);
+  assert.deepEqual(readdirSync(seen.home!), []);
+  assert.match(seen.temp!, /castores-run-/);
+  assert.ok(seen.rights.includes(`${JSON.stringify(seen.temp)}="write"`), 'tests write temporary files');
+  await waitFor(async () => !existsSync(seen.temp!), 'the temporary folder goes with the run');
 });
 
 test('whoever is stopped before it begins does not go on', async () => {

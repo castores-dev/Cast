@@ -371,10 +371,11 @@ const namesOf = (s) => usersOf(s).map(titleOf).join(COMMA);
 function connection(s) {
   const a = accounts?.[s.id];
   if (!a?.installed || a.loggedIn) return '';
-  return a.trouble ? setting(t('无法启动'), '', `<code>${esc(a.trouble)}</code>`) : setting(t('在终端登录'), btn('copy-login', t('复制'), s.id), `<code>${esc(s.login)}</code>`);
+  if (a.trouble && !a.fix) return setting(t('无法启动'), '', `<code>${esc(a.trouble)}</code>`);
+  return setting(a.fix ? t('在终端设置隔离，需要管理员确认') : t('在终端登录'), btn('copy-login', t('复制'), s.id), `<code>${esc(a.fix ?? s.login)}</code>`);
 }
 DO['copy-login'] = async (id) => {
-  await navigator.clipboard.writeText(subscription(id).login);
+  await navigator.clipboard.writeText(accounts?.[id]?.fix ?? subscription(id).login);
   toast(t('已复制'));
 };
 const limitText = (at) => t('上限 {at}', { at: pct(at) });
