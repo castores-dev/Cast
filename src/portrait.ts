@@ -1,8 +1,9 @@
-import { copyFileSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ROOT } from './config.ts';
 import type { Db } from './db/pool.ts';
+import { clear } from './files.ts';
 import { pictureType } from './pictures.ts';
 import type { Org } from './project.ts';
 import { markLimited, recordRateLimit } from './quota.ts';
@@ -65,7 +66,7 @@ export async function paint(run: Run, photo: Buffer, settings: { model: string |
     const made = outcome.pictures?.at(-1);
     return { ...outcome, ...(made && { picture: readFileSync(made) }) };
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    clear(dir);
   }
 }
 

@@ -113,7 +113,7 @@ export const MAX_SHOWN = 8000;
 const PAGE = 40;
 const MAX_FOUND = 12;
 const line = (s: string, n: number): string => {
-  const one = s.replace(/(?:\/[^\s"':]+)?\/worktrees\/[^/\s]+\//g, '').replace(/\s+/g, ' ').trim();
+  const one = s.replace(/(?:(?:\b[A-Za-z]:)?[\\/][^\s"':]+)?[\\/]worktrees[\\/][^\\/\s]+[\\/]/g, '').replace(/\s+/g, ' ').trim();
   return one.length > n ? `${one.slice(0, n)}…` : one;
 };
 const outline = (s: LogStep, n: number): string =>

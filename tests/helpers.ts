@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -14,6 +14,9 @@ export function setupEnv(): string {
   mkdirSync(process.env.PROJECTS_DIR, { recursive: true });
   return dir;
 }
+
+// What a file says; Git for Windows gives it other line ends when it checks it out.
+export const textIn = (file: string): string => readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
 
 export const gitIdentity = ['-c', 'user.name=Test', '-c', 'user.email=test@example.com'];
 

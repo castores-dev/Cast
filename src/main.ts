@@ -80,3 +80,7 @@ const stopRemote =
 
 process.on('SIGINT', () => void shutdown(0));
 process.on('SIGTERM', () => void shutdown(0));
+if (process.platform === 'win32') {
+  process.on('SIGHUP', () => void shutdown(0)); // its window was closed
+  process.on('disconnect', () => void shutdown(0)); // the supervisor wants it to stop
+}

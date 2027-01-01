@@ -16,7 +16,7 @@
   --plus: light-dark(#1f7a37, #6fc583);
   --minus: light-dark(#b3372a, #e58a7e);
   --text: Geist, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
-  --mono: "Geist Mono", "SF Mono", ui-monospace, Menlo, Consolas, "PingFang SC", monospace;
+  --mono: "Geist Mono", "SF Mono", ui-monospace, Menlo, Consolas, "PingFang SC", "Microsoft YaHei", monospace;
 }
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }

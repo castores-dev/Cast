@@ -1,11 +1,12 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
 import { parse } from 'yaml';
+import { clear } from './files.ts';
 import { shortPath } from './new-project.ts';
 import { Trouble } from './language.ts';
 
@@ -157,7 +158,8 @@ export async function foundHere(projects: Record<string, string>, home = homedir
 const exec = promisify(execFile);
 const LINK = /^https:\/\/(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:\/(?:tree|blob)\/([^/?#]+)(?:\/([^?#]*))?)?\/?(?:[?#].*)?$/;
 
-// What a link to GitHub leads to: one skill, or the links to several. Only the files of the skill are fetched.
+// What a link to GitHub leads to: one skill, or the links to several. Only the files of the skill are fetched, and as
+// they are there: Git for Windows would change the ends of the lines.
 export async function fromGitHub(link: string, host = 'https://github.com'): Promise<Package | { choose: { name: string; link: string }[] }> {
   const [, owner, repo, ref, rest = ''] = LINK.exec(link.trim()) ?? [];
   if (!owner) throw new Trouble('Enter a link to github.com', '请输入 github.com 上的链接');
@@ -166,7 +168,7 @@ export async function fromGitHub(link: string, host = 'https://github.com'): Pro
   const git = async (...args: string[]) =>
     (await exec('git', args, { cwd: dir, timeout: CLONE_MS, maxBuffer: 32 * 1024 * 1024, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_LFS_SKIP_SMUDGE: '1' } })).stdout;
   try {
-    await git('-c', 'core.symlinks=false', 'clone', '--quiet', '--depth', '1', '--filter=blob:none', '--no-checkout', ...(ref && ref !== 'HEAD' ? ['--branch', decodeURIComponent(ref)] : []), '--', `${host}/${owner}/${repo}.git`, '.').catch((e: any) => {
+    await git('clone', '-c', 'core.symlinks=false', '-c', 'core.autocrlf=false', '-c', 'core.longpaths=true', '--quiet', '--depth', '1', '--filter=blob:none', '--no-checkout', ...(ref && ref !== 'HEAD' ? ['--branch', decodeURIComponent(ref)] : []), '--', `${host}/${owner}/${repo}.git`, '.').catch((e: any) => {
       throw new Trouble(`This could not be read from GitHub: ${String(e?.stderr || e?.message).trim().split('\n').at(-1)}`, `无法从 GitHub 读取：${String(e?.stderr || e?.message).trim().split('\n').at(-1)}`);
     });
     const within = (root: string) => (p: string) => !root || p.startsWith(`${root}/`);
@@ -177,9 +179,10 @@ export async function fromGitHub(link: string, host = 'https://github.com'): Pro
     if (root !== path && roots.length > 1)
       return { choose: roots.sort().map((r) => ({ name: r, link: `https://github.com/${owner}/${repo}/tree/${ref ?? 'HEAD'}/${r.split('/').map(encodeURIComponent).join('/')}` })) };
     if (all.filter(within(root)).length > MAX_FILES * 2) throw tooBig();
-    await git('--literal-pathspecs', '-c', 'core.symlinks=false', '-c', 'core.hooksPath=/dev/null', 'checkout', '--quiet', 'HEAD', '--', root || '.');
+    const take = () => git('--literal-pathspecs', '-c', 'core.symlinks=false', '-c', 'core.hooksPath=/dev/null', 'checkout', '--quiet', 'HEAD', '--', root || '.');
+    await take().catch(take); // Git for Windows 2.56 fetches the files and then does not see them until it is called again
     return packageOf(await filesBelow(join(dir, root)), link.trim());
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    clear(dir);
   }
 }

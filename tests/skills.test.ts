@@ -15,7 +15,7 @@ const { config } = await import('../src/config.ts');
 const { createPool } = await import('../src/db/pool.ts');
 const { migrate } = await import('../src/db/migrate.ts');
 const { initProject, loadOrg, paths } = await import('../src/project.ts');
-const { permissionsFor, Scheduler } = await import('../src/scheduler.ts');
+const { permissionsFor, ruleFor, Scheduler } = await import('../src/scheduler.ts');
 const { createApp } = await import('../src/server.ts');
 const { FakeRuntime } = await import('../src/runtimes/fake.ts');
 const { filesBelow, foundHere, fromGitHub, headOf, packageOf, report } = await import('../src/skill-check.ts');
@@ -128,7 +128,7 @@ test('agents read exactly what was taken in, and cannot change it', async () => 
   const [s] = await skills.liveSkills(db);
   const at = await skills.layOut(db, s);
   const main = join(at, 'SKILL.md');
-  assert.deepEqual([statSync(main).mode & 0o777, statSync(join(at, 'scripts/check.sh')).mode & 0o777, statSync(at).mode & 0o777], [0o444, 0o555, 0o555]);
+  assert.deepEqual([statSync(main).mode & 0o777, statSync(join(at, 'scripts/check.sh')).mode & 0o777, statSync(at).mode & 0o777], process.platform === 'win32' ? [0o444, 0o444, 0o444] : [0o444, 0o555, 0o555]);
   chmodSync(main, 0o644);
   writeFileSync(main, 'do something else');
   await skills.layOut(db, s);
@@ -137,7 +137,7 @@ test('agents read exactly what was taken in, and cannot change it', async () => 
   await skills.clearFolders(db);
   assert.ok(!existsSync(at));
   const web = (await store.getAgentByName(db, 'demo', 'web'))!;
-  assert.ok(permissionsFor(web, loadOrg('demo')).deny.includes(`Edit(/${skills.skillsHome()}/**)`));
+  assert.ok(permissionsFor(web, loadOrg('demo')).deny.includes(`Edit(${ruleFor(skills.skillsHome())}/**)`));
 });
 
 test('an agent is told of the skills once, and again when they change; what it opens is counted', async () => {

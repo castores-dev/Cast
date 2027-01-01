@@ -1,10 +1,11 @@
 import { tmpdir } from 'node:os';
-import { spawn } from 'cross-spawn';
 import { DOTENV_KEYS } from '../config.ts';
+import { onWindows, start, stop } from './start.ts';
 
 // Variables a Claude app session sets for its own children. If the coordinator was started from
 // inside such a session, passing them on would make the agents try to use that session's sign-in.
-const SESSION_VARS = /^(CLAUDECODE|CLAUDE_CODE_.*|CLAUDE_AGENT_SDK_.*|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_PREVIEW_.*)$/;
+// Where Git Bash is on Windows is nothing of a session: the user has set it.
+const SESSION_VARS = /^(CLAUDECODE|CLAUDE_CODE_(?!GIT_BASH_PATH$).*|CLAUDE_AGENT_SDK_.*|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_PREVIEW_.*)$/;
 
 // How long a call to one of the coordinator's tools may take. The command line tools give up after a minute by
 // themselves; publishing a whole review of the memory takes longer.
@@ -24,14 +25,17 @@ export function agentEnv(extra: Record<string, string> = {}, env: NodeJS.Process
     ...extra,
     // Agents keep no memory of their own: shared knowledge goes through the coordinator.
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
+    // What an agent may run is written down as Bash commands (scheduler.ts). The PowerShell tool, which Claude Code
+    // prefers on Windows, does not go by those: everything would be refused. Git for Windows brings Bash along.
+    ...(onWindows && { CLAUDE_CODE_USE_POWERSHELL_TOOL: '0' }),
   };
 }
 
 // One short question to a vendor's CLI, like whether it is signed in.
 export function runCli(bin: string, args: string[], env: Record<string, string> = {}): Promise<{ installed: boolean; ok: boolean; out: string }> {
   return new Promise((resolve) => {
-    const child = spawn(bin, args, { cwd: tmpdir(), env: agentEnv(env), stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
-    const timer = setTimeout(() => child.kill(), 15_000);
+    const child = start(bin, args, { cwd: tmpdir(), env: agentEnv(env), stdio: ['ignore', 'pipe', 'ignore'] });
+    const timer = setTimeout(() => stop(child), 15_000);
     let out = '';
     child.stdout!.on('data', (d) => (out += d));
     child.on('error', () => (clearTimeout(timer), resolve({ installed: false, ok: false, out: '' })));

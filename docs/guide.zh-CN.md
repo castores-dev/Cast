@@ -39,14 +39,30 @@ npm run new-project -- my-app https://github.com/you/my-app.git standard
 
 看板地址为 http://127.0.0.1:7788/desk/ ，端口由 `.env` 中的 `PORT` 决定。旧版看板保留在 `/`。
 
-### 登录时启动（macOS）
+### 登录时启动
 
 Agent 运行期间，电脑需保持唤醒。
 
 ```bash
+# macOS
 npm run autostart:mac:install
 npm run autostart:mac:remove
+
+# Windows
+npm run autostart:install
+npm run autostart:remove
 ```
+
+### 在后台运行（Windows）
+
+`npm start` 运行在启动它的终端里。不留窗口：
+
+```bash
+npm run background:start
+npm run background:stop
+```
+
+输出写入 `logs\coordinator.log`。
 
 ### 更新
 
@@ -124,10 +140,11 @@ Cast 与以上各厂商无隶属关系，也未获其认可或支持。
 Cast 0.2 是早期版本，目前在 macOS 上用于一个生产项目的日常开发。
 
 - 上线直接推送 `main`，计划支持 Pull Request。
-- 在 Linux 上，Codex 不写代码、不提交；需要写代码的团队成员请使用 Claude Code。
+- 在 Linux 和 Windows 上，Codex 不写代码、不提交；需要写代码的团队成员请使用 Claude Code。
+- 在 Windows 上，Codex 需要已更新的 Windows 11 24H2 或更高版本。其他版本上，它的沙箱无法把它限制在项目内，Cast 不会使用它。
 - 其他 CLI 为试验功能，仅支持 macOS。
 - 预览仅支持网页。截图需要 macOS，或已安装 Chrome、Edge、Chromium。
-- Linux 仅通过自动化测试验证，Windows 未经测试。
+- Linux 和 Windows 通过自动化测试验证，尚未经过日常使用。
 - 暂无安装包和桌面应用。
 
 ## 开发

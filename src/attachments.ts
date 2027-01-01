@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import type { Db } from './db/pool.ts';
+import { clear, move } from './files.ts';
 import { paths } from './project.ts';
 
 // Files that come with what the CEO writes: messages, ideas and answers. What agents can read with their own tools: text and markdown as text,
@@ -112,14 +113,14 @@ export async function moveAttachments(db: Db, projectId: string, from: Owner, to
   const [a, b] = [kindAndId(from), kindAndId(to)];
   const [old, dir] = [ownerDir(projectId, a), ownerDir(projectId, b)];
   if (!existsSync(old)) return;
-  renameSync(old, dir);
+  await move(old, dir);
   await db.query(`UPDATE idea_attachments SET ${a[0]}_id = NULL, ${b[0]}_id = $2 WHERE ${a[0]}_id = $1`, [a[1], b[1]]);
 }
 
 export async function dropAttachments(db: Db, projectId: string, owner: Owner): Promise<void> {
   const [kind, id] = kindAndId(owner);
   await db.query(`DELETE FROM idea_attachments WHERE ${kind}_id = $1`, [id]);
-  rmSync(ownerDir(projectId, [kind, id]), { recursive: true, force: true });
+  clear(ownerDir(projectId, [kind, id]));
 }
 
 // Where a file is follows from its owner and the workspace of this machine. The stored path is only what

@@ -211,7 +211,7 @@ test('options that can be told apart by looking carry their pictures', async () 
   }
   // whoever answers for the CEO is told where to look
   const { rows: [{ body }] } = await db.query(`SELECT body FROM messages WHERE body LIKE $1 ORDER BY id DESC LIMIT 1`, [`%决策卡 #${d.id}%`]);
-  const named = body.match(/\/\S+?\.png/g);
+  const named = body.match(/(?:[A-Z]:)?[\\/]\S+?\.png/g);
   assert.equal(named.length, 2);
   for (const f of named) assert.ok(readFileSync(f).equals(PNG));
   // a question may have pictures for some of its options only

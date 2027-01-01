@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Stands in for the Codex CLI: `exec` with its sessions kept in CODEX_HOME, `login status` and the app server's limits.
+// Stands in for the Codex CLI: `exec` with its sessions kept in CODEX_HOME, `login status`, `sandbox` and the app server's limits.
 // What it was started with goes to the file named by SEEN; words in the prompt decide how the run goes.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -14,6 +14,8 @@ if (args[0] === 'app-server') {
     const { id, method } = JSON.parse(line);
     if (id) say({ id, result: method === 'account/rateLimits/read' ? { rateLimits: { planType: 'free', primary: { usedPercent: 10, windowDurationMins: 300 } } } : {} });
   });
+} else if (args[0] === 'sandbox') {
+  process.exit(process.env.NO_SANDBOX ? 1 : 0);
 } else if (args[0] === 'exec') {
   const prompt = readFileSync(0, 'utf8');
   writeFileSync(process.env.SEEN, JSON.stringify({ args, prompt, token: process.env.CASTORES_TOKEN ?? null }));

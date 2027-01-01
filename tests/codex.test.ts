@@ -38,7 +38,7 @@ const standing = (o: Partial<RunRequest> = {}) =>
 
 const FENCE = [
   '--disable', 'apps', '--disable', 'browser_use', '--disable', 'computer_use', '--web-search', 'disabled', '-c', 'project_doc_fallback_filenames=["CLAUDE.md"]',
-  '-c', 'default_permissions="coordinator"', '-c', 'RIGHTS', '-c', 'approval_policy="never"',
+  '-c', 'default_permissions="coordinator"', '-c', 'RIGHTS', ...(process.platform === 'win32' ? ['-c', 'windows.sandbox="mxc"'] : []), '-c', 'approval_policy="never"',
 ];
 const TEAM = [
   '-c', `mcp_servers.coord={url="${URL_OF_TOOLS}",bearer_token_env_var="CASTORES_TOKEN",default_tools_approval_mode="approve",tool_timeout_sec=600,required=true}`,
@@ -102,6 +102,12 @@ test('a connection that came back is no error, a limit is one', async () => {
 test('codex says that it can carry an agent of the team and look at pictures', async () => {
   const { loggedIn, plan, standing, sees } = await codex.account();
   assert.deepEqual({ loggedIn, plan, standing, sees }, { loggedIn: true, plan: 'free', standing: true, sees: true });
+});
+
+test('on Windows it is left alone where its sandbox would not keep to the rules', { skip: process.platform === 'win32' ? false : 'Windows only' }, async () => {
+  const { installed, loggedIn, trouble } = await new CodexRuntime(join(dir, 'codex.mjs'), { CODEX_HOME: join(dir, 'home'), NO_SANDBOX: '1' }).account();
+  assert.deepEqual([installed, loggedIn], [true, false]);
+  assert.match(trouble!, /Windows 11/);
 });
 
 test('whoever is stopped before it begins does not go on', async () => {

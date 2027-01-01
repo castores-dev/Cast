@@ -5,7 +5,8 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { spawnSync } from 'cross-spawn';
-import { ROOT } from '../src/config.ts';
+import pg from 'pg';
+import { DOTENV_KEYS, ROOT } from '../src/config.ts';
 import { say } from '../src/language.ts';
 import { agentEnv } from '../src/runtimes/env.ts';
 
@@ -35,10 +36,22 @@ if (existsSync(envFile)) {
 // asked the way the coordinator will: an agent that runs this has a sign-in of its own, which does not count
 const works = (bin: string, ...args: string[]) => spawnSync(bin, args, { stdio: 'ignore', timeout: 30_000, env: agentEnv() }).status === 0;
 const claude = process.env.CLAUDE_BIN ?? 'claude';
+// Docker is only there for the database: one that answers at the address in .env will do.
+const databaseAnswers = async (): Promise<boolean> => {
+  if (!DOTENV_KEYS.has('DATABASE_URL')) return false; // .env has just been written
+  const client = new pg.Client({ connectionString: process.env.DATABASE_URL, connectionTimeoutMillis: 3000 });
+  return client.connect().then(() => true, () => false).finally(() => client.end().catch(() => undefined));
+};
+// Claude Code runs the commands of the agents in Bash, which Git for Windows brings along.
+const gitBash = (): boolean => {
+  const core = spawnSync('git', ['--exec-path'], { encoding: 'utf8' }).stdout?.trim();
+  return [process.env.CLAUDE_CODE_GIT_BASH_PATH, core && join(core, '../../../bin/bash.exe')].some((f) => f && existsSync(f));
+};
 const needed: [string, boolean, string][] = [
   ['Node 24+', Number(process.versions.node.split('.')[0]) >= 24, say('install it from https://nodejs.org', '到 https://nodejs.org 安装')],
   ['Git', works('git', '--version'), say('install it from https://git-scm.com', '到 https://git-scm.com 安装')],
-  ['Docker', works('docker', 'info'), say('install Docker Desktop from https://docker.com and open it', '到 https://docker.com 安装 Docker Desktop，并打开它')],
+  ...(process.platform === 'win32' ? [['Git Bash', gitBash(), say('install Git for Windows from https://git-scm.com', '到 https://git-scm.com 安装 Git for Windows')] satisfies [string, boolean, string]] : []),
+  ['Docker', works('docker', 'info') || (await databaseAnswers()), say('install Docker Desktop from https://docker.com and open it', '到 https://docker.com 安装 Docker Desktop，并打开它')],
   ['Claude Code', works(claude, '--version'), 'npm install -g @anthropic-ai/claude-code'],
   [say('Signed in to Claude Code', 'Claude Code 已登录'), works(claude, 'auth', 'status'), say('run `claude auth login`', '运行 `claude auth login`')],
 ];

@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emitChange } from './bus.ts';
 import type { Db } from './db/pool.ts';
+import { clear } from './files.ts';
 import { git } from './git.ts';
 import { Trouble } from './language.ts';
 import { currentOrg, pauseLimits, paths, runtimeUse, type Org } from './project.ts';
@@ -221,7 +222,7 @@ export async function trialStep(db: Db, means: Means, begins: (trial: number) =>
       if (trial.tasks.every((x) => x.verdict)) await finish(db, trial.id);
     } finally {
       await removeWorktree(paths(t.project).repo, join(dir, 'tree'));
-      rmSync(dir, { recursive: true, force: true });
+      clear(dir);
     }
     return true;
   }
@@ -269,7 +270,7 @@ async function findTasks(db: Db, means: Means): Promise<boolean> {
       emitChange({ projectId: '*', type: 'skill' });
       await lookForTrials(db);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      clear(dir);
     }
     return true;
   }
@@ -294,7 +295,7 @@ async function again(db: Db, means: Means, org: Org, trial: Row, about: Subject,
   const tree = join(dir, 'tree');
   if (existsSync(dir)) {
     await removeWorktree(repo, tree); // cut off in the middle of it
-    rmSync(dir, { recursive: true, force: true });
+    clear(dir);
   }
   mkdirSync(dir, { recursive: true });
   await addDetachedWorktree(repo, tree, t.from);

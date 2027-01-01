@@ -924,7 +924,8 @@ test('messages wake their reader according to priority; chatter is refused', asy
   liveConfig.normalWakeDelayMinutes = 0;
 
   await store.sendMessage(db, { projectId: 'demo', from: web.id, to: director.id, kind: 'question', body: '要不要加 xlsx？' });
-  assert.ok((await wakeOf(director.id))!.getTime() <= Date.now(), 'a question wakes now');
+  // the database has a clock of its own, on Windows some milliseconds ahead of this one
+  assert.ok((await wakeOf(director.id))!.getTime() <= Date.now() + 1000, 'a question wakes now');
 
   // the send_message tool refuses acknowledgements, repeats and overlong notes
   await db.query(`UPDATE projects SET paused = false WHERE id = 'demo'`);

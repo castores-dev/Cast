@@ -7,7 +7,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT" /></a>
   <img src="https://img.shields.io/badge/node-24%2B-339933?logo=nodedotjs&logoColor=white" alt="Node 24+" />
-  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey" alt="Platforms: macOS, Linux" />
+  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey" alt="Platforms: macOS, Windows, Linux" />
 </p>
 
 <p align="center">
@@ -47,7 +47,7 @@ It checks your computer, installs, starts the dashboard and connects your projec
 
 <br />
 
-Requires macOS or Linux, [Node](https://nodejs.org) 24+, [Git](https://git-scm.com), [Docker](https://docker.com), and [Claude Code](https://code.claude.com) signed in with a paid plan.
+Requires macOS, Windows or Linux, [Node](https://nodejs.org) 24+, [Git](https://git-scm.com) (on Windows: Git for Windows), [Docker](https://docker.com), and [Claude Code](https://code.claude.com) signed in with a paid plan.
 
 ```bash
 git clone https://github.com/castores-dev/castores.git

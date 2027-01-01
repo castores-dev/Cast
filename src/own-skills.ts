@@ -131,8 +131,9 @@ export async function offFor(db: Db, project: string, subscription: string, mine
 // Those that a turn has opened: with the tool made for it, or by reading what is in its folder.
 export function ownOpened(steps: LogStep[], all: { name: string; path: string | null }[]): string[] {
   const called = steps.filter((s) => s.name === 'Skill').map((s) => /^skill: (.+)$/m.exec(s.asked)?.[1].trim()).filter((x) => x !== undefined);
-  const read = steps.flatMap((s) => s.touches);
-  return all.filter((s) => called.some((c) => isSame(c, s.name)) || (s.path !== null && read.some((t) => t.includes(`${dirname(s.path!)}/`)))).map((s) => s.name);
+  const slashes = (s: string) => s.replaceAll('\\', '/');
+  const read = steps.flatMap((s) => s.touches).map(slashes);
+  return all.filter((s) => called.some((c) => isSame(c, s.name)) || (s.path !== null && read.some((t) => t.includes(`${dirname(slashes(s.path!))}/`)))).map((s) => s.name);
 }
 export type Turn = { kind: 'run' | 'worker'; id: number; projectId: string; runtime: string; model: string | null };
 // What a turn had and what it opened. `had`: for a tool that does not write into its log what it has.

@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 // settings and hooks that our own git obeys: a run may commit to its own branch there, and change nothing else.
 export type History = { common: string; dir: string; branch: string | null };
 
-const git = (cwd: string, ...args: string[]) => promisify(execFile)('git', args, { cwd }).then((r) => r.stdout.trim());
+const git = (cwd: string, ...args: string[]) => promisify(execFile)('git', args, { cwd, windowsHide: true }).then((r) => r.stdout.trim());
 
 export async function historyOf(cwd: string): Promise<History | null> {
   if (!existsSync(join(cwd, '.git'))) return null; // git would go on to look above it

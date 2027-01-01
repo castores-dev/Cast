@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { gitIdentity, makeRemote, sampleCard, setupEnv, sh } from './helpers.ts';
+import { gitIdentity, makeRemote, sampleCard, setupEnv, sh, textIn } from './helpers.ts';
 
 // A company of four levels: director → backend → payments → refunds, with web and
 // orders beside them. Every agent talks to the real MCP endpoint with its own token.
@@ -348,7 +348,7 @@ test('a conflict stops at whoever can solve it and leaves both branches as they 
   assert.match(await good('orders', 'sync_branch'), /你有 2 个还没被收下的提交/);
   await hand('backend', 'orders');
   assert.deepEqual(ahead('backend').slice(-4), ['backend: db again', 'backend: late', 'orders: db', 'orders: o']);
-  assert.equal(readFileSync(join(at('backend'), 'src/server/db.ts'), 'utf8'), 'db = "both"\n');
+  assert.equal(textIn(join(at('backend'), 'src/server/db.ts')), 'db = "both"\n');
 });
 
 test('nothing is merged into unfinished work, nor from a branch that was moved by hand', async () => {

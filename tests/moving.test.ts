@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import type { RunRequest } from '../src/runtimes/types.ts';
-import { gitIdentity, makeRemote, setupEnv, sh, waitFor, writeOrg } from './helpers.ts';
+import { gitIdentity, makeRemote, setupEnv, sh, textIn, waitFor, writeOrg } from './helpers.ts';
 
 // One-shot agents from being handed out to being merged, on whichever subscription can do them.
 const dir = setupEnv();
@@ -112,7 +112,7 @@ test('out of quota half-way: the next subscription goes on in the same worktree,
   assert.deepEqual([shown.runtime, shown.kind, shown.route.skipped], ['codex', 'code', [{ id: 'claude', why: 'limit' }]]);
   await db.query('DELETE FROM runtime_quota'); // the lead runs there, too
   assert.match(await tell('merge_worker', { worker_id: id }), /已合并/);
-  assert.equal(readFileSync(join(tree(), 'half.txt'), 'utf8'), '1\n2\n');
+  assert.equal(textIn(join(tree(), 'half.txt')), '1\n2\n');
 });
 
 test('a picture: by one that can draw, put where the lead wants it, on a branch of its own', async () => {

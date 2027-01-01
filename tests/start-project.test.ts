@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { gitIdentity, makeRemote, setupEnv, sh, waitFor, writeOrg } from './helpers.ts';
+import { gitIdentity, makeRemote, setupEnv, sh, textIn, waitFor, writeOrg } from './helpers.ts';
 
 // A new project from the dashboard, step by step, over the same requests the page sends.
 
@@ -117,7 +117,7 @@ test('a folder on this computer: look, team, off, and a release arrives in the f
     return git(tree, 'rev-parse', 'HEAD');
   };
   await deployCommit(paths('My-Shop').repo, await change('two\n'));
-  assert.equal(readFileSync(join(at, 'web', 'page.ts'), 'utf8'), 'two\n');
+  assert.equal(textIn(join(at, 'web', 'page.ts')), 'two\n');
   assert.equal(sh(at, 'status', '--porcelain'), '');
   assert.equal(execFileSync('git', ['config', '--local', '--list'], { cwd: at, encoding: 'utf8' }).includes('denycurrentbranch'), false, 'the settings of the folder stay as they are');
 
@@ -126,10 +126,10 @@ test('a folder on this computer: look, team, off, and a release arrives in the f
   writeFileSync(join(at, 'README.md'), 'mine, not committed\n');
   await assert.rejects(deployCommit(paths('My-Shop').repo, next), /没提交的改动/);
   assert.equal(readFileSync(join(at, 'README.md'), 'utf8'), 'mine, not committed\n');
-  assert.equal(readFileSync(join(at, 'web', 'page.ts'), 'utf8'), 'two\n');
+  assert.equal(textIn(join(at, 'web', 'page.ts')), 'two\n');
   sh(at, 'checkout', '--', 'README.md');
   await deployCommit(paths('My-Shop').repo, next);
-  assert.equal(readFileSync(join(at, 'web', 'page.ts'), 'utf8'), 'three\n');
+  assert.equal(textIn(join(at, 'web', 'page.ts')), 'three\n');
 });
 
 test('from scratch: an ordinary folder with a first commit, and the rules of the project the CEO comes from', async () => {
@@ -202,5 +202,5 @@ test('when setting up fails half way, nothing of it stays', async () => {
   assert.equal(made.status, 400);
   assert.ok(!existsSync(join(config.projectsDir, 'Half.yaml')) && !existsSync(paths('Half').base) && nothingLeft());
   assert.ok(!(await listProjects(db)).some((p) => p.id === 'Half'));
-  assert.equal(readFileSync(join(at, 'README.md'), 'utf8'), 'one\n');
+  assert.equal(textIn(join(at, 'README.md')), 'one\n');
 });

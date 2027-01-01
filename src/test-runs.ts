@@ -220,7 +220,7 @@ export function testsIn(log: string): TestRun[] {
       // a command in the foreground has a line like this too, and no file: that one comes back by itself
       if (!call || !ev.output_file) continue;
       open.delete(ev.tool_use_id);
-      const own = String(ev.output_file).endsWith(`/tasks/${ev.task_id}.output`);
+      const own = String(ev.output_file).replaceAll('\\', '/').endsWith(`/tasks/${ev.task_id}.output`);
       add(judge(call.command, call.asked, own ? endOf(ev.output_file) : '', code === undefined ? null : code !== '0', ev.written_at ?? at));
     } else if (ev.type === 'item.completed' && ev.item?.type === 'command_execution') {
       const asked = testIn(String(ev.item.command));

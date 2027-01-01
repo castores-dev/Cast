@@ -7,7 +7,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="许可证：MIT" /></a>
   <img src="https://img.shields.io/badge/node-24%2B-339933?logo=nodedotjs&logoColor=white" alt="Node 24+" />
-  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey" alt="平台：macOS、Linux" />
+  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey" alt="平台：macOS、Windows、Linux" />
 </p>
 
 <p align="center">
@@ -47,7 +47,7 @@
 
 <br />
 
-需要 macOS 或 Linux、[Node](https://nodejs.org) 24+、[Git](https://git-scm.com)、[Docker](https://docker.com)，以及已登录付费套餐的 [Claude Code](https://code.claude.com)。
+需要 macOS、Windows 或 Linux、[Node](https://nodejs.org) 24+、[Git](https://git-scm.com)（Windows 上为 Git for Windows）、[Docker](https://docker.com)，以及已登录付费套餐的 [Claude Code](https://code.claude.com)。
 
 ```bash
 git clone https://github.com/castores-dev/castores.git

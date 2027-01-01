@@ -210,7 +210,7 @@ test('its models, with the one it starts with, without a call to a model', { ski
   assert.equal(list.filter((m) => m.usual).length, 1);
 });
 
-test('which program a command starts', () => {
+test('which program a command starts', { skip }, () => {
   const own = (n: string) => (mkdirSync(join(dir, n)), join(dir, n));
   const script = programOf(tool, own('o1'));
   assert.deepEqual([script.bin.startsWith(join(dir, 'o1', 'bin')), script.args, script.pack], [true, [tool], join(dir, 'tool')]);

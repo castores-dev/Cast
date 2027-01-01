@@ -89,7 +89,8 @@ const GIT_READ = ['status', 'diff', 'log', 'show', 'fetch', 'branch', 'rev-parse
 const GIT_WRITE = ['add', 'commit', 'rebase', 'cherry-pick', 'restore', 'stash', 'mv', 'rm'];
 
 // The sign-ins of the further accounts, as the CLIs store them; two slashes begin a path from the root of the disk.
-const ruleFor = (dir: string) => `/${dir.replaceAll('\\', '/').replace(/^(?!\/)/, '/')}`; // an absolute path begins with // there
+// On Windows C:\Users is /c/Users there.
+export const ruleFor = (dir: string) => `/${dir.replaceAll('\\', '/').replace(/^([A-Za-z]):/, (_, drive) => `/${drive.toLowerCase()}`).replace(/^(?!\/)/, '/')}`;
 const signIns = () => ['.credentials.json', 'auth.json'].map((f) => `Read(${ruleFor(config.accountsDir)}/**/${f})`);
 // the user's skills are for reading only
 const untouched = () => ['Edit', 'Write'].map((tool) => `${tool}(${ruleFor(skillsHome())}/**)`);

@@ -1,6 +1,6 @@
 # Cast (Castores)
 
-> Local coordinator for coding agents. A main agent splits requests into tasks, agents of one or several vendors work on them through controlled shared context, and the user approves decisions and releases on a dashboard. Runs on macOS and Linux with Node 24+, Docker and the user's own subscriptions. MIT.
+> Local coordinator for coding agents. A main agent splits requests into tasks, agents of one or several vendors work on them through controlled shared context, and the user approves decisions and releases on a dashboard. Runs on macOS, Windows and Linux with Node 24+, Docker and the user's own subscriptions. MIT.
 
 To install Cast for a user, follow INSTALL_FOR_AGENTS.md step by step.
 

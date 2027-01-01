@@ -22,12 +22,16 @@ export async function bytesAt(repoDir: string, sha: string, path: string): Promi
   return exec('git', ['cat-file', 'blob', `${sha}:${path}`], { cwd: repoDir, maxBuffer: 32 * 1024 * 1024, windowsHide: true, encoding: 'buffer' }).then((r) => r.stdout, () => null);
 }
 
+// Windows takes no path of more than 260 characters from a program that does not ask for it; a worktree is deep enough
+// down for some. The clone keeps the setting, and its worktrees go by it.
+export const CLONE_FLAGS = process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : [];
+
 // The coordinator works in its own clone so it never touches the user's checkout
 // (and the clone has no .env, since that file is not in the repo).
 export async function ensureClone(repoUrl: string, repoDir: string): Promise<void> {
   if (!existsSync(repoDir)) {
     mkdirSync(dirname(repoDir), { recursive: true });
-    await exec('git', ['clone', repoUrl, repoDir], { windowsHide: true });
+    await exec('git', ['clone', ...CLONE_FLAGS, repoUrl, repoDir], { windowsHide: true });
   } else {
     await git(repoDir, 'fetch', 'origin', '--prune');
   }

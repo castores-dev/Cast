@@ -2,12 +2,12 @@ import { createWriteStream, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { spawn, spawnSync } from 'cross-spawn';
 import type { RateLimitInfo } from '../quota.ts';
 import { specOf } from './catalog.ts';
 import { CLAUDE_LIMIT_TEXT, claudeLimitResetAt, parseClaudeRateLimit } from './claude-limits.ts';
 import { agentEnv, runCli } from './env.ts';
 import type { OwnSkill } from './own-skills.ts';
+import { start, stop } from './start.ts';
 import type { Account, AskOutcome, AskRequest, Model, ProbeResult, RunOutcome, RunRequest, Runtime } from './types.ts';
 
 const ASK_TIMEOUT_MS = 5 * 60_000;
@@ -73,15 +73,10 @@ export class ClaudeCodeRuntime implements Runtime {
     if (req.kind === 'search') args.push('--tools', 'WebSearch,WebFetch'); // nothing else is there, whatever a page says
 
     const log = createWriteStream(req.logPath, { flags: 'a' });
-    const child = spawn(this.bin, args, { cwd: req.cwd, env: agentEnv({ ...req.env, ...this.signIn }), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const child = start(this.bin, args, { cwd: req.cwd, env: agentEnv({ ...req.env, ...this.signIn }), stdio: ['pipe', 'pipe', 'pipe'] });
     child.stdin!.end(req.prompt);
 
-    const kill = () => {
-      if (child.pid === undefined || child.exitCode !== null) return;
-      // On Windows the CLI may sit behind a .cmd shim: kill the whole tree.
-      if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F']);
-      else child.kill('SIGTERM');
-    };
+    const kill = () => stop(child);
     req.signal.addEventListener('abort', kill, { once: true });
     if (req.signal.aborted) kill(); // while it was being prepared
 
@@ -198,7 +193,7 @@ ${stderr}`;
   // Asks what the terminal asks it when it opens: no model is called.
   private talk<T>(what: (ask: (request: object) => Promise<any>) => Promise<T>): Promise<T> {
     const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--mcp-config', noTools(), '--strict-mcp-config'];
-    const child = spawn(this.bin, args, { cwd: tmpdir(), env: agentEnv(this.signIn), stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+    const child = start(this.bin, args, { cwd: tmpdir(), env: agentEnv(this.signIn), stdio: ['pipe', 'pipe', 'ignore'] });
     const waiting = new Map<string, (answer: any) => void>();
     const gone = new Promise<never>((_, reject) => {
       const end = () => reject(new Error('it did not answer'));
@@ -220,7 +215,7 @@ ${stderr}`;
       waiting.set(id, resolve);
       child.stdin!.write(`${JSON.stringify({ type: 'control_request', request_id: id, request })}\n`);
     });
-    return Promise.race([what(ask), gone]).finally(() => child.kill());
+    return Promise.race([what(ask), gone]).finally(() => stop(child));
   }
 
   // A one-word call on the cheapest model with a minimal system prompt and no tools: when the
@@ -234,7 +229,7 @@ ${stderr}`;
       '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
     ];
     return new Promise((resolve) => {
-      const child = spawn(this.bin, args, { cwd: tmpdir(), env: agentEnv(this.signIn), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+      const child = start(this.bin, args, { cwd: tmpdir(), env: agentEnv(this.signIn), stdio: ['pipe', 'pipe', 'pipe'] });
       child.stdin!.end('ok');
       let info: RateLimitInfo | undefined;
       let result: any = null;
@@ -249,7 +244,7 @@ ${stderr}`;
           // not JSON
         }
       });
-      const timer = setTimeout(() => child.kill(), 120_000);
+      const timer = setTimeout(() => stop(child), 120_000);
       child.on('error', (e) => {
         clearTimeout(timer);
         resolve({ ok: false, error: e.message });
@@ -270,12 +265,12 @@ ${stderr}`;
       '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
     ];
     return new Promise((resolve) => {
-      const child = spawn(this.bin, args, { cwd: tmpdir(), env: agentEnv(this.signIn), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+      const child = start(this.bin, args, { cwd: tmpdir(), env: agentEnv(this.signIn), stdio: ['pipe', 'pipe', 'pipe'] });
       child.stdin!.end(req.prompt);
       let [stdout, stderr] = ['', ''];
       child.stdout!.setEncoding('utf8').on('data', (d) => (stdout += d));
       child.stderr!.on('data', (d) => (stderr += d));
-      const timer = setTimeout(() => child.kill(), ASK_TIMEOUT_MS);
+      const timer = setTimeout(() => stop(child), ASK_TIMEOUT_MS);
       child.on('error', (e) => {
         clearTimeout(timer);
         resolve({ data: null, error: e.message, costUsd: 0 });

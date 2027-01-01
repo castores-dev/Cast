@@ -27,7 +27,7 @@ test('exit code 75 restarts the child; exit 0 ends supervision', async () => {
 test('stopping the supervisor stops the child and does not start it again', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'coord-sup-'));
   const script = join(dir, 'child.mjs');
-  writeFileSync(script, 'setInterval(() => {}, 1000);');
+  writeFileSync(script, "process.on('disconnect', () => process.exit(0)); setInterval(() => {}, 1000);"); // on Windows it is told that way
   const stop = new AbortController();
   const exits: number[] = [];
   setTimeout(() => stop.abort(), 500);

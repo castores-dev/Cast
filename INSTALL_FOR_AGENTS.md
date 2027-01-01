@@ -26,7 +26,7 @@ Tell the user before you install: agents run under their user account with a lis
 
 ## 1. Check the computer
 
-macOS or Linux. Windows is untested.
+macOS, Linux or Windows 10/11. On Windows, run every command here in Git Bash, which comes with Git for Windows (`C:\Program Files\Git\bin\bash.exe`): the agents need it as well. WSL is not needed.
 
 ```bash
 node --version      # 24 or newer
@@ -38,7 +38,8 @@ claude --version    # Claude Code, required
 | Missing | Fix |
 |---|---|
 | Node 24+ | https://nodejs.org, or the version manager that is there already (`nvm install 24`, `fnm install 24`, `brew install node`) |
-| Docker | macOS: Docker Desktop, https://docker.com. Linux: Docker Engine with the Compose plugin. **User:** open Docker Desktop once and accept its terms |
+| Git | https://git-scm.com. Windows: Git for Windows, `winget install Git.Git`, then open a new terminal |
+| Docker | macOS and Windows: Docker Desktop, https://docker.com. Linux: Docker Engine with the Compose plugin. **User:** open Docker Desktop once and accept its terms; on Windows it may ask for WSL 2 and a restart. It is only used for the database: see [Without Docker](#without-docker) |
 | Claude Code | `npm install -g @anthropic-ai/claude-code` |
 
 ## 2. Install
@@ -56,7 +57,7 @@ npm run setup
 
 **User:** if `Signed in to Claude Code` is marked `✗`, ask them to run `claude auth login` in a terminal and finish the sign-in in the browser. A paid plan is needed.
 
-Codex is optional. It takes on work and reviews releases as a second vendor. If the user has a plan: `npm install -g @openai/codex`, then **user:** `codex login`.
+Codex is optional. It takes on work and reviews releases as a second vendor. If the user has a plan: `npm install -g @openai/codex`, then **user:** `codex login`. On Windows, Cast uses it only on Windows 11 24H2 or later with current updates: its sandbox needs them.
 
 ## 3. Start
 
@@ -78,7 +79,13 @@ PORT=$(grep '^PORT=' .env | cut -d= -f2)
 curl -s --retry 30 --retry-delay 1 --retry-connrefused "http://127.0.0.1:$PORT/api/system"
 ```
 
-Ready when it returns JSON with `"supervised":true`. The dashboard is at `http://127.0.0.1:<PORT>/desk/`. Give the user this address, or open it for them (`open` on macOS, `xdg-open` on Linux).
+Ready when it returns JSON with `"supervised":true`. The dashboard is at `http://127.0.0.1:<PORT>/desk/`. Give the user this address, or open it for them (`open` on macOS, `xdg-open` on Linux, `start` on Windows).
+
+On Windows, this one command takes the place of the second and third block. It starts Cast without a window, waits until it answers and prints the address:
+
+```bash
+npm run background:start
+```
 
 **Start at login** (macOS, ask first). Stop the copy in the background, then install the launch agent, which starts Cast at once:
 
@@ -87,7 +94,27 @@ kill "$(cat logs/coordinator.pid)" && sleep 5
 npm run autostart:mac:install
 ```
 
+On Windows, ask first too, then:
+
+```bash
+npm run autostart:install
+```
+
+It needs no administrator and appears in the Task Manager under Startup apps as `Castores`. Docker Desktop has its own setting for starting at sign-in.
+
 Linux has no script for this. Agents only run while the computer is awake.
+
+### Without Docker
+
+Any PostgreSQL 17 on this computer will do, for example where Docker cannot be installed or its images cannot be downloaded. Create a database and its owner with the password from `.env`, without printing it, and point `.env` to the port of that PostgreSQL. **User:** types the password of `postgres` when `psql` asks for it.
+
+```bash
+PW=$(grep '^POSTGRES_PASSWORD=' .env | cut -d= -f2)
+psql -h 127.0.0.1 -U postgres -c "CREATE ROLE coord LOGIN PASSWORD '$PW'" -c "CREATE DATABASE coordinator OWNER coord"
+sed -i.bak -E 's/@127\.0\.0\.1:[0-9]+/@127.0.0.1:5432/' .env && rm .env.bak
+```
+
+Leave out `npm run db:up`. `npm run setup` then accepts the database in place of Docker.
 
 ## 4. Connect a project
 
@@ -127,7 +154,7 @@ Run these in the `castores` folder, with `PORT` set as in step 3.
 |---|---|
 | Status | `curl -s http://127.0.0.1:$PORT/api/system` |
 | Log | `tail -n 50 logs/coordinator.log` |
-| Stop | `kill "$(cat logs/coordinator.pid)"`. With start at login: `npm run autostart:mac:remove` |
+| Stop | `kill "$(cat logs/coordinator.pid)"`. With start at login: `npm run autostart:mac:remove`. Windows: `npm run background:stop` |
 | Start again | The command from step 3 |
 | Restart, waiting for running steps | `curl -s -X POST -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:$PORT/api/system/restart` |
 | Update | `git pull && npm install`, then restart |
@@ -145,7 +172,11 @@ A change in `.env` counts after a full stop and start.
 
 | Symptom | Cause and fix |
 |---|---|
-| `docker info` fails | Docker is not running. macOS: `open -a Docker`, wait up to a minute |
+| `docker info` fails | Docker is not running. macOS: `open -a Docker`, Windows: `docker desktop start`; wait up to a minute |
+| `db:up` cannot download the image | The network does not reach Docker Hub: see [Without Docker](#without-docker) |
+| Windows: `npm.ps1 cannot be loaded` | PowerShell runs no scripts. Use Git Bash, or `npm.cmd` in place of `npm` |
+| Windows: Codex is listed as `Does not start` | Its sandbox needs Windows 11 24H2 or later with current updates. Cast works without Codex |
+| Windows: `Git Bash` is marked `✗` | Git is there without its Bash. Install Git for Windows, or set `CLAUDE_CODE_GIT_BASH_PATH` to its `bash.exe` |
 | `set POSTGRES_PASSWORD in .env` | `.env` is missing: `npm run setup` |
 | Port in use | Another program took it after setup. Change `PORT`, or `DB_PORT` and the port in both database addresses, in `.env` |
 | `password authentication failed` | The Docker volume is from an earlier installation with another password. Use the old `.env`, or, only after the user agrees to lose that data, `docker compose down -v` |
@@ -159,6 +190,7 @@ Ask first, and name what is lost: tasks, decisions, shared memory and unmerged b
 
 ```bash
 npm run autostart:mac:remove      # if it starts at login; otherwise stop it as above
+npm run autostart:remove          # the same on Windows
 docker compose down -v            # -v deletes the database; leave it out to keep the data
 ```
 

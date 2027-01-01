@@ -1,7 +1,8 @@
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { emitChange } from './bus.ts';
 import type { Db } from './db/pool.ts';
+import { clear } from './files.ts';
 import { ownSkills, type OwnOne } from './own-skills.ts';
 import { currentOrg, paths } from './project.ts';
 import { markLimited, recordRateLimit } from './quota.ts';
@@ -58,7 +59,7 @@ export async function weighStep(db: Db, means: Means): Promise<boolean> {
       await look(list);
       emitChange({ projectId: '*', type: 'skill' });
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      clear(dir);
     }
     return true;
   }

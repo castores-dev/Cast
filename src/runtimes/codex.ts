@@ -1,13 +1,13 @@
-import { createWriteStream, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { createWriteStream, existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { spawn, spawnSync } from 'cross-spawn';
 import type { RateLimitInfo } from '../quota.ts';
 import { specOf } from './catalog.ts';
 import { agentEnv, runCli, TOOL_CALL_MS } from './env.ts';
 import { commitPaths, historyOf } from './history.ts';
 import { skillsIn, type OwnSkill } from './own-skills.ts';
+import { onWindows, start, stop } from './start.ts';
 import type { Account, Model, ProbeResult, RunOutcome, RunRequest, Runtime } from './types.ts';
 
 // Drives the OpenAI Codex CLI headless (`codex exec --json`) on the user's ChatGPT login: one-shot workers and
@@ -47,12 +47,12 @@ const CAPABILITIES = 'modelProvider/capabilities/read'; // whether it offers web
 // No model is called, so this costs nothing.
 function askCodex(bin: string, signIn: Record<string, string>, methods: string[]): Promise<any[]> {
   return new Promise((resolve) => {
-    const child = spawn(bin, ['app-server'], { env: agentEnv(signIn), stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+    const child = start(bin, ['app-server'], { env: agentEnv(signIn), stdio: ['pipe', 'pipe', 'ignore'] });
     const answers: any[] = methods.map(() => undefined);
     const waiting = new Set(methods.keys());
     const finish = () => {
       clearTimeout(timer);
-      child.kill();
+      stop(child);
       resolve(answers);
     };
     const timer = setTimeout(finish, 15_000);
@@ -85,16 +85,21 @@ export const readCodexLimits = async (bin: string, signIn: Record<string, string
 // disk, our .env and its own login included (tried 2026-12-29). So: nothing but the system's files,
 // the installed tools, the worktree and the git data behind it; no network.
 const DENIED = ['**/.env', '**/.env.*'];
-// Single files of the clone can be opened for a commit in the macOS sandbox. Elsewhere that is untried, and work that
-// cannot be committed is lost: there codex reviews and answers, and leaves the code to others.
+// Single files of the clone can be opened for a commit in the macOS sandbox. On Windows git then cannot move the branch,
+// on Linux it is untried, and work that cannot be committed is lost: there codex reviews and answers, and leaves the
+// code to others.
 const COMMITS = process.platform === 'darwin';
-const TOOLS = ['/opt/homebrew', '/usr/local', '/home/linuxbrew/.linuxbrew', '/Library/Developer/CommandLineTools'];
+const TOOLS = onWindows ? [dirname(realpathSync.native(process.execPath))] : ['/opt/homebrew', '/usr/local', '/home/linuxbrew/.linuxbrew', '/Library/Developer/CommandLineTools'];
+// Of codex's three sandboxes on Windows only the one that Windows 11 itself brings along (MXC) keeps to such rules: the
+// other two want the whole disk to be readable, and refuse every command (tried 2027-01-01 with 0.180.0).
+const SANDBOX = onWindows ? ['-c', 'windows.sandbox="mxc"'] : [];
+const NO_SANDBOX = 'Codex needs Windows 11 24H2 or later with current updates: before that nothing would keep it from reading your files';
 
 export function codexPermissions(write: boolean, denied: string[], readable: string[], writable: string[] = [], kept: string[] = []): string[] {
   const toml = (o: Record<string, string>) => `{${Object.entries(o).map(([k, v]) => `${JSON.stringify(k)}=${v.startsWith('{') ? v : JSON.stringify(v)}`).join(',')}}`;
   const inside = Object.fromEntries([['.', write ? 'write' : 'read'], ...denied.map((p) => [p, 'deny'])]);
   const filesystem = { ':minimal': 'read', ...Object.fromEntries([...readable.map((p) => [p, 'read']), ...writable.map((p) => [p, 'write']), ...kept.map((p) => [p, 'read'])]), ':workspace_roots': toml(inside) };
-  return ['-c', 'default_permissions="coordinator"', '-c', `permissions.coordinator.filesystem=${toml(filesystem)}`];
+  return ['-c', 'default_permissions="coordinator"', '-c', `permissions.coordinator.filesystem=${toml(filesystem)}`, ...SANDBOX];
 }
 
 // Its events do not say when they happened; the log does (test-runs.ts).
@@ -180,19 +185,14 @@ export class CodexRuntime implements Runtime {
     const commits = write && COMMITS && history ? commitPaths(history) : { write: [], keep: [] };
     const permissions = codexPermissions(write, req.deniedPaths ?? DENIED, readable, commits.write, commits.keep);
     const log = createWriteStream(req.logPath, { flags: 'a' });
-    const child = spawn(this.bin, this.args(req, permissions), {
+    const child = start(this.bin, this.args(req, permissions), {
       cwd: req.cwd,
       // git gives up on a config it may not read
       env: { ...agentEnv({ ...req.env, ...this.signIn, ...(req.token && { [TOKEN_VAR]: req.token }) }), GIT_CONFIG_GLOBAL: '/dev/null' },
       stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: true,
     });
     child.stdin!.end(prompt);
-    const kill = () => {
-      if (child.pid === undefined || child.exitCode !== null) return;
-      if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F']);
-      else child.kill('SIGTERM');
-    };
+    const kill = () => stop(child);
     req.signal.addEventListener('abort', kill, { once: true });
     if (req.signal.aborted) kill(); // while it was being prepared
 
@@ -285,11 +285,17 @@ export class CodexRuntime implements Runtime {
     return readdirSync(dir).filter((f) => /\.(png|jpe?g|webp)$/i.test(f)).map((f) => join(dir, f)).sort((a, b) => at(a) - at(b));
   }
 
+  // Whether commands run in the sandbox at all on this computer.
+  private async fenced(): Promise<boolean> {
+    return !onWindows || (await runCli(this.bin, ['sandbox', ...codexPermissions(false, [], []), '-P', 'coordinator', '--', 'cmd.exe', '/d', '/c', 'exit 0'], this.signIn)).ok;
+  }
+
   async account(): Promise<Account> {
-    const [login, [limits, offers]] = await Promise.all([runCli(this.bin, ['login', 'status'], this.signIn), askCodex(this.bin, this.signIn, [LIMITS, CAPABILITIES])]);
+    const [login, [limits, offers], fenced] = await Promise.all([runCli(this.bin, ['login', 'status'], this.signIn), askCodex(this.bin, this.signIn, [LIMITS, CAPABILITIES]), this.fenced()]);
     const info = parseCodexRateLimits(limits);
     const can = { code: COMMITS, review: true, research: true, search: offers?.webSearch, image: offers?.imageGeneration };
-    return { installed: login.installed, loggedIn: login.ok, plan: (info?.raw as any)?.plan ?? null, info: info ?? undefined, can, standing: true, sees: true };
+    const trouble = login.installed && !fenced ? { trouble: NO_SANDBOX } : {};
+    return { installed: login.installed, loggedIn: login.ok && fenced, plan: (info?.raw as any)?.plan ?? null, info: info ?? undefined, can, standing: true, sees: true, ...trouble };
   }
 
   async models(): Promise<Model[]> {
@@ -317,7 +323,7 @@ export class CodexRuntime implements Runtime {
     if (info?.status === 'rejected') return { ok: false, error: 'usage limit reached', info, resetAt: info.resetsAt ?? null };
     const model = specOf('codex').probeModel || null;
     return new Promise((resolve) => {
-      const child = spawn(this.bin, this.args({ cwd: tmpdir(), model, effort: null }, codexPermissions(false, DENIED, [])), { env: agentEnv(this.signIn), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+      const child = start(this.bin, this.args({ cwd: tmpdir(), model, effort: null }, codexPermissions(false, DENIED, [])), { env: agentEnv(this.signIn), stdio: ['pipe', 'pipe', 'pipe'] });
       child.stdin!.end('Reply with the single word ok.');
       let message = '';
       let error = '';
@@ -331,7 +337,7 @@ export class CodexRuntime implements Runtime {
         }
       });
       child.stderr!.on('data', (d) => (error ||= String(d).slice(0, 300)));
-      const timer = setTimeout(() => child.kill(), 120_000);
+      const timer = setTimeout(() => stop(child), 120_000);
       child.on('error', (e) => {
         clearTimeout(timer);
         resolve({ ok: false, error: e.message });

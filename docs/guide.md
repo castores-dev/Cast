@@ -39,14 +39,30 @@ Team, rules, limits and allowed commands are in `projects/<name>.yaml`. Most of 
 
 The dashboard is at http://127.0.0.1:7788/desk/. The port is `PORT` in `.env`. The previous dashboard stays available at `/`.
 
-### Start at login (macOS)
+### Start at login
 
 The computer must stay awake for agents to run.
 
 ```bash
+# macOS
 npm run autostart:mac:install
 npm run autostart:mac:remove
+
+# Windows
+npm run autostart:install
+npm run autostart:remove
 ```
+
+### In the background (Windows)
+
+`npm start` runs in the terminal that started it. Without a window:
+
+```bash
+npm run background:start
+npm run background:stop
+```
+
+The output goes to `logs\coordinator.log`.
 
 ### Update
 
@@ -124,11 +140,12 @@ Cast is not affiliated with, endorsed by or supported by any of these vendors.
 Cast 0.2 is an early release, used daily on macOS with one production project.
 
 - Releases push to `main`. Pull requests are planned.
-- On Linux, Codex does not write code or commit: team members that do need Claude Code there.
+- On Linux and Windows, Codex does not write code or commit: team members that do need Claude Code there.
+- On Windows, Codex needs Windows 11 24H2 or later with current updates. Elsewhere its sandbox cannot keep it to the project, and Cast does not use it.
 - Other CLIs are experimental and work on macOS only.
 - Preview is for web pages. Pictures need macOS, or an installed Chrome, Edge or Chromium.
 - Role prompts and tool responses are in Chinese. Agents write in the project language.
-- Linux is covered by automated tests only. Windows is untested.
+- Linux and Windows are covered by automated tests, not by daily use.
 - No installer or desktop app.
 
 ## Developing

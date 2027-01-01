@@ -110,7 +110,7 @@ test('new-project: a folder on this computer', async () => {
   sh(own, 'add', '.');
   sh(own, ...gitIdentity, 'commit', '-qm', 'a');
   const place = await locate('folder', join(own, 'src'));
-  assert.match(place.folder!, /mine\/own$/, 'the project, not the part of it that was chosen');
+  assert.match(place.folder!, /mine[\\/]own$/, 'the project, not the part of it that was chosen');
   assert.equal(place.repo, place.folder);
 
   // it comes from a server: the team works with that, and what only this computer has is counted
@@ -142,7 +142,7 @@ test('where a project is, in short', () => {
   for (const repo of ['https://github.com/you/shop.git', 'git@github.com:you/shop.git', 'ssh://git@github.com:22/you/shop', 'https://me:secret@github.com/you/shop'])
     assert.deepEqual(at(repo), ['shop', 'you/shop', 'main', 'https://github.com/you/shop/tree/main'], repo);
   assert.deepEqual(at('https://git.example.com/a/b/shop.git'), ['shop', 'git.example.com/a/b/shop', 'main', null]);
-  assert.deepEqual(at(join(homedir(), 'code', 'shop')), ['shop', '~/code/shop', 'main', null]);
+  assert.deepEqual(at(join(homedir(), 'code', 'shop')), ['shop', join('~', 'code', 'shop'), 'main', null]);
 });
 
 // A repository with these files, one commit for each list.

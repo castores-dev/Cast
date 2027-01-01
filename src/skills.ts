@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { emitChange } from './bus.ts';
 import { config } from './config.ts';
 import type { Db } from './db/pool.ts';
+import { clear, move } from './files.ts';
 import { Trouble } from './language.ts';
 import { logFile, readLog } from './log-store.ts';
 import { lastLook, noteOwnUses, offFor } from './own-skills.ts';
@@ -186,10 +187,13 @@ export const folderOf = (s: Pick<Skill, 'name' | 'version_id'>): string => join(
 async function dropFolder(dir: string): Promise<void> {
   const open = async (at: string): Promise<void> => {
     await chmod(at, 0o755);
-    for (const e of await readdir(at, { withFileTypes: true })) if (e.isDirectory()) await open(join(at, e.name));
+    for (const e of await readdir(at, { withFileTypes: true })) {
+      if (e.isDirectory()) await open(join(at, e.name));
+      else if (process.platform === 'win32') await chmod(join(at, e.name), 0o644); // there it is the file that refuses, not its folder
+    }
   };
   await open(dir).catch(() => undefined);
-  await rm(dir, { recursive: true, force: true });
+  clear(dir);
 }
 
 const laying = new Map<number, Promise<string>>();
@@ -210,7 +214,7 @@ export function layOut(db: Db, s: Pick<Skill, 'name' | 'version_id' | 'hash'>): 
       await writeFile(to, f.data, { mode: canRun(f) ? 0o555 : 0o444 });
     }
     await dropFolder(dir);
-    await rename(fresh, dir);
+    await move(fresh, dir);
     for (const d of folders) await chmod(d.replace(fresh, dir), 0o555);
     return dir;
   };

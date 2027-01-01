@@ -3,6 +3,7 @@ import { readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { gunzip, gunzipSync, gzip } from 'node:zlib';
+import { move } from './files.ts';
 import { wordsFor } from './language.ts';
 import { currentOrg, paths } from './project.ts';
 
@@ -57,7 +58,7 @@ export async function packLog(file: string): Promise<{ before: number; after: nu
     if (!(await whole(back)).equals(data)) throw new Error('the compressed log is not the same');
     if ((await stat(file)).size !== data.length) throw new Error('somebody is still writing the log');
     await utimes(part, atime, mtime);
-    await rename(part, packed(file));
+    await move(part, packed(file));
     await rm(file);
     return { before: data.length, after: back.length };
   } finally {

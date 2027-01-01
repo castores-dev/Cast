@@ -73,7 +73,7 @@ test('a tool that nobody knows yet: added by its command, tried after the ones t
   assert.equal(subs.addSubscription(id, 'Work'), `${id}-2`);
   // each of its accounts has a home directory, the first one, too
   assert.deepEqual([subs.accountEnv(id), subs.accountEnv(`${id}-2`)], [{ HOME: join(config.accountsDir, id) }, { HOME: join(config.accountsDir, `${id}-2`) }]);
-  assert.match(subs.loginCommand('copilot', 'darwin'), /^HOME=\S+copilot copilot login$/);
+  assert.match(subs.loginCommand('copilot', 'darwin'), /^HOME=\S+copilot'? copilot login$/);
 
   subs.orderSubscriptions([id, 'claude', 'codex', `${id}-2`]);
   signedIn(id);

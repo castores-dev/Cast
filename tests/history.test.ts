@@ -8,7 +8,7 @@ import { commitPaths, historyOf } from '../src/runtimes/history.ts';
 import { gitIdentity, sh } from './helpers.ts';
 
 test('a commit in a worktree needs its own branch and nothing that our own git obeys', async () => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'coord-history-')));
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'coord-history-')));
   const [repo, tree] = [join(dir, 'repo'), join(dir, 'tree')];
   execFileSync('git', ['init', '-q', '-b', 'main', repo]);
   writeFileSync(join(repo, 'a'), 'a');
@@ -21,8 +21,9 @@ test('a commit in a worktree needs its own branch and nothing that our own git o
   const history = await historyOf(tree);
   assert.deepEqual(history, { common: git, dir: join(git, 'worktrees/tree'), branch: 'refs/heads/coord/w-1' });
   const { write, keep } = commitPaths(history!);
-  assert.deepEqual(write.map((p) => p.slice(git.length + 1)), ['objects', 'worktrees/tree', 'refs/heads/coord/w-1', 'refs/heads/coord/w-1.lock', 'logs/refs/heads/coord/w-1']);
-  assert.deepEqual(keep.map((p) => p.slice(git.length + 1)), ['worktrees/tree/commondir', 'worktrees/tree/gitdir', 'worktrees/tree/config.worktree']);
+  const inGit = (p: string) => p.slice(git.length + 1).replaceAll('\\', '/');
+  assert.deepEqual(write.map(inGit), ['objects', 'worktrees/tree', 'refs/heads/coord/w-1', 'refs/heads/coord/w-1.lock', 'logs/refs/heads/coord/w-1']);
+  assert.deepEqual(keep.map(inGit), ['worktrees/tree/commondir', 'worktrees/tree/gitdir', 'worktrees/tree/config.worktree']);
   assert.ok(existsSync(join(git, 'refs/heads/coord')));
 
   // the clone itself, a commit that no branch holds, and a directory that is no worktree

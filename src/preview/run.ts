@@ -1,6 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-
-const onWindows = process.platform === 'win32';
+import { onWindows } from '../runtimes/start.ts';
 
 // The first process of the group waits on a pipe that nobody writes to. It ends when the coordinator does, even when
 // that was killed and could not clean up; a program left behind would keep its port, and the next preview from starting.

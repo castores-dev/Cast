@@ -1,4 +1,4 @@
-import { spawnSync, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
 import { createServer, get as httpGet, type Server } from 'node:http';
 import { get as httpsGet } from 'node:https';
@@ -16,6 +16,7 @@ import { onlyOwnPages } from '../origin.ts';
 import { currentOrg, paths, type Org } from '../project.ts';
 import { tailscaleAddress } from '../remote.ts';
 import { agentEnv } from '../runtimes/env.ts';
+import { onWindows, stop } from '../runtimes/start.ts';
 import { lastEvent, listAgents, logEvent } from '../store.ts';
 import { projectPath } from '../workers.ts';
 import { findHow, folderTree, MAX_COMMAND, type How, type Tree } from './how.ts';
@@ -108,7 +109,6 @@ function fileServer(root: string, denied: string[]): Promise<Server> {
 }
 
 const whole = ({ install, command }: How): string | null => (install && command ? `${install} && ${command}` : command);
-const onWindows = process.platform === 'win32';
 // The program and everything it has started.
 function signal(run: Run, name: NodeJS.Signals | 0): boolean {
   if (!run.child?.pid) return false;
@@ -130,7 +130,7 @@ export class Previews {
   #idle: NodeJS.Timeout;
   #idleMs: number;
   #told = new Map<string, NodeJS.Timeout>();
-  #last = () => this.#runs.forEach((r) => signal(r, 'SIGTERM')); // also when the coordinator ends on an error
+  #last = () => this.#runs.forEach((r) => (onWindows ? r.child && stop(r.child) : signal(r, 'SIGTERM'))); // also when the coordinator ends on an error
 
   constructor(db: Db, { dashboard = config.port, closed = () => [], picture = shoot, idleMs = IDLE_MS }: { dashboard?: number; closed?: () => number[]; picture?: Shoot; idleMs?: number } = {}) {
     this.#db = db;
@@ -344,7 +344,7 @@ export class Previews {
   // Asks it to stop, and makes it when it does not.
   async #kill(run: Run): Promise<void> {
     if (!run.child?.pid) return;
-    if (onWindows) return void spawnSync('taskkill', ['/pid', String(run.child.pid), '/T', '/F']);
+    if (onWindows) return stop(run.child);
     signal(run, 'SIGTERM');
     const until = Date.now() + STOP_MS;
     while (signal(run, 0)) {

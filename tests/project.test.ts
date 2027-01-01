@@ -119,7 +119,7 @@ test('accounts: agents name a vendor, the settings decide which account does the
   const claude2 = addSubscription('claude', '公司');
   assert.deepEqual(listSubscriptions().map((s) => s.name), ['Claude Code', '公司', 'Codex CLI', 'Codex CLI 2']);
   assert.deepEqual(accountEnv(second), { CODEX_HOME: join(config.accountsDir, second) });
-  assert.equal(loginCommand(claude2, 'linux'), `CLAUDE_CONFIG_DIR=${join(config.accountsDir, claude2)} claude auth login`);
+  assert.equal(loginCommand(claude2, 'linux').replaceAll("'", ''), `CLAUDE_CONFIG_DIR=${join(config.accountsDir, claude2)} claude auth login`);
   assert.match(loginCommand(claude2, 'win32'), /^\$env:CLAUDE_CONFIG_DIR='.*claude-2'; claude auth login$/);
   assert.throws(() => renameSubscription('codex', '公司'), /已经有一个/);
   assert.throws(() => renameSubscription('codex', 'x'.repeat(25)), /最多 24/);

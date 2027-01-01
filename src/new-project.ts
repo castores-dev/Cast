@@ -1,17 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { stringify } from 'yaml';
 import { emitChange } from './bus.ts';
 import { config } from './config.ts';
 import type { Db } from './db/pool.ts';
-import { ensureName, git } from './git.ts';
+import { clear, move } from './files.ts';
+import { CLONE_FLAGS, ensureName, git } from './git.ts';
 import { Trouble, wordsFor, type Language } from './language.ts';
 import { entryOf, firstTeam, orgTemplates } from './org-edit.ts';
 import { accountFor, initProject, listOrgIds, loadOrg, parseOrg, paths, type LeadConfig, type Org } from './project.ts';
+import { onWindows } from './runtimes/start.ts';
 import { commandsOf, KITS, scan, type Scan } from './scan.ts';
 import { getDirector, listProjects, requestWake } from './store.ts';
 import { MAX_ANSWER, type Pace } from './suggest.ts';
@@ -26,7 +28,7 @@ export const languages = ['en', 'zh'] as const;
 // `repo`: what the team clones and releases to. `folder`: it is a folder on this computer itself.
 export type Place = { repo: string; name: string; folder?: string; isNew?: boolean; unseen?: { files: number; commits: number } };
 
-export const shortPath = (path: string) => (path === homedir() || path.startsWith(`${homedir()}/`) ? `~${path.slice(homedir().length)}` : path);
+export const shortPath = (path: string) => (path === homedir() || path.startsWith(homedir() + sep) ? `~${path.slice(homedir().length)}` : path);
 const fromHome = (path: string) => resolve(path.trim().replace(/^~(?=$|[/\\])/, homedir()));
 const isEmpty = (folder: string) => !readdirSync(folder).some((f) => f !== '.DS_Store');
 const nothingYet = () => new Trouble('There is nothing in this project yet: it needs at least one commit on a branch called main.', '这个项目还是空的：main 分支上至少要有一次提交');
@@ -48,7 +50,7 @@ export function addressOf(text: string): string {
   return address.replace(/[?#].*$/, '').replace(/\/+$/, '');
 }
 // The same repository can be written in several ways.
-const sameAs = (repo: string) => (existsSync(repo) ? realpathSync(repo) : repo.replace(/^\w+:\/\//, '').replace(/^[^@/]*@/, '').replace(/:(\d+\/)?/, '/').replace(/^www\./, '').replace(/\.git$/, '').toLowerCase());
+const sameAs = (repo: string) => (existsSync(repo) ? realpathSync.native(repo) : repo.replace(/^\w+:\/\//, '').replace(/^[^@/]*@/, '').replace(/:(\d+\/)?/, '/').replace(/^www\./, '').replace(/\.git$/, '').toLowerCase());
 
 async function folderAt(text: string): Promise<Place> {
   const path = fromHome(text);
@@ -56,11 +58,12 @@ async function folderAt(text: string): Promise<Place> {
   if (isEmpty(path)) return { repo: path, name: basename(path), folder: path, isNew: true }; // a project that starts here
   const ask = (...args: string[]) => git(path, ...args).catch(() => '');
   if ((await ask('rev-parse', '--is-bare-repository')) === 'true') return { repo: path, name: nameIn(path) };
-  const top = await ask('rev-parse', '--show-toplevel');
+  const top = await ask('rev-parse', '--show-toplevel').then((t) => t && resolve(t)); // Git writes C:/…
+  const and = onWindows ? '; ' : ' && '; // PowerShell 5 does not know the other
   if (!top)
     throw new Trouble(
-      `Git does not look after ${shortPath(path)} yet, and the team needs it to. In a terminal, in this folder, run: git init -b main && git add -A && git commit -m "first version". Before that, make sure that no passwords are in it.`,
-      `${shortPath(path)} 还没有用 git 管理，团队要靠它才能干活。在终端进到这个文件夹，运行：git init -b main && git add -A && git commit -m "第一版"。运行之前先确认里面没有密码`,
+      `Git does not look after ${shortPath(path)} yet, and the team needs it to. In a terminal, in this folder, run: ${['git init -b main', 'git add -A', 'git commit -m "first version"'].join(and)}. Before that, make sure that no passwords are in it.`,
+      `${shortPath(path)} 还没有用 git 管理，团队要靠它才能干活。在终端进到这个文件夹，运行：${['git init -b main', 'git add -A', 'git commit -m "第一版"'].join(and)}。运行之前先确认里面没有密码`,
     );
   const count = async (...args: string[]) => (await ask(...args)).split('\n').filter(Boolean).length;
   const files = await count('status', '--porcelain');
@@ -99,9 +102,14 @@ export async function locate(kind: Kind, where: string): Promise<Place> {
   return place;
 }
 
+// Above C:\ and D:\ there is nothing on Windows; here it is the list of them, as in its own windows.
+const DRIVES = '/';
+const drives = () => [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((d) => `${d}:\\`).filter((d) => existsSync(d));
+
 // The folders at `at`, for choosing one on the dashboard. macOS asks the user before anybody looks into these:
 const ASKS_FIRST = ['Desktop', 'Documents', 'Downloads', 'Library', 'Movies', 'Music', 'Pictures'].map((f) => join(homedir(), f));
 export function foldersIn(at = ''): { at: string; shown: string; up: string | null; git: boolean; folders: { name: string; path: string; git: boolean }[] } {
+  if (onWindows && at.trim() === DRIVES) return { at: DRIVES, shown: '', up: null, git: false, folders: drives().map((d) => ({ name: d, path: d, git: false })) };
   const path = fromHome(at.trim() || '~');
   let entries;
   try {
@@ -111,15 +119,16 @@ export function foldersIn(at = ''): { at: string; shown: string; up: string | nu
   }
   const isGit = (p: string) => !ASKS_FIRST.includes(p) && existsSync(join(p, '.git'));
   const folders = entries
-    .filter((e) => e.isDirectory() && !e.name.startsWith('.') && !['node_modules', 'Library'].includes(e.name))
+    .filter((e) => e.isDirectory() && !/^[.$]/.test(e.name) && !['node_modules', 'Library'].includes(e.name))
     .map((e) => ({ name: e.name, path: join(path, e.name), git: isGit(join(path, e.name)) }))
     .sort((a, b) => Number(b.git) - Number(a.git) || a.name.localeCompare(b.name));
-  return { at: path, shown: shortPath(path), up: dirname(path) === path ? null : dirname(path), git: isGit(path), folders: folders.slice(0, 300) };
+  return { at: path, shown: shortPath(path), up: dirname(path) !== path ? dirname(path) : onWindows ? DRIVES : null, git: isGit(path), folders: folders.slice(0, 300) };
 }
 
 // A new folder inside `at`, to start a project in.
 export function addFolder(at: string, name: string): { path: string; shown: string } {
   if (!folderName(name)) throw new Trouble('Give the folder a name first.', '请先输入文件夹名称');
+  if (onWindows && at.trim() === DRIVES) throw new Trouble('Choose a drive first.', '请先选择一个磁盘');
   const path = join(fromHome(at.trim() || '~'), folderName(name));
   if (existsSync(path)) throw new Trouble(`${shortPath(path)} is there already.`, `${shortPath(path)} 已经存在`);
   try {
@@ -150,7 +159,7 @@ async function clone(repo: string, to: string): Promise<void> {
   const quiet = { GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '', GCM_INTERACTIVE: 'never', ...(ownSsh ? {} : { GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' }) };
   mkdirSync(dirname(to), { recursive: true });
   try {
-    await exec('git', ['clone', '-q', '--', repo, to], { env: { ...process.env, LC_ALL: 'C', ...quiet }, timeout: CLONE_MINUTES * 60_000, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
+    await exec('git', ['clone', '-q', ...CLONE_FLAGS, '--', repo, to], { env: { ...process.env, LC_ALL: 'C', ...quiet }, timeout: CLONE_MINUTES * 60_000, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
   } catch (e: any) {
     const said = String(e?.stderr ?? e?.message ?? e).trim();
     if (e?.killed) throw new Trouble(`The download took more than ${CLONE_MINUTES} minutes, so it was stopped.`, `下载超过 ${CLONE_MINUTES} 分钟还没完，已经停下`);
@@ -247,19 +256,19 @@ async function settle(id: string, text: string, copy: string, db: Db | null): Pr
   try {
     const org = parseOrg(text);
     mkdirSync(paths(id).base, { recursive: true });
-    renameSync(copy, paths(id).repo);
+    await move(copy, paths(id).repo);
     writeFileSync(fileFor(id), text, 'utf8');
     if (db) await initProject(db, org);
     return org;
   } catch (e) {
     await db?.query('DELETE FROM projects WHERE id = $1', [id]);
-    for (const made of [fileFor(id), paths(id).base]) rmSync(made, { recursive: true, force: true });
+    for (const made of [fileFor(id), paths(id).base]) clear(made);
     throw e;
   }
 }
 
 const staging = () => join(config.workspacesDir, '.new');
-const clearCopy = (copy: string) => rmSync(dirname(copy), { recursive: true, force: true });
+const clearCopy = (copy: string) => clear(dirname(copy));
 
 // With one command and a ready-made team (`npm run new-project`).
 export async function createProject(p: NewProject, db: Db | null = null): Promise<{ org: Org; commands: string[] }> {
@@ -297,7 +306,7 @@ const KEEP = 4; // people start over and leave pages open
 
 export function clearDrafts(): void {
   drafts.clear();
-  rmSync(staging(), { recursive: true, force: true });
+  clear(staging());
 }
 export function dropDraft(id: string): void {
   const d = drafts.get(id);
@@ -429,8 +438,8 @@ export async function create(db: Db, draftId: string, a: Partial<Agreed>, like?:
     emitChange({ projectId: '*', type: 'project' });
     return org;
   } catch (e) {
-    if (started) rmSync(folder!, { recursive: true, force: true });
-    else if (began) for (const made of FIRST_FILES) rmSync(join(folder!, made), { recursive: true, force: true });
+    if (started) clear(folder!);
+    else if (began) for (const made of FIRST_FILES) clear(join(folder!, made));
     throw e;
   } finally {
     clearCopy(d.copy);
