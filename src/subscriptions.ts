@@ -131,8 +131,13 @@ export const noteAccount = (id: string, a: Account | null): void =>
 export const noteSignedOut = (id: string): void => void said.set(id, { plan: null, ...said.get(id), loggedIn: false });
 // Whether the work of both comes from the same models, so that one looking at the other's would see no more than itself.
 export const sameMaker = (a: string, b: string): boolean => vendorOf(a) === vendorOf(b) && said.get(a)?.at === said.get(b)?.at;
+// What is different for it in a project with this access
+function heldIn(id: string, access: Access): Account['held'] {
+  const held = said.get(id)?.held;
+  return access === 'full' || (held?.listed && access !== 'listed') ? undefined : held;
+}
 // Whether work can go to it, in a project with this access; undefined: not asked yet
-export const isSignedIn = (id: string, access: Access): boolean | undefined => (access === 'project' && said.get(id)?.held?.trouble ? false : said.get(id)?.loggedIn);
+export const isSignedIn = (id: string, access: Access): boolean | undefined => (heldIn(id, access)?.trouble ? false : said.get(id)?.loggedIn);
 // Whether it can carry an agent of the team. Most tools only say so when they are asked.
 export const canLead = (id: string): boolean => specOf(vendorOf(id)).standing || said.get(id)?.standing === true;
 // undefined: it has not said
@@ -157,7 +162,7 @@ export function learn(id: string, kind: Kind, yes: boolean): void {
 
 // Whether an account can do this kind of work in a project with this access; undefined: nobody knows until it is tried.
 export function canDo(id: string, kind: Kind, access: Access, file = readAccounts()): boolean | undefined {
-  if (access === 'project' && said.get(id)?.held?.can?.[kind] === false) return false;
+  if (heldIn(id, access)?.can?.[kind] === false) return false;
   const seen = file.learned?.[id]?.[kind];
   const fresh = seen && Date.now() - Date.parse(seen.at) < LEARNED_FOR_MS && seen.plan === (said.get(id)?.plan ?? seen.plan);
   return fresh ? seen.yes : said.get(id)?.can?.[kind] ?? (EVERYBODY.includes(kind) || undefined);

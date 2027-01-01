@@ -99,7 +99,7 @@ test('a folder on this computer: look, team, off, and a release arrives in the f
   assert.deepEqual([made.status, made.id, made.name], [200, 'My-Shop', 'My Shop']);
   const org = loadOrg('My-Shop');
   assert.deepEqual([org.language, org.goal, org.limits.max_concurrent_runs, org.limits.pause_at_weekly_utilization], ['en', 'Sell things.\nQuickly.', 3, 1]);
-  assert.deepEqual(org.permissions, { access: 'full', release: 'ask' }, 'no limits unless the CEO sets some');
+  assert.deepEqual(org.permissions, { access: 'project', release: 'ask' }, 'this project only, unless the CEO says otherwise');
   assert.deepEqual(org.protected_paths, ['.github/**', 'pay/**']);
   assert.deepEqual(org.allowed_bash, ['npm install:*', 'npm test:*', 'npm run:*']);
   assert.match(org.rules, /must never go wrong[\s\S]+payments/);
@@ -142,10 +142,10 @@ test('from scratch: an ordinary folder with a first commit, and the rules of the
   assert.ok(!existsSync(join(config.newProjectsDir, '我的网店')), 'nothing is made before the CEO agrees');
   const team = await call(`/new-project/${d.id}/team`, { goal: '卖东西', careful: '', pace: 'save', language: 'zh', like: 'old' });
   assert.deepEqual([team.director.title, team.leads[0].model], ['总监', 'sonnet']);
-  const made = await call(`/new-project/${d.id}/create`, { ...agreed(team), name: '我的网店', language: 'zh', goal: '卖东西', careful: '', pace: 'save', like: 'old', access: 'project' });
+  const made = await call(`/new-project/${d.id}/create`, { ...agreed(team), name: '我的网店', language: 'zh', goal: '卖东西', careful: '', pace: 'save', like: 'old', access: 'listed' });
   assert.deepEqual([made.id, made.name], ['project-1', '我的网店']);
   const org = loadOrg('project-1');
-  assert.deepEqual(org.permissions, { access: 'project', release: 'ask' });
+  assert.deepEqual(org.permissions, { access: 'listed', release: 'ask' });
   assert.deepEqual([org.limits.max_concurrent_runs, org.limits.pause_at_weekly_utilization, org.limits.by_runtime.claude?.pause_at_utilization, org.disabled_runtimes], [1, 0.95, 0.5, ['codex']]);
   const at = join(config.newProjectsDir, '我的网店');
   assert.match(readFileSync(join(at, 'README.md'), 'utf8'), /# 我的网店\n\n卖东西/);

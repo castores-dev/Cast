@@ -27,8 +27,11 @@ export type RunRequest = {
   mcpConfigPath: string;
   settingsPath: string;
   permissionMode: 'dontAsk' | 'acceptEdits';
-  // 'full': nothing holds the run back, whatever permissionMode, settingsPath and deniedPaths say. Without it, those do.
+  // 'full': nothing holds the run back, whatever permissionMode, settingsPath and deniedPaths say. 'project': it may do
+  // anything inside the project, and its commands are kept there as far as the system and the tool can do that; `room` is
+  // what goes with it. Without either, permissionMode, settingsPath and deniedPaths say what it may do.
   access?: Access;
+  room?: { cache: string; read: string[] }; // where package managers put what they fetch, and what else of the project it may read
   model: string | null;
   effort: string | null;
   maxTurns: number;
@@ -77,7 +80,8 @@ export type Account = {
   trouble?: string; // why it cannot be used although it is installed
   // What is different for a project that holds its agents in: what it cannot do there, or why it cannot be used there at
   // all, and the command that the user runs once to change that
-  held?: { can?: Can; trouble?: string; fix?: string };
+  // `listed`: only where the user has listed the commands.
+  held?: { can?: Can; trouble?: string; fix?: string; listed?: true };
 };
 
 // One question to a model without tools, with the answer in the shape of a JSON schema.

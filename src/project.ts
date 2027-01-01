@@ -21,7 +21,10 @@ import { disableAgentsExcept, getAgentByName, requestWake, upsertAgent, upsertPr
 const subscriptionId = z.string().refine(looksLikeId, 'not a runtime: the id of a command line tool, or a further account like claude-2');
 
 // How far an agent's hands reach: see `permissions` below.
-export const ACCESS = ['full', 'project'] as const;
+// full: all that the user can do on this computer. project: everything inside the project, any command and the network
+// included, and no files outside of it. listed: the files of the project, the commands in `allowed_bash`, and the network
+// for members with `allow_network`. What of this can be enforced depends on the system and the tool: see the guide.
+export const ACCESS = ['full', 'project', 'listed'] as const;
 export type Access = (typeof ACCESS)[number];
 
 // Which subscription runs an agent, on which model and with how much thinking.
@@ -116,17 +119,15 @@ const orgSchema = z.object({
   // How the agents' context is looked after. task_files: every task has a file that Cast keeps (task-file.ts).
   // tidy_logs: old logs are compressed and, once the CEO has said yes to it, deleted (old-logs.ts).
   context: z.object({ task_files: z.boolean().default(true), tidy_logs: z.boolean().default(true) }).default({ task_files: true, tidy_logs: true }),
-  // What the agents may do, for the user to say (the dashboard's page "Permissions"). A new project starts without limits
+  // What the agents may do, for the user to say (the dashboard's page "Permissions"). A new project keeps them to itself
   // (new-project.ts); one from before there was a choice stays as it was until its user changes it.
   permissions: z
     .object({
-      // full: all that the user can do on this computer. project: the files of the project, the commands in
-      // `allowed_bash`, and the network for members with `allow_network`
-      access: z.enum(ACCESS).default('project'),
+      access: z.enum(ACCESS).default('listed'),
       // ask: every release waits for the CEO's yes. auto: it goes out once the review finds nothing that must be fixed
       release: z.enum(['ask', 'auto']).default('ask'),
     })
-    .default({ access: 'project', release: 'ask' }),
+    .default({ access: 'listed', release: 'ask' }),
   protected_paths: z.array(z.string()).default([]),
   denied_paths: z.array(z.string()).default(['**/.env', '**/.env.*']),
   allowed_bash: z.array(z.string()).default([]),
@@ -208,6 +209,10 @@ export function agentsOn(org: Org, runtime: string): string[] {
   return [...org.leads, org.archivist].filter((a) => a.runtime === runtime).map((a) => a.title);
 }
 
+// What an agent is told of its limits: only where the commands are listed and the settings are what holds it. The others
+// have a sandbox, which says itself what it lets through.
+export const limitsFor = <P>(org: Org, runtime: string, permissions: P): P | null => (org.permissions.access === 'listed' && specOf(vendorOf(runtime)).bySettings ? permissions : null);
+
 export type SubscriptionSettings = { use?: RuntimeUse; five_hour?: number; seven_day?: number };
 
 export function saveSubscription(projectId: string, runtime: string, s: SubscriptionSettings): void {
@@ -235,7 +240,7 @@ export type PermissionSettings = { access?: Access; release?: Org['permissions']
 
 export function savePermissions(projectId: string, { access, release, commands }: PermissionSettings): void {
   const org = loadOrg(projectId);
-  if (access !== undefined && !ACCESS.includes(access)) throw new Error('权限只能是 full 或 project');
+  if (access !== undefined && !ACCESS.includes(access)) throw new Error('权限只能是 full、project 或 listed');
   if (release !== undefined && !['ask', 'auto'].includes(release)) throw new Error('上线只能是 ask 或 auto');
   // a command as it is typed: the rule for it lets through whatever follows
   const rules = commands?.map((c) => String(c).trim()).filter(Boolean).map((c) => (/[:*]/.test(c) ? c : `${c}:*`));
@@ -344,6 +349,7 @@ export function paths(projectId: string) {
     runs: join(base, 'runs'),
     mcpConfigs: join(base, 'mcp'),
     testQueue: join(base, 'test-queue'),
+    cache: join(base, 'cache'), // what package managers fetch in a run that is kept to the project
   };
 }
 

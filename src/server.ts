@@ -86,9 +86,9 @@ const LOOK_FOR_MS = 20_000;
 // their own can be moved by a setting, so for them this is not looked up here: /accounts knows.
 const toolsHere = () => Object.fromEntries(Object.entries(runtimes()).map(([id, { acp, ...r }]) => [id, { ...r, ...(acp && { command: acp.join(' '), here: which(acp[0]) !== null, offered: true }) }]));
 
-// Agents without limits reach this server, too. What is the CEO's alone is taken from the dashboard only: a browser says
+// Agents that may run any command reach this server, too. What is the CEO's alone is taken from the dashboard only: a browser says
 // which page sent a request, a command does not. That stops an agent that tries what is at hand, not one set on lying.
-const fromPage = (req: Request, org: Org): boolean => org.permissions.access !== 'full' || req.headers.origin !== undefined;
+const fromPage = (req: Request, org: Org): boolean => org.permissions.access === 'listed' || req.headers.origin !== undefined;
 const ONLY_THERE = '只有用户能在看板上做这件事';
 
 // The subscriptions of this machine, and what this project may use of each.
@@ -224,6 +224,7 @@ export function createApp(
       runtimes: toolsHere(),
       subscriptions: subscriptionsFor(org),
       permissions: { ...org.permissions, commands: org.allowed_bash },
+      system: process.platform,
       roles: roles(org),
       bosses: Object.fromEntries(org.leads.map((l) => [l.name, l.reports_to])),
       words: roleWords(org),
@@ -438,7 +439,7 @@ export function createApp(
   // Whether each vendor's CLI is there and signed in, and on which plan.
   api.get('/accounts', async (_req, res) => {
     const accounts = (await scheduler?.accounts()) ?? {};
-    res.json(Object.fromEntries(Object.entries(accounts).map(([id, a]) => [id, a && { installed: a.installed, loggedIn: a.loggedIn, plan: a.plan, at: a.at, trouble: a.trouble, held: a.held && { trouble: a.held.trouble, fix: a.held.fix } }])));
+    res.json(Object.fromEntries(Object.entries(accounts).map(([id, a]) => [id, a && { installed: a.installed, loggedIn: a.loggedIn, plan: a.plan, at: a.at, trouble: a.trouble, held: a.held && { trouble: a.held.trouble, fix: a.held.fix, listed: a.held.listed } }])));
   });
 
   // The subscriptions of this machine: a further account at a vendor, a name of the CEO's own, one that goes.
@@ -524,7 +525,7 @@ export function createApp(
       res.status(400).json({ error: String(e?.stderr?.trim() || e?.message || e), ...(e instanceof Trouble && { en: e.en }) });
     }
   };
-  api.get('/new-project', step(() => ({ kits: KITS.map(({ id, label, commands }) => ({ id, label, commands })), folder: shortPath(config.newProjectsDir), runtimes: toolsHere(), subscriptions: subscriptionsFor(orgLike(undefined)) })));
+  api.get('/new-project', step(() => ({ kits: KITS.map(({ id, label, commands }) => ({ id, label, commands })), folder: shortPath(config.newProjectsDir), system: process.platform, runtimes: toolsHere(), subscriptions: subscriptionsFor(orgLike(undefined)) })));
   api.get('/folders', step((req) => foldersIn(String(req.query.at ?? ''))));
   api.post('/folders', step((req) => addFolder(String(req.body?.at ?? ''), String(req.body?.name ?? ''))));
   api.post('/new-project', step(async (req) => draftForPage(await lookAt((['repo', 'new'].includes(req.body?.kind) ? req.body.kind : 'folder') as Kind, String(req.body?.where ?? '')))));

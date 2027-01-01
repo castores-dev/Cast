@@ -57,11 +57,13 @@ test('titles and role texts can have an English version, which only the dashboar
 
 test('what the agents may do is written back; what makes no sense is refused', () => {
   writeOrg('demo', 'unused');
-  assert.deepEqual(loadOrg('demo').permissions, { access: 'project', release: 'ask' }, 'a project from before there was a choice');
+  assert.deepEqual(loadOrg('demo').permissions, { access: 'listed', release: 'ask' }, 'a project from before there was a choice');
   savePermissions('demo', { access: 'full', commands: ['npm test', ' go build:* ', ''] });
   assert.deepEqual([loadOrg('demo').permissions, loadOrg('demo').allowed_bash], [{ access: 'full', release: 'ask' }, ['npm test:*', 'go build:*']]);
   savePermissions('demo', { release: 'auto' });
   assert.deepEqual([loadOrg('demo').permissions, loadOrg('demo').allowed_bash.length], [{ access: 'full', release: 'auto' }, 2]);
+  savePermissions('demo', { access: 'project' });
+  assert.equal(loadOrg('demo').permissions.access, 'project');
   const before = readFileSync(join(process.env.PROJECTS_DIR!, 'demo.yaml'), 'utf8');
   for (const bad of [{ access: 'none' }, { release: 'never' }, { commands: ['a)b'] }] as any[]) assert.throws(() => savePermissions('demo', bad));
   assert.equal(readFileSync(join(process.env.PROJECTS_DIR!, 'demo.yaml'), 'utf8'), before);

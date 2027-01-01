@@ -24,7 +24,7 @@ test('new-project: the file it writes loads, in both languages and with every te
       assert.equal(org.leads.length, size);
       assert.equal(org.language, language);
       assert.deepEqual(org.allowed_bash, ['npm test:*']);
-      assert.deepEqual([org.permissions, org.limits.pause_at_utilization, org.limits.pause_at_weekly_utilization], [{ access: 'full', release: 'ask' }, 1, 1], 'no limits until the user sets some');
+      assert.deepEqual([org.permissions, org.limits.pause_at_utilization, org.limits.pause_at_weekly_utilization], [{ access: 'project', release: 'ask' }, 1, 1], 'this project only, until the user says otherwise');
       assert.equal(/[\u4e00-\u9fff]/.test(projectFile({ id, repo: 'x', team, language }, [])), language === 'zh', `${id} is written in one language`);
     }
   assert.equal(loadOrg('en-layered').leads.filter((l) => l.reports_to !== 'director').length, 4);

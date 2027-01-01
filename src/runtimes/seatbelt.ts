@@ -16,6 +16,8 @@ export type Fence = {
   scratch: string; // the run's own temporary directory
   own: { read: string[]; write: string[] }; // the CLI's directories: no command it runs gets at them. Of these, the ones it may change
   readable: string[]; // further directories the run may read
+  online?: boolean; // whether its commands may use the network, servers on this machine included
+  cache?: string; // where they put what they fetch
   denied: string[]; // globs nobody reads or changes; those not beginning with **/ count from cwd
   port: number | null; // the one port of this machine the CLI may speak to, for the coordinator's tools: no command it runs gets there
 };
@@ -56,8 +58,9 @@ const SYSTEM = ['/System', '/usr', '/bin', '/sbin', '/Library', '/opt', '/Applic
 // What ordinary programs ask the system for. Nothing here starts another program: `open` and
 // `launchctl` would run one outside the fence.
 const SERVICES = ['com.apple.system.opendirectoryd.libinfo', 'com.apple.system.opendirectoryd.membership', 'com.apple.system.notification_center', 'com.apple.system.logger', 'com.apple.logd', 'com.apple.diagnosticd', 'com.apple.bsd.dirhelper'];
-// What the CLI asks for on top: certificates, its sign-in in the keychain, the network's settings.
-const OWN_SERVICES = ['com.apple.trustd', 'com.apple.trustd.agent', 'com.apple.SecurityServer', 'com.apple.securityd.xpc', 'com.apple.ocspd', 'com.apple.SystemConfiguration.configd', 'com.apple.SystemConfiguration.DNSConfiguration', 'com.apple.cfprefsd.agent', 'com.apple.cfprefsd.daemon'];
+// What going online takes on top: certificates, the network's settings. And what the CLI does: its sign-in in the keychain.
+const NET_SERVICES = ['com.apple.trustd', 'com.apple.trustd.agent', 'com.apple.ocspd', 'com.apple.SystemConfiguration.configd', 'com.apple.SystemConfiguration.DNSConfiguration'];
+const OWN_SERVICES = [...NET_SERVICES, 'com.apple.SecurityServer', 'com.apple.securityd.xpc', 'com.apple.cfprefsd.agent', 'com.apple.cfprefsd.daemon'];
 
 export function seatbelt(f: Fence): string {
   const [cwd, scratch, bin] = [real(f.cwd), real(f.scratch), real(f.bin)];
@@ -82,8 +85,8 @@ export function seatbelt(f: Fence): string {
     `(allow mach-lookup ${names(SERVICES)})`,
     // that a file is there may be seen anywhere, what is in it only where it says so
     '(allow file-read-metadata)',
-    `(allow file-read* (literal "/") ${[...SYSTEM, cwd, scratch, ...(git ? [git.common, git.dir] : []), ...f.readable.map(real)].map(subpath).join(' ')})`,
-    `(allow file-write* ${subpath(scratch)} (regex "^/dev/(null|zero|tty|ptmx|dtracehelper|ttys[0-9]+|fd/[0-9]+)$"))`,
+    `(allow file-read* (literal "/") ${[...SYSTEM, cwd, scratch, ...(git ? [git.common, git.dir] : []), ...(f.cache ? [real(f.cache)] : []), ...f.readable.map(real)].map(subpath).join(' ')})`,
+    `(allow file-write* ${[scratch, ...(f.cache ? [real(f.cache)] : [])].map(subpath).join(' ')} (regex "^/dev/(null|zero|tty|ptmx|dtracehelper|ttys[0-9]+|fd/[0-9]+)$"))`,
     // sockets between a run's own commands
     `(allow network* (local unix-socket (subpath ${quoted(scratch)})) (remote unix-socket (subpath ${quoted(scratch)})))`,
   ];
@@ -108,8 +111,9 @@ export function seatbelt(f: Fence): string {
     `(allow mach-lookup (require-all (require-any ${names(OWN_SERVICES)}) ${self}))`,
     `(allow system-socket ${self})`,
     `(allow network-outbound (require-all (require-any (remote ip) (literal "/private/var/run/mDNSResponder")) ${self}))`,
-    // the coordinator, its database and whatever else runs here
-    '(deny network-outbound (remote ip "localhost:*"))',
+    ...(f.online
+      ? [`(allow mach-lookup ${names(NET_SERVICES)})`, '(allow system-socket)', '(allow network-outbound (remote ip) (literal "/private/var/run/mDNSResponder"))', '(allow network-bind network-inbound (local ip "localhost:*"))', ...(f.port ? [`(deny network-outbound (remote tcp "localhost:${f.port}"))`] : [])]
+      : ['(deny network-outbound (remote ip "localhost:*"))']), // the coordinator, its database and whatever else runs here
   );
   if (f.port) rules.push(`(allow network-outbound (require-all (remote tcp "localhost:${f.port}") ${self}))`);
   for (const glob of f.denied) {

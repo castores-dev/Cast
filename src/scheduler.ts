@@ -19,7 +19,7 @@ import { quizFor } from './memory-quiz.ts';
 import { push, remindOverdueDecisions, sentRecently, type Notifier } from './notify.ts';
 import { tidyLogs } from './old-logs.ts';
 import { askAboutOwn, catchUpOnTurns, noteOwn } from './own-skills.ts';
-import { accountFor, currentOrg, loadOrg, mayStart, paths, runtimeUse, type Org } from './project.ts';
+import { limitsFor, accountFor, currentOrg, loadOrg, mayStart, paths, runtimeUse, type Org } from './project.ts';
 import { commitPicture } from './pictures.ts';
 import { portraitAfter, Portraits } from './portrait.ts';
 import { renderRole, renderSearcherRole, renderSystem, renderWake, renderWorkerRole } from './prompts.ts';
@@ -98,7 +98,8 @@ const signIns = () => [...['.credentials.json', 'auth.json', 'settings.json'].ma
 const untouched = () => ['Edit', 'Write'].map((tool) => `${tool}(${ruleFor(skillsHome())}/**)`);
 
 // A project without limits: nothing is refused. The list is for where Claude Code still goes by one (claude.ts).
-const EVERYTHING = { allow: ['mcp__coord', 'Read', 'Glob', 'Grep', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Bash', 'WebFetch', 'WebSearch', 'Task', 'Agent', 'Skill', 'TodoWrite'], deny: [] };
+const TOOLS = ['mcp__coord', 'Bash', 'WebFetch', 'WebSearch', 'Task', 'Agent', 'Skill', 'TodoWrite'];
+const EVERYTHING = { allow: [...TOOLS, 'Read', 'Glob', 'Grep', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit'], deny: [] };
 
 // Where the tools for files reach besides the worktree, which needs no rule, and the folders that go along with a run:
 // the worktrees of the others to read, and the folders for temporary files.
@@ -108,10 +109,14 @@ const worktreesOf = (org: Org) => ruleFor(paths(org.id).worktree(''));
 const deniedIn = (org: Org) => ['', ...[worktreesOf(org), ...TEMP].map((d) => `${d}/`)].flatMap((d) => org.denied_paths.flatMap((p) => ['Read', 'Edit', 'Write'].map((tool) => `${tool}(${d}${p})`)));
 const filesOf = (org: Org, write: boolean) => [`Read(${worktreesOf(org)}/**)`, ...TEMP.flatMap((d) => [`Read(${d}/**)`, ...(write ? [`Edit(${d}/**)`, `Write(${d}/**)`] : [])])];
 
-// Claude Code permission rules for one agent of a project that holds its agents in. Anything not allowed is denied in
-// headless mode.
+// A project that keeps its agents to itself and lets them do anything there. The tools for files go by these rules, the
+// commands by the sandbox, where there is one (claude.ts).
+const inside = (org: Org) => ({ allow: [...TOOLS, ...filesOf(org, true)], deny: [...deniedIn(org), ...signIns(), ...untouched()] });
+
+// Claude Code permission rules for one agent. Anything not allowed is denied in headless mode.
 export function permissionsFor(agent: Agent, org: Org): { allow: string[]; deny: string[] } {
   if (org.permissions.access === 'full') return EVERYTHING;
+  if (org.permissions.access === 'project') return inside(org);
   const deniedFiles = deniedIn(org);
   const gitRules = (cmds: string[]) => cmds.map((c) => `Bash(git ${c}:*)`);
   const common = ['mcp__coord', ...filesOf(org, agent.role !== 'director'), 'TodoWrite', ...gitRules(GIT_READ)];
@@ -147,6 +152,7 @@ export function workerPermissions(w: Worker, lead: Agent | null, org: Org): { al
   if (org.permissions.access === 'full') return EVERYTHING;
   // reads pages that anybody may have written: nothing else is within its reach
   if (kindOf(w) === 'search') return { allow: ['WebSearch', 'WebFetch'], deny: ['Read', 'Glob', 'Grep', 'Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Task', 'Agent'] };
+  if (org.permissions.access === 'project') return inside(org);
   const leadCfg = lead ? org.leads.find((l) => l.name === lead.name) : undefined;
   const deniedFiles = deniedIn(org);
   const gitRules = (cmds: string[]) => cmds.map((c) => `Bash(git ${c}:*)`);
@@ -159,10 +165,6 @@ export function workerPermissions(w: Worker, lead: Agent | null, org: Org): { al
   else deny.push('WebFetch', 'WebSearch');
   return { allow, deny };
 }
-
-// What an agent is told of its limits: only where the settings are what holds it. The others have a sandbox, which says
-// itself what it lets through.
-export const limitsFor = <P>(org: Org, runtime: string, permissions: P): P | null => (org.permissions.access === 'project' && specOf(vendorOf(runtime)).bySettings ? permissions : null);
 
 // As long as the CEO approves the releases, nothing that an agent starts can push to the project's repository.
 const releasesOnlyHere = async (org: Org): Promise<Record<string, string>> => (org.permissions.release === 'ask' ? noPushTo(paths(org.id).repo) : {});
@@ -703,12 +705,13 @@ export class Scheduler {
         cwd,
         env: { ...projectEnv(org), ...(await releasesOnlyHere(org)) },
         access: org.permissions.access,
+        room: { cache: paths(org.id).cache, read: [paths(org.id).worktree('')] },
         prompt: renderWake(agent, reasons.filter((r) => r !== TALK), { freshSession: !sessionId, handoff, memory, tasks, skills: kit && newsOf(kit, sessionId ? agent.skills_rev : null), talk: { before, now: inWords(said) } }, org),
         roleFile,
         sessionId,
         mcpConfigPath,
         settingsPath,
-        permissionMode: agent.role === 'director' ? 'dontAsk' : 'acceptEdits',
+        permissionMode: agent.role === 'director' && org.permissions.access === 'listed' ? 'dontAsk' : 'acceptEdits',
         ...runSettingsOf(agent, org),
         maxTurns: org.limits.max_turns_per_run,
         autocompactTokens: org.limits.autocompact_tokens,
@@ -901,6 +904,7 @@ export class Scheduler {
         cwd,
         env: kind === 'search' ? {} : { ...projectEnv(org), ...(await releasesOnlyHere(org)) },
         access: org.permissions.access,
+        room: { cache: paths(org.id).cache, read: [paths(org.id).worktree('')] },
         prompt,
         outputSchemaPath,
         roleFile,
@@ -911,7 +915,8 @@ export class Scheduler {
         images: w.spec.pictures,
         ...(addDirs.length && { addDirs }),
         skillsOff: await withoutFor(this.db, w.project_id, w.runtime),
-        permissionMode: w.spec.write ? 'acceptEdits' : 'dontAsk',
+        // tests leave files behind, too, and may be run by whoever only reads
+        permissionMode: w.spec.write || (org.permissions.access === 'project' && kind !== 'search') ? 'acceptEdits' : 'dontAsk',
         model: w.model,
         effort: w.effort,
         maxTurns: org.limits.max_turns_per_run,

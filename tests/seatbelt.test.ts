@@ -50,11 +50,11 @@ before(() => {
 });
 after(() => dir && rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
-function fenced(command: string, { write = true, by = 'command' as 'command' | 'cli', port = null as number | null } = {}): { ok: boolean; out: string } {
+function fenced(command: string, { write = true, by = 'command' as 'command' | 'cli', port = null as number | null, online = false } = {}): { ok: boolean; out: string } {
   const profile = seatbelt({
     bin, pack: null, cwd: tree, write, scratch,
     git: { common: join(repo, '.git'), dir: join(repo, '.git', 'worktrees', 'tree'), branch: 'refs/heads/coord/web/w-1' },
-    own: { read: [home], write: [home] }, readable: [], denied: ['**/.env', '**/.env.*', 'secrets/deep/**'], port,
+    own: { read: [home], write: [home] }, readable: [], denied: ['**/.env', '**/.env.*', 'secrets/deep/**'], port, ...(online && { online, cache: join(dir, 'cache') }),
   });
   const env = { PATH: '/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin', HOME: home, TMPDIR: scratch, GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
   const args = by === 'cli' ? ['-e', command] : ['-e', 'exit(system("/bin/sh", "-c", $ARGV[0]) >> 8)', command];
@@ -136,6 +136,12 @@ test('one port of this machine is open to the CLI, and to nothing it starts', { 
     for (const to of [port, other]) refused(curl(to), { port });
     refused(`/usr/bin/perl -e '${speak(port)}'`, { port });
     refused(`"${bin}" -e '${speak(port)}'`, { port });
+    // a project that lets its agents do anything inside: servers on this machine are open, but for the coordinator
+    mkdirSync(join(dir, 'cache'), { recursive: true });
+    allowed(curl(other), { port, online: true });
+    refused(curl(port), { port, online: true });
+    allowed(`echo x > "${dir}/cache/fetched" && cat "${dir}/cache/fetched"`, { online: true });
+    for (const c of ['cat .env', `cat "${home}/login"`, `ls "${homedir()}"`, `echo x > "${dir}/out"`, `echo x > "${repo}/.git/config"`]) refused(c, { online: true });
   } finally {
     for (const s of servers) s.kill();
   }

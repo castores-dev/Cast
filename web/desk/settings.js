@@ -334,8 +334,16 @@ DO.instruct = async () => {
 
 // ---- what the agents may do, for the user to limit ----
 let newCommand = '';
-const accessHtml = (act, now) => setting(t('文件、命令和网络'), pickOne(act, [['full', t('不限制')], ['project', t('只限本项目')]], now, t('文件、命令和网络')),
-  t('不限制时，agent 可以使用这台电脑上你能使用的一切，包括密钥和已登录的账号。只限本项目时，只能读写项目文件和运行指定的命令。'));
+// What is said of a choice is true for the system that Cast runs on: not every one can keep a command to a folder.
+const ACCESS = {
+  project: () => `${t('可以改代码、运行任何命令、联网和提交，不使用项目外的文件。')}${{
+    win32: t('在 Windows 上，系统不会阻止命令打开项目外的文件，只靠规则约束。需要更严格时，选择“只运行指定的命令”。'),
+    linux: t('在 Linux 上，只有 Claude Code 能阻止命令打开项目外的文件，并且需要安装 bubblewrap 和 socat；其他工具只靠规则约束。'),
+  }[(state ?? setup.basics).system] ?? t('项目外的文件打不开。')}`,
+  listed: () => t('只能读写项目文件、使用 Git，以及运行下面的命令。其他命令会被拒绝，不会询问你。'),
+  full: () => t('可以使用这台电脑上你能使用的一切，包括密钥和已登录的账号。'),
+};
+const accessHtml = (act, now) => setting(t('文件、命令和网络'), pickOne(act, [['project', t('只限本项目')], ['listed', t('只运行指定的命令')], ['full', t('不限制')]], now, t('文件、命令和网络')), ACCESS[now]());
 const plainCommand = (c) => c.replace(/:\*$/, '');
 PAGES.rights = {
   title: () => t('权限'),
@@ -344,7 +352,7 @@ PAGES.rights = {
     const list = commands.map((c) => setting(`<code>${esc(plainCommand(c))}</code>`, btn('drop-command', t('移除'), c, 'quiet'))).join('');
     return heading(t('权限')) + accessHtml('access', access)
       + setting(t('上线'), pickOne('release', [['ask', t('需要我批准')], ['auto', t('自动上线')]], release, t('上线')), t('自动上线时，交叉审查没有必须修的问题就直接上线，否则仍由你决定。'))
-      + (access === 'full' ? '' : `<h2>${t('允许在本机运行的命令')}</h2>${list || none(t('只能读取文件和使用 Git'))}<div class="s-mix" style="padding-top:12px">${input('command-new', newCommand, t('例如：npm test'), t('添加命令'), 'maxlength="200" data-enter="add-command" spellcheck="false"')}${btn('add-command', t('添加'))}</div><p class="s-note" style="padding-top:12px">${t('访问网络在“成员”中逐个设置。')}</p>`);
+      + (access !== 'listed' ? '' : `<h2>${t('允许在本机运行的命令')}</h2>${list || none(t('只能读取文件和使用 Git'))}<div class="s-mix" style="padding-top:12px">${input('command-new', newCommand, t('例如：npm test'), t('添加命令'), 'maxlength="200" data-enter="add-command" spellcheck="false"')}${btn('add-command', t('添加'))}</div><p class="s-note" style="padding-top:12px">${t('访问网络在“成员”中逐个设置。')}</p>`);
   },
 };
 async function saveRights(changes) {

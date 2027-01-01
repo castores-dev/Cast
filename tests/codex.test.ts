@@ -80,6 +80,18 @@ test('a project without limits has it in no sandbox, online, and free to write',
   }
 });
 
+test('this project only: any command and the network, and on macOS no file outside of it', async () => {
+  const room = { cache: join(dir, 'cache'), read: [join(dir, 'others')] };
+  const { args, rights } = await run({ access: 'project', room });
+  assert.ok(args.includes('web_search="live"') && !args.includes('shell_tool'));
+  if (process.platform === 'darwin') {
+    assert.ok(args.includes('permissions.coordinator.network={enabled=true}') && args.includes('default_permissions="coordinator"') && !args.includes('--sandbox'));
+    assert.match(rights, new RegExp(`"${room.read[0]}"="read".*"${room.cache}"="write".*"\\*\\*/\\.env"="deny"`));
+  } else assert.equal(args[args.indexOf('--sandbox') + 1], 'danger-full-access', 'its sandbox would keep the run from committing');
+  const search = (await run({ access: 'project', room, kind: 'search', permissionMode: 'dontAsk' })).args;
+  assert.ok(search.includes('shell_tool') && !search.some((a) => a.startsWith('permissions.coordinator.network')), 'whoever reads web pages runs nothing');
+});
+
 // What `codex exec` has taken since 0.160.0 at the latest. A flag that the installed version does not know ends the run.
 const LONG_KNOWN = ['--json', '--ephemeral', '--ignore-user-config', '--skip-git-repo-check', '--disable', '--sandbox', '--output-schema', '-i', '-C', '-c', '-m', '-'];
 test('an older version is started with nothing that it does not know', async () => {

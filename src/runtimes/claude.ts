@@ -1,4 +1,4 @@
-import { createWriteStream, readFileSync, writeFileSync } from 'node:fs';
+import { createWriteStream, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -8,7 +8,8 @@ import { elsewhere, LIMITED_THERE, modelThere, SIGNED_OUT_THERE, TRIES, type Els
 import { CLAUDE_LIMIT_TEXT, claudeLimitResetAt, parseClaudeRateLimit } from './claude-limits.ts';
 import { agentEnv, runCli } from './env.ts';
 import type { OwnSkill } from './own-skills.ts';
-import { start, stop } from './start.ts';
+import { cacheEnv, toolsInHome } from './room.ts';
+import { onWindows, start, stop } from './start.ts';
 import type { Account, AskOutcome, AskRequest, Model, ProbeResult, RunOutcome, RunRequest, Runtime } from './types.ts';
 
 const ASK_TIMEOUT_MS = 5 * 60_000;
@@ -41,6 +42,17 @@ export function readClaudeSkills(commands: any, usage: any): OwnSkill[] | undefi
     }));
 }
 
+// What keeps the commands of a run to its project (tried 2027-01-01 with 2.1.358): Claude Code's own sandbox. macOS
+// brings along what it needs; on Linux it is bubblewrap and socat, and without them commands run as they are. There is
+// none on Windows: what holds there are the rules for Claude Code's own tools for files (scheduler.ts).
+const boxed = ({ cache, read }: NonNullable<RunRequest['room']>) => ({
+  enabled: true,
+  allowUnsandboxedCommands: false,
+  autoAllowBashIfSandboxed: true,
+  network: { allowedDomains: ['*'], allowLocalBinding: true },
+  filesystem: { allowRead: [cache, ...read, ...toolsInHome()], allowWrite: [cache] },
+});
+
 // Drives the Claude Code CLI in headless mode (`claude -p`), so it runs on the user's
 // subscription login. One call = one turn of a long-lived agent; the session is resumed by id.
 export class ClaudeCodeRuntime implements Runtime {
@@ -60,11 +72,15 @@ export class ClaudeCodeRuntime implements Runtime {
   }
 
   run(req: RunRequest): Promise<RunOutcome> {
-    if (req.skillsOff?.length) {
-      const settings = { ...JSON.parse(readFileSync(req.settingsPath, 'utf8')), skillOverrides: Object.fromEntries(req.skillsOff.map((s) => [s, 'off'])) };
+    const box = req.access === 'project' && req.room && !onWindows ? req.room : null;
+    if (req.skillsOff?.length || box) {
+      const settings = JSON.parse(readFileSync(req.settingsPath, 'utf8'));
+      if (req.skillsOff?.length) settings.skillOverrides = Object.fromEntries(req.skillsOff.map((s) => [s, 'off']));
+      if (box) Object.assign(settings, { permissions: { ...settings.permissions, blockReadsOutsideWorkingDirectories: true }, sandbox: boxed(box) });
       writeFileSync(req.settingsPath, JSON.stringify(settings, null, 2));
     }
-    const { env, there, model } = this.setup(req.env);
+    if (box) mkdirSync(box.cache, { recursive: true });
+    const { env, there, model } = this.setup({ ...(box && { ...cacheEnv(box.cache), NODE_USE_ENV_PROXY: '1' }), ...req.env }); // the way out is a proxy
     const args = [
       '-p',
       '--output-format', 'stream-json',

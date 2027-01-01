@@ -11,6 +11,7 @@ import { agentEnv } from './env.ts';
 import { historyOf } from './history.ts';
 import { NoProgram, programOf, which } from './program.ts';
 import { homeEnv, makeHome } from './home.ts';
+import { cacheEnv, toolsInHome } from './room.ts';
 import { KEYCHAINS, SANDBOX_EXEC, seatbelt } from './seatbelt.ts';
 import { skillsOfHome, type OwnSkill } from './own-skills.ts';
 import { onWindows, start, stop } from './start.ts';
@@ -26,7 +27,7 @@ import type { Account, Model, ProbeResult, RunOutcome, RunRequest, Runtime } fro
 // has a home directory of its own, and the user signs in there: the settings the user has for the same tool stay apart.
 
 const DENIED = ['**/.env', '**/.env.*'];
-const ONLY_MAC = 'This project limits its agents, and that works with this tool on macOS only';
+const ONLY_MAC = 'This project lists the commands that its agents may run, and that works with this tool on macOS only';
 const SIGNED_OUT = -32000; // the protocol's code for "sign in first"
 const LIMITED = /usage.?limit|rate.?limit|too many requests|quota|out of credits|(no|insufficient|not enough).{0,20}credits|premium requests|\b(429|402)\b/i;
 // What the user's shell may hold for other programs. An API key would also win over the subscription and be billed by use.
@@ -39,8 +40,9 @@ const NO_SESSION_TEXT = /(session|conversation)\b.{0,80}(not found|not exist|unk
 const IMAGES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif' };
 const TEAM = 'team'; // next to the protocol's kinds of calls: one of the coordinator's tools
 
-// free: nothing is refused; search: it is there to look something up
-type May = { write: boolean; online: boolean; commands: boolean; standing?: boolean; free?: boolean; search?: boolean };
+// free: nothing is refused; inside: nothing in the project is, and nothing outside of it is for the run; search: it is
+// there to look something up
+type May = { write: boolean; online: boolean; commands: boolean; standing?: boolean; free?: boolean; inside?: boolean; search?: boolean };
 const NOTHING: May = { write: false, online: false, commands: false };
 type Update = { sessionUpdate: string; [k: string]: any };
 
@@ -48,7 +50,7 @@ type Update = { sessionUpdate: string; [k: string]: any };
 // cannot do, and is what keeps it off the web, where the tool itself has to be let through to its vendor. A call that
 // says nothing about itself may go there, too: a standing agent, which reads the whole project, is refused those.
 export function answerTo(kind: string, options: { optionId: string; kind: string }[], may: May): object {
-  const no = !may.free && ((['edit', 'delete', 'move'].includes(kind) && !may.write) || (kind === 'fetch' && !may.online) || (kind === 'execute' && !may.commands) || (kind === 'other' && may.standing));
+  const no = !may.free && !may.inside && ((['edit', 'delete', 'move'].includes(kind) && !may.write) || (kind === 'fetch' && !may.online) || (kind === 'execute' && !may.commands) || (kind === 'other' && may.standing));
   const pick = (no ? ['reject_once', 'reject_always'] : ['allow_once', 'allow_always']).map((k) => options.find((o) => o.kind === k)).find(Boolean);
   return { outcome: pick ? { outcome: 'selected', optionId: pick.optionId } : { outcome: 'cancelled' } };
 }
@@ -145,10 +147,12 @@ class Line {
 }
 
 // What the fence means for the work, so that no step is wasted on finding out.
-const ABOUT = ({ write, online, commands, standing, free }: May) =>
+const ABOUT = ({ write, online, commands, standing, free, inside }: May) =>
   [
     ...(free
       ? ['You work without a sandbox, with the rights of the user: you can read and change files, run commands and go online.', 'What you change in the workspace you commit to the branch that is checked out, and to no other.']
+      : inside
+      ? ['You can read and change the files of the workspace, run any command and go online. Leave everything outside the workspace alone, but for temporary files, which go to $TMPDIR.', 'What you change you commit to the branch that is checked out, and to no other.']
       : [
           'You work in a sandbox. Nothing outside the workspace can be read; temporary files go to $TMPDIR.',
           write ? 'You can commit to the branch that is checked out, and to no other.' : 'The workspace is read-only.',
@@ -161,7 +165,7 @@ const ABOUT = ({ write, online, commands, standing, free }: May) =>
   ].filter(Boolean).join(' ');
 
 type Job = {
-  cwd: string | null; may: May; signal: AbortSignal; env?: Record<string, string>; addDirs?: string[]; denied?: string[]; log?: (o: object) => void; pictures?: string;
+  cwd: string | null; may: May; signal: AbortSignal; env?: Record<string, string>; room?: RunRequest['room']; addDirs?: string[]; denied?: string[]; log?: (o: object) => void; pictures?: string;
   team?: Team; // where a standing agent has the coordinator's tools
   resume?: string | null; // its session
   images?: string[];
@@ -287,7 +291,7 @@ export class AcpRuntime implements Runtime {
 
   // Starts the tool in its fence, and leaves nothing behind but the account's home directory.
   private async open<T>(job: Job, what: (t: Talk) => Promise<T>): Promise<T> {
-    const fenced = !job.may.free && (FENCED || job.cwd !== null);
+    const fenced = !job.may.free && (FENCED || (job.cwd !== null && !job.may.inside));
     if (fenced && !FENCED) throw new Error(ONLY_MAC);
     // two directories: what a run may write to, and the program it runs on, which it may not
     const [scratch, own] = ['castores-run-', 'castores-cli-'].map((n) => realpathSync(mkdtempSync(join(tmpdir(), n))));
@@ -307,9 +311,9 @@ export class AcpRuntime implements Runtime {
       const clean = Object.fromEntries(Object.entries(agentEnv()).filter(([k]) => !NOT_FOR_IT.test(k)));
       const ofGit = [process.env.GIT_CONFIG_GLOBAL, join(homedir(), '.gitconfig')].find((f) => f && existsSync(f)); // the home directory is another one
       const env: NodeJS.ProcessEnv = {
-        ...clean, ...job.env, ...homeEnv(this.home), TMPDIR: scratch, ...(onWindows && { TEMP: scratch, TMP: scratch }),
+        ...clean, ...(fenced && job.room && cacheEnv(job.room.cache)), ...job.env, ...homeEnv(this.home), TMPDIR: scratch, ...(onWindows && { TEMP: scratch, TMP: scratch }),
         // git and npm give up on a config they may not read
-        ...(fenced ? { GIT_CONFIG_GLOBAL: '/dev/null', NPM_CONFIG_USERCONFIG: '/dev/null', npm_config_cache: join(scratch, 'npm') } : ofGit && { GIT_CONFIG_GLOBAL: ofGit }),
+        ...(fenced ? { GIT_CONFIG_GLOBAL: '/dev/null', NPM_CONFIG_USERCONFIG: '/dev/null', ...(!job.room && { npm_config_cache: join(scratch, 'npm') }) } : ofGit && { GIT_CONFIG_GLOBAL: ofGit }),
       };
       // the coordinator's tools, and the token for them, are not for a proxy
       if (job.team) env.NO_PROXY = env.no_proxy = [env.NO_PROXY ?? env.no_proxy, new URL(job.team.url).hostname].filter(Boolean).join(',');
@@ -360,10 +364,11 @@ export class AcpRuntime implements Runtime {
   private async held(job: Job, cwd: string, scratch: string, own: string): Promise<string[]> {
     const program = programOf(this.command[0], own);
     if (program.pack && `${program.pack}/`.startsWith(`${cwd}/`)) throw new NoProgram(`${this.command[0]} lies in the project itself, where a run could change it`, true);
+    if (job.room) mkdirSync(job.room.cache, { recursive: true });
     const fence = seatbelt({
-      bin: program.bin, pack: program.pack, cwd, write: job.may.write, git: job.cwd ? await historyOf(cwd) : null, scratch,
+      bin: program.bin, pack: program.pack, cwd, write: job.may.write, online: job.may.inside, cache: job.room?.cache, git: job.cwd ? await historyOf(cwd) : null, scratch,
       own: { read: [this.home, ...KEYCHAINS], write: [this.home] },
-      readable: [...program.readable, ...(job.addDirs ?? [])], denied: job.denied ?? DENIED, port: job.team ? Number(new URL(job.team.url).port) : null,
+      readable: [...program.readable, ...(job.addDirs ?? []), ...(job.room ? [...job.room.read, ...toolsInHome()] : [])], denied: job.denied ?? DENIED, port: job.team ? Number(new URL(job.team.url).port) : null,
     });
     return [SANDBOX_EXEC, '-p', fence, program.bin, ...program.args];
   }
@@ -426,9 +431,10 @@ export class AcpRuntime implements Runtime {
     const log = createWriteStream(req.logPath, { flags: 'a' });
     const free = req.access === 'full';
     const search = req.kind === 'search';
+    const inside = req.access === 'project' && !search;
     const team = req.token && req.toolsUrl ? { url: req.toolsUrl, token: req.token } : undefined;
     const resume = team && req.sessionId;
-    const may = { write: free || (req.permissionMode === 'acceptEdits' && !search), online: free || search, commands: free || !search, standing: Boolean(team), free, search };
+    const may = { write: free || (req.permissionMode === 'acceptEdits' && !search), online: free || inside || search, commands: free || !search, standing: Boolean(team), free, inside, search };
     // no "append to system prompt": the project's rules and the role instructions lead the first prompt of a session
     const rules = ['AGENTS.md', 'CLAUDE.md'].map((f) => join(req.cwd, f)).find(existsSync);
     const lead = resume ? [] : [rules && readFileSync(rules, 'utf8').trim(), ABOUT(may), readFileSync(req.roleFile, 'utf8')];
@@ -436,7 +442,7 @@ export class AcpRuntime implements Runtime {
     const without = req.skillsOff?.length ? `这个项目不用下面这些自带的 skill，不要读，也不要照着做：${req.skillsOff.join('、')}` : '';
     const prompt = [...lead, without, req.prompt].filter(Boolean).join('\n\n---\n\n');
     const out = await this.turn(
-      { cwd: req.cwd, may, team, resume, images: req.images, signal: req.signal, env: req.env, addDirs: req.addDirs, denied: req.deniedPaths, log: (o) => log.write(JSON.stringify({ at: new Date().toISOString(), ...o }) + '\n'), pictures: `${req.logPath}.pictures` },
+      { cwd: req.cwd, may, team, resume, images: req.images, signal: req.signal, env: req.env, room: inside ? req.room : undefined, addDirs: req.addDirs, denied: req.deniedPaths, log: (o) => log.write(JSON.stringify({ at: new Date().toISOString(), ...o }) + '\n'), pictures: `${req.logPath}.pictures` },
       prompt, req.model, req.effort,
     );
     if (out.error) log.write(JSON.stringify({ type: 'error', message: out.error }) + '\n');
@@ -462,7 +468,7 @@ export class AcpRuntime implements Runtime {
 
   // Some tools do not start inside the fence; a project without limits can use them all the same.
   async account(): Promise<Account> {
-    if (!FENCED) return { ...(await this.look(NOTHING)), held: { trouble: ONLY_MAC } };
+    if (!FENCED) return { ...(await this.look(NOTHING)), held: { trouble: ONLY_MAC, listed: true } };
     const held = await this.look(NOTHING);
     if (!held.trouble) return held;
     const free = await this.look({ ...NOTHING, free: true });

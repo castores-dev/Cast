@@ -184,12 +184,12 @@ test('a task: one review, one more look at the fixes, and no third', async () =>
   assert.match(bodies[1], /这已经是复查，不再审查/);
 });
 
-test('without limits: an agent can neither push nor approve, and releases go out by themselves if the CEO wants that', async () => {
+test('whoever may run any command can neither push nor approve, and releases go out by themselves if the CEO wants that', async () => {
   const { savePermissions } = await import('../src/project.ts');
   const { noPushTo, pushBranch } = await import('../src/git.ts');
   const post = (path: string, body: object, headers = {}) => fetch(`${base}/api/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
-  assert.deepEqual(loadOrg('demo').permissions, { access: 'project', release: 'ask' }, 'a project from before stays as it was');
-  savePermissions('demo', { access: 'full' });
+  assert.deepEqual(loadOrg('demo').permissions, { access: 'listed', release: 'ask' }, 'a project from before stays as it was');
+  savePermissions('demo', { access: 'project' });
   let id = 0;
   try {
     fake.script('reviewer', async () => ({ resultText: json({}) }));
@@ -198,6 +198,8 @@ test('without limits: an agent can neither push nor approve, and releases go out
     const go = { answers: { deploy: { option: 'go' } } };
     assert.equal((await post(`decisions/${id}/answer`, go)).status, 403, 'a command says not which page it comes from');
     assert.equal((await post('projects/demo/permissions', { release: 'auto' })).status, 400);
+    savePermissions('demo', { access: 'full' });
+    assert.equal((await post(`decisions/${id}/answer`, go)).status, 403, 'the same without limits');
     assert.equal((await cardOf(id)).status, 'open');
 
     // what an agent starts cannot push to the repository of the project, and reads why; the coordinator can
@@ -221,6 +223,6 @@ test('without limits: an agent can neither push nor approve, and releases go out
     const said = (await db.query(`SELECT body FROM messages WHERE body ~ $1`, [`#${good}[^0-9]`])).rows.map((r) => r.body).join('\n');
     assert.match(said, /项目设置（自动上线）/, 'nobody is told that the CEO has said so');
   } finally {
-    savePermissions('demo', { access: 'project', release: 'ask' });
+    savePermissions('demo', { access: 'listed', release: 'ask' });
   }
 });

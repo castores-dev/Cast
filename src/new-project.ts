@@ -12,7 +12,7 @@ import { clear, move } from './files.ts';
 import { CLONE_FLAGS, ensureName, git } from './git.ts';
 import { Trouble, wordsFor, type Language } from './language.ts';
 import { entryOf, firstTeam, orgTemplates } from './org-edit.ts';
-import { accountFor, initProject, listOrgIds, loadOrg, parseOrg, paths, type LeadConfig, type Org, type Access } from './project.ts';
+import { ACCESS, accountFor, initProject, listOrgIds, loadOrg, parseOrg, paths, type LeadConfig, type Org, type Access } from './project.ts';
 import { onWindows } from './runtimes/start.ts';
 import { commandsOf, KITS, scan, type Scan } from './scan.ts';
 import { getDirector, listProjects, requestWake } from './store.ts';
@@ -192,8 +192,8 @@ function rulesLike(project: string | undefined): Rules {
   return { limits, disabled_runtimes, review_only_runtimes, runtime: accountFor(loadOrg(project), 'claude', 'work', director.runtime) };
 }
 
-// Agents start without limits; the user sets them, here or later.
-const NO_LIMITS: Org['permissions'] = { access: 'full', release: 'ask' };
+// Inside the project an agent may do anything; what is outside stays closed until the user opens it, here or later.
+const AT_FIRST: Org['permissions'] = { access: 'project', release: 'ask' };
 
 type Content = {
   id: string; name: string; repo: string; language: Language; goal: string; careful: string; atOnce: number; protect: string[]; commands: string[]; rules: Rules; permissions: Org['permissions'];
@@ -224,14 +224,15 @@ limits:
   pause_at_utilization: ${limits.pause_at_utilization} ${note('of the 5-hour window; with less than 1 the rest is left to you', '5 小时额度用到这里就停；小于 1 时，剩下的留给你')}
   pause_at_weekly_utilization: ${limits.pause_at_weekly_utilization} ${note('the same for the 7-day window', '7 天额度也一样')}
 ${Object.keys(by_runtime).length ? `${yaml({ by_runtime }).replace(/^/gm, '  ')}\n` : ''}${Object.keys(own).length ? `${yaml(own)}\n` : ''}
-${note('What the agents may do. access: full = all that you can do on this computer, project = this project only, with the', 'Agent 能做什么。access：full = 你在这台电脑上能做的都能做；project = 只限这个项目，只能运行下面的命令。')}
-${note('commands below. release: ask = every release waits for your yes, auto = it goes out after the review.', 'release：ask = 每次上线等你批准；auto = 审查通过后自动上线。')}
+${note('What the agents may do. access: project = anything inside this project, listed = the same, but only the commands', 'Agent 能做什么。access：project = 项目里的事都能做；listed = 项目里的事，但只能运行下面列出的命令；')}
+${note('below, full = all that you can do on this computer. release: ask = every release waits for your yes, auto = it', 'full = 你在这台电脑上能做的都能做。release：ask = 每次上线等你批准；')}
+${note('goes out after the review.', 'auto = 审查通过后自动上线。')}
 ${yaml({ permissions: c.permissions })}
 
 ${note('Changes to these files are marked on the card that asks you to approve a release.', '改动了这些文件，会在请你批准上线的卡片上标出来。')}
 protected_paths: ${JSON.stringify([...new Set(['.github/**', ...c.protect])])}
 
-${note('With access: project, the commands the agents may run besides reading files and git. They run as you.', 'access 为 project 时，看文件和 git 之外能运行的命令。它们用你的身份运行。')}
+${note('With access: listed, the commands the agents may run besides reading files and git. They run as you.', 'access 为 listed 时，看文件和 git 之外能运行的命令。它们用你的身份运行。')}
 ${yaml({ allowed_bash: c.commands })}
 
 ${yaml(c.people)}
@@ -250,7 +251,7 @@ export function projectFile({ id, repo, team, language }: NewProject, commands: 
   }
   const english = language === 'en';
   const leads = template.leads.map(({ en, ...l }) => entryOf({ ...l, ...(english ? en : { en }), runtime: undefined, model: undefined, effort: undefined, worker: { runtime: 'claude', model: 'sonnet' } } as unknown as LeadConfig));
-  return fileOf({ id, name: id, repo, language, goal: '', careful: '', atOnce: 2, protect: [], commands, rules: FIRST_RULES, permissions: NO_LIMITS, people: { ...heads(language), leads } });
+  return fileOf({ id, name: id, repo, language, goal: '', careful: '', atOnce: 2, protect: [], commands, rules: FIRST_RULES, permissions: AT_FIRST, people: { ...heads(language), leads } });
 }
 
 // ---- setting it up ------------------------------------------------------------------------
@@ -381,7 +382,7 @@ function agreedFile(id: string, repo: string, like: string | undefined, a: Parti
     protect: (Array.isArray(a.protect) ? a.protect : []).map((p) => text(p, 300)).filter(Boolean).slice(0, 60),
     commands: commandsOf((Array.isArray(a.kits) ? a.kits : []).filter((k) => known.includes(k))),
     rules: rulesLike(like),
-    permissions: { ...NO_LIMITS, ...(a.access === 'project' && { access: a.access }) },
+    permissions: { ...AT_FIRST, ...(a.access && ACCESS.includes(a.access) && { access: a.access }) },
     people: { ...heads(language), leads: [{ name: 'builder', title: 'x' }] },
   };
   const team = firstTeam(parseOrg(fileOf(base)), a.team ?? {});

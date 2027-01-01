@@ -96,6 +96,22 @@ test('only a search goes online, and a search that looked nothing up is none', {
   assert.match(strayed.error!, /went online/);
 });
 
+test('this project only: what the tool asks for is granted, and no secret can be read where there is a fence', async () => {
+  git(tree, 'rm', '-qf', '--ignore-unmatch', 'b.txt');
+  git(tree, 'commit', '-q', '--allow-empty', '-m', 'without b');
+  const before = git(tree, 'rev-parse', 'HEAD');
+  const out = await run('work', { access: 'project', room: { cache: join(dir, 'cache'), read: [] }, kind: 'code', permissionMode: 'acceptEdits' });
+  assert.equal(out.error, undefined);
+  const seen = JSON.parse(out.resultText!);
+  assert.match(seen.prompt, /run any command and go online\. Leave everything outside the workspace alone/);
+  assert.deepEqual([seen.a.trim(), seen.edit, seen.fetch], ['hello', 'yes', 'yes']);
+  if (process.platform === 'darwin') {
+    assert.doesNotMatch(String(seen.env), /SECRET/);
+    assert.deepEqual([seen.commit, git(tree, 'rev-parse', 'HEAD') !== before], ['done', true]);
+  }
+  git(tree, 'reset', '-q', '--hard', before.trim());
+});
+
 test('a project without limits: in no fence, on any system, and nothing is refused', async () => {
   git(tree, 'rm', '-qf', '--ignore-unmatch', 'b.txt');
   git(tree, 'commit', '-q', '--allow-empty', '-m', 'without b');

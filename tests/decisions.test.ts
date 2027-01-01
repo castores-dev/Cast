@@ -50,7 +50,7 @@ test('answers are checked against the card', () => {
 test('the director cannot edit files; a lead without network cannot browse', () => {
   const org: any = {
     id: 'demo',
-    permissions: { access: 'project' },
+    permissions: { access: 'listed' },
     denied_paths: ['**/.env'],
     allowed_bash: ['uv run pytest:*'],
     leads: [{ name: 'web', allow_network: false, allowed_bash: [] }],
@@ -67,5 +67,8 @@ test('the director cannot edit files; a lead without network cannot browse', () 
   for (const agent of [{ role: 'director', name: 'director' }, { role: 'lead', name: 'web' }, { role: 'archivist', name: 'archivist' }] as any[]) {
     const { allow, deny } = permissionsFor(agent, { ...org, permissions: { access: 'full' } });
     assert.ok(['Edit', 'Bash', 'WebSearch', 'mcp__coord'].every((t) => allow.includes(t)) && !deny.length, `${agent.name} without limits`);
+    const here = permissionsFor(agent, { ...org, permissions: { access: 'project' } });
+    assert.ok(['Bash', 'WebSearch', 'Task', 'mcp__coord'].every((t) => here.allow.includes(t)) && !here.allow.some((r) => everywhere.includes(r)), `${agent.name} in this project only`);
+    assert.ok(here.deny.includes('Read(**/.env)') && here.deny.some((r) => /auth\.json\)$/.test(r)) && !here.deny.some((r) => r.startsWith('Bash')), 'secrets stay shut, no command does');
   }
 });

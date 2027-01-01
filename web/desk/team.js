@@ -114,7 +114,7 @@ function memberHtml(name) {
       ${setting(t('思考强度'), pickOne('m-effort', [['', esc(usualText(modelOf(account, p.model)?.effort))], ...rt.efforts.map((x) => [x, x])], p.effort ?? '', t('思考强度')))}`
     + (!lead ? '' : `
       ${setting(t('上级'), menu('m-boss', bosses.map((n) => [n, nameIn(n)]), p.reports_to, t('上级')))}
-      ${(team().fresh ? setup.access : state.permissions.access) === 'full' ? '' : setting(t('访问网络'), pickOne('m-network', [['', t('不允许')], ['yes', t('允许')]], p.allow_network ? 'yes' : '', t('访问网络')), p.allow_network ? t('网页可能包含误导 agent 的指令。') : '')}
+      ${(team().fresh ? setup.access : state.permissions.access) !== 'listed' ? '' : setting(t('访问网络'), pickOne('m-network', [['', t('不允许')], ['yes', t('允许')]], p.allow_network ? 'yes' : '', t('访问网络')), p.allow_network ? t('网页可能包含误导 agent 的指令。') : '')}
       ${setting(t('同时运行的临时 agent'), pickOne('m-workers', [0, 1, 2, 3, 4, 5].map((n) => [n, n]), p.max_workers, t('同时运行的临时 agent')))}`) + jobsHtml(name) + (!lead ? '' : `
       <h2>${t('分工')}</h2><div class="s-form">
         ${field('title', t('名称'), (b, v) => input(b, v, t('例如：测试'), t('名称'), 'maxlength="40"'))}

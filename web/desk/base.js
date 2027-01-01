@@ -212,7 +212,8 @@ function windowsOf(s) {
 // What keeps it from starting: for everybody, or only where a project holds its agents in.
 const troubleOf = (s) => {
   const a = accounts?.[s.id];
-  return a?.trouble ? { trouble: a.trouble } : (state.permissions.access === 'project' && a?.installed && a.held) || {};
+  const { access } = state.permissions;
+  return a?.trouble ? { trouble: a.trouble } : (access !== 'full' && a?.installed && (access === 'listed' || !a.held?.listed) && a.held) || {};
 };
 // why nothing starts on it right now, in a word or two; '' = it is in use
 function restingWhy(s) {
