@@ -485,7 +485,7 @@
   document.title = w('Cast · Demo', 'Cast · 示例');
   const strip = document.createElement('header');
   strip.id = 'strip';
-  strip.innerHTML = `<b>Cast</b><span>${w('Sample project, no model connected', '示例项目，未连接模型')}</span><button type="button" lang="${w('zh-CN', 'en')}">${w('中文', 'English')}</button><a href="https://github.com/castores-dev/Cast${w('#install', '/blob/main/README.zh-CN.md#安装')}" target="_blank" rel="noopener">${w('Install', '安装')}</a>`;
+  strip.innerHTML = `<b>Cast</b><span>${w('Sample, no model connected', '示例项目，未连接模型')}</span><button type="button" lang="${w('zh-CN', 'en')}">${w('中文', 'English')}</button><a href="https://github.com/castores-dev/Cast${w('#install', '/blob/main/README.zh-CN.md#安装')}" target="_blank" rel="noopener">${w('Install', '安装')}</a>`;
   document.body.prepend(strip);
   strip.querySelector('button').addEventListener('click', () => {
     try {
