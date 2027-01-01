@@ -53,7 +53,7 @@ Object.assign(EN, {
   '不支持：{kinds}': 'Not supported: {kinds}', '首次使用时识别：{kinds}': 'Found out on first use: {kinds}',
   '{cli}（未安装）': '{cli} (not installed)', '其他 CLI': 'Another CLI', '启动命令': 'Command', '启动命令，例如：goose acp': 'Command, for example: goose acp',
   // why a one-off agent runs where it does
-  '{name} 仅用于审查': '{name} does reviews only', '{name} 未登录': '{name} is not signed in', '{name} 无法启动': '{name} does not start', '{name} 不支持{kind}': '{name} does not support {kind}', '{name} 已到上限': '{name} has reached its limit', '{name} 是否支持{kind}尚未确认': '{name} may not support {kind}', '{name} 与作者同属一家': '{name} is with the author’s vendor',
+  '{name} 仅用于审查': '{name} does reviews only', '{name} 未登录': '{name} is not signed in', '{name} 无法启动': '{name} does not start', '稍后自动重试。如果一直无法启动，请更新或重新安装这个工具。': 'It is tried again in a while. If it still does not start, update the tool or install it again.', '{name} 不支持{kind}': '{name} does not support {kind}', '{name} 已到上限': '{name} has reached its limit', '{name} 是否支持{kind}尚未确认': '{name} may not support {kind}', '{name} 与作者同属一家': '{name} is with the author’s vendor',
   '另有 {n} 个不可用': '{n} more not available', '指定的订阅': 'subscription asked for', '等待用量重置': 'waits for the reset',
   '添加账号': 'Add an account', '选择 CLI': 'Choose a CLI', '名称，可留空': 'Name, optional', '已添加': 'Added', '拖动排序': 'Drag to reorder', '实验性': 'experimental',
   '停用 {name}？{who}正在使用，停用后暂停运行，重新启用后继续。': 'Turn off {name}? These run on it and pause until it is on again: {who}.', '移除 {name}？登录信息仍保留在本机，但不再使用。': 'Remove {name}? Its sign-in stays on this computer but is no longer used.',
@@ -96,7 +96,7 @@ Object.assign(EN, {
   '权限': 'Permissions', '文件、命令和网络': 'Files, commands, network', '不限制': 'No limits', '只限本项目': 'This project only',
   '只运行指定的命令': 'Listed commands only',
   '可以改代码、运行任何命令、联网和提交，不使用项目外的文件。': 'Agents change code, run any command, go online and commit. They leave files outside the project alone. ',
-  '项目外的文件打不开。': 'Those cannot be opened.',
+  '可以改代码、运行任何命令、联网和提交，但打不开项目外的文件。': 'Agents can change code, run any command, go online and commit, but cannot open files outside the project.',
   '在 Windows 上，系统不会阻止命令打开项目外的文件，只靠规则约束。需要更严格时，选择“只运行指定的命令”。': 'On Windows nothing stops a command from opening them: it is a rule the agents are given. For more than that, choose “Listed commands only”.',
   '在 Linux 上，只有 Claude Code 能阻止命令打开项目外的文件，并且需要安装 bubblewrap 和 socat；其他工具只靠规则约束。': 'On Linux only Claude Code can stop a command from opening them, and only with bubblewrap and socat installed. For the other tools it is a rule they are given.',
   '只能读写项目文件、使用 Git，以及运行下面的命令。其他命令会被拒绝，不会询问你。': 'Agents read and write the files of the project, use Git and run the commands below. Any other command is refused without asking you.',

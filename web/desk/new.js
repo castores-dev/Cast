@@ -179,7 +179,7 @@ function teamHtmlNew() {
     ${setting(t('主 agent 使用的订阅'), menu('main-runtime', mainChoices(all.director.runtime), all.director.runtime ?? '', t('主 agent 使用的订阅')))}
     <h2>${s.by === 'model' ? t('推荐的团队') : t('团队')}</h2><p class="s-note">${esc(why)}</p>${rowsHtml()}${templatesHtml()}
     ${wishes.careful.trim() ? `<h2>${t('不能出错的部分')}</h2>${protect.map((p) => setting(`<code>${esc(p)}</code>`, btn('unprotect', t('移除'), p, 'quiet'))).join('')}${protect.length ? '' : none(t('未识别到具体文件，已写入团队规则'))}` : ''}
-    <h2>${t('权限')}</h2>${accessHtml('new-access', access)}${setting(t('上线'), target, t('每次确认后写入'))}
+    <h2>${t('权限')}</h2>${accessHtml('new-access', access)}${setting(t('上线'), target, t('每次确认后写入'), ' under')}
     ${access !== 'listed' ? '' : `<h2>${t('允许在本机运行的命令')}</h2>
     ${kits.map((id) => setting(esc(kit(id).label), btn('kit-out', t('移除'), id, 'quiet'), `<code>${esc(plain(kit(id).commands))}</code>`)).join('') || none(t('未识别到测试命令'))}
     ${free.length ? setting(t('添加命令'), menu('kit-in', free.map((k) => [k.id, k.label]), t('选择'), t('添加命令'))) : ''}`}

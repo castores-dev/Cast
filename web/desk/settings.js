@@ -23,7 +23,7 @@ function menu(name, choices, value, label, own = '') {
 const input = (bind, value, hint = '', label = hint, more = '') => `<input data-bind="${esc(bind)}" value="${esc(value)}" placeholder="${esc(hint)}" aria-label="${esc(label)}" autocomplete="off" ${more}>`;
 const area = (bind, value, rows, hint = '', label = hint) => `<textarea data-bind="${esc(bind)}" rows="${rows}" placeholder="${esc(hint)}" aria-label="${esc(label)}">${esc(value)}</textarea>`;
 const btn = (act, label, v = '', kind = '') => `<button type="button" class="btn ${kind}" data-do="${esc(act)}" data-v="${esc(v)}">${label}</button>`;
-const setting = (name, control, note = '') => `<div class="s-row"><div><h3>${name}</h3>${note ? `<p>${note}</p>` : ''}</div>${control}</div>`;
+const setting = (name, control, note = '', how = '') => `<div class="s-row${how}"><div><h3>${name}</h3>${note ? `<p>${note}</p>` : ''}</div>${control}</div>`;
 const heading = (title, right = '', back = '') => `<header>${back}<h1>${title}</h1>${right}</header>`;
 const backTo = (page) => `<button type="button" class="back" data-do="page" data-v="${page}">‹ ${PAGES[page].title()}</button>`;
 DO.page = (id) => Settings.show(id);
@@ -336,14 +336,17 @@ DO.instruct = async () => {
 let newCommand = '';
 // What is said of a choice is true for the system that Cast runs on: not every one can keep a command to a folder.
 const ACCESS = {
-  project: () => `${t('可以改代码、运行任何命令、联网和提交，不使用项目外的文件。')}${{
-    win32: t('在 Windows 上，系统不会阻止命令打开项目外的文件，只靠规则约束。需要更严格时，选择“只运行指定的命令”。'),
-    linux: t('在 Linux 上，只有 Claude Code 能阻止命令打开项目外的文件，并且需要安装 bubblewrap 和 socat；其他工具只靠规则约束。'),
-  }[(state ?? setup.basics).system] ?? t('项目外的文件打不开。')}`,
+  project: () => {
+    const byRule = {
+      win32: t('在 Windows 上，系统不会阻止命令打开项目外的文件，只靠规则约束。需要更严格时，选择“只运行指定的命令”。'),
+      linux: t('在 Linux 上，只有 Claude Code 能阻止命令打开项目外的文件，并且需要安装 bubblewrap 和 socat；其他工具只靠规则约束。'),
+    }[(state ?? setup.basics).system];
+    return byRule ? t('可以改代码、运行任何命令、联网和提交，不使用项目外的文件。') + byRule : t('可以改代码、运行任何命令、联网和提交，但打不开项目外的文件。');
+  },
   listed: () => t('只能读写项目文件、使用 Git，以及运行下面的命令。其他命令会被拒绝，不会询问你。'),
   full: () => t('可以使用这台电脑上你能使用的一切，包括密钥和已登录的账号。'),
 };
-const accessHtml = (act, now) => setting(t('文件、命令和网络'), pickOne(act, [['project', t('只限本项目')], ['listed', t('只运行指定的命令')], ['full', t('不限制')]], now, t('文件、命令和网络')), ACCESS[now]());
+const accessHtml = (act, now) => setting(t('文件、命令和网络'), pickOne(act, [['project', t('只限本项目')], ['listed', t('只运行指定的命令')], ['full', t('不限制')]], now, t('文件、命令和网络')), ACCESS[now](), ' under');
 const plainCommand = (c) => c.replace(/:\*$/, '');
 PAGES.rights = {
   title: () => t('权限'),
@@ -415,7 +418,7 @@ function connection(s) {
   const a = accounts?.[s.id];
   const { trouble, fix } = troubleOf(s);
   if (!a?.installed || (a.loggedIn && !trouble)) return '';
-  if (trouble && !fix) return setting(t('无法启动'), '', `<code>${esc(trouble)}</code>`);
+  if (trouble && !fix) return setting(t('无法启动'), '', `${s.broken ? `${t('稍后自动重试。如果一直无法启动，请更新或重新安装这个工具。')}<br>` : ''}<code>${esc(trouble)}</code>`);
   return setting(fix ? t('在终端设置隔离，需要管理员确认') : t('在终端登录'), btn('copy-login', t('复制'), s.id), `<code>${esc(fix ?? s.login)}</code>`);
 }
 DO['copy-login'] = async (id) => {

@@ -136,10 +136,10 @@ test('a project without limits: in no fence, on any system, and nothing is refus
   assert.equal((await run('hang', { access: 'full', signal: stop.signal })).error, 'killed (timeout or pause)');
 });
 
-test('where there is no fence, only projects without limits have it', { skip: process.platform === 'darwin' ? 'macOS has one' : false }, async () => {
+test('where there is no fence, projects that list the commands do without it', { skip: process.platform === 'darwin' ? 'macOS has one' : false }, async () => {
   const { loggedIn, held } = await runtime('guess').account();
   assert.deepEqual([loggedIn, Boolean(held?.trouble)], [true, true]);
-  assert.match((await run('work')).error!, /limits its agents/);
+  assert.match((await run('work')).error!, /lists the commands that its agents may run/);
 });
 
 test('pictures come out of its answer or out of the files it wrote', { skip }, async () => {

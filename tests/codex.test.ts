@@ -216,7 +216,7 @@ test('before Windows 11 24H2 its own sandbox is used once it has been set up, wi
   setUp(home);
   const old = new CodexRuntime(join(dir, 'codex.mjs'), { CODEX_HOME: home, NO_SANDBOX: 'mxc' });
   const { loggedIn, held } = await old.account();
-  assert.deepEqual([loggedIn, held], [true, { can: { code: false } }], 'held in it writes no code');
+  assert.deepEqual([loggedIn, held], [true, { listed: true, can: { code: false } }], 'held in it writes no code');
   const seen = await run({}, old);
   assert.match(seen.rights, /\{":root"="read".*":workspace_roots"=\{"\."="write","\*\*\/\.env"="deny"/);
   assert.ok(seen.args.includes('windows.sandbox="elevated"'));
