@@ -251,7 +251,7 @@ test('a further account: every call of the CLI is pointed at its own directory',
   await Promise.all([claude.account(), claude.probe(), claude.ask({ model: 'm', system: 's', prompt: 'p', schema: {} })]);
   assert.deepEqual(used(0), ['/a']);
   const codex = new CodexRuntime(bin, { CODEX_HOME: '/b' });
-  assert.equal((await codex.run(req)).unstarted, true);
+  assert.equal((await codex.run({ ...req, access: 'full' })).unstarted, true); // on Windows nothing else would start without its sandbox
   assert.deepEqual(used(1), ['/b']);
   await Promise.all([codex.account(), codex.probe()]);
   assert.deepEqual(used(1), ['/b']);
