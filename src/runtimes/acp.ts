@@ -440,7 +440,7 @@ export class AcpRuntime implements Runtime {
       prompt, req.model, req.effort,
     );
     if (out.error) log.write(JSON.stringify({ type: 'error', message: out.error }) + '\n');
-    log.end();
+    await new Promise<void>((done) => log.end(() => done())); // whoever reads it next finds all of it
     return out;
   }
 

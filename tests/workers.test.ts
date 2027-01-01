@@ -191,7 +191,8 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   if (m.id) console.log(JSON.stringify({ id: m.id, result: said[m.method] ?? {} }));
 });`),
   ).account();
-  assert.deepEqual([codex.can?.search, codex.can?.image, codex.can?.code], [true, false, process.platform === 'darwin'], 'what its plan includes; it can commit only inside the macOS sandbox');
+  assert.deepEqual([codex.can?.search, codex.can?.image, codex.can?.code], [true, false, true], 'what its plan includes');
+  if (process.platform !== 'darwin') assert.equal(codex.held?.can?.code ?? false, false, 'where a project limits its agents, it can commit only inside the macOS sandbox');
   assert.deepEqual([codex.installed, codex.loggedIn, codex.plan, codex.info?.sevenDay?.utilization], [true, true, 'free', 0.07]);
   const out = await new CodexRuntime(cli('codex', 'process.exit(1);')).account();
   assert.deepEqual([out.installed, out.loggedIn, out.plan], [true, false, null]);

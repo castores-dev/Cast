@@ -19,6 +19,7 @@ const { initProject, loadOrg, paths } = await import('../src/project.ts');
 const { Scheduler } = await import('../src/scheduler.ts');
 const { createApp } = await import('../src/server.ts');
 const { FakeRuntime } = await import('../src/runtimes/fake.ts');
+const { underReview } = await import('../src/reviews.ts');
 const store = await import('../src/store.ts');
 const { addWorkerWorktree, updateWorker } = await import('../src/workers.ts');
 
@@ -168,6 +169,7 @@ test('a release: its card leads to what it is about, and afterwards it stands wi
   assert.deepEqual([waiting.open, waiting.sha, waiting.title], [id, tip, '**首页列表**\n第二行']);
   const files = waiting.files.length;
 
+  await waitFor(async () => !(await underReview(db, id)), 'the review'); // until then the page would ask once more
   const res = await fetch(`${base}/api/decisions/${id}/answer`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answers: { deploy: { option: 'go' } } }) });
   assert.equal(res.status, 200, await res.text());
   const now = await get('changes');
