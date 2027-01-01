@@ -52,6 +52,8 @@ The main agent reads the repository and publishes a first report. No code change
 
 **Preview** runs the web page of the project beside the conversation: the version of any agent, or what is live. The start command is found in the project (`package.json`, `manage.py`, a Python package `preview`, a plain `index.html`), registered by an agent or typed by you, and is shown before it runs for the first time. A picture of the page goes into the message field. One preview runs per project. It stops 20 minutes after it was closed and starts again when it is opened.
 
+Before you are asked to look at a page, an agent opens it: it starts the program, takes a picture at the width of a computer and of a phone, and checks the first page for script errors, failed requests and an empty screen. If something is wrong, you are not asked yet; after a change it is checked again. Pictures are taken with the WebKit of macOS, or with an installed Chrome, Edge or Chromium. Without one, only whether the page answers is checked. This covers the first page and does not replace your own look.
+
 Whatever stands in the conversation has the buttons that fit it: code is copied in one click, a table is copied or downloaded as CSV, pictures, documents and single web pages open large and can be copied or downloaded. The main agent can put files of the project into the conversation itself.
 
 Send a request at any time, also while the main agent is at work: it gets it with its next step. **Later** keeps an idea on a list without starting it. A task can be changed or stopped from its page or in the conversation.
@@ -136,7 +138,7 @@ With **This project only**, agents can do anything inside the project: write cod
 
 "By rule" means that agents are told to leave everything outside the project alone, and that the system does not stop them.
 
-**Listed commands only** is stricter. Any other command is refused, without asking you:
+**Listed commands only** is stricter. Any other command is refused. An agent that needs one asks you in the conversation; confirm once and it is on the list:
 
 - **Claude Code:** Reads and writes its own worktree and temporary files, reads the worktrees of the other members, uses Git and runs the commands you list. It cannot read `.env` or sign-in files. There is no sandbox: an allowed test command can execute any code in the project.
 - **Codex:** Runs in its own sandbox, and its commands have no network. On Linux and Windows it does not write code or commit, only reviews and research.
@@ -232,7 +234,7 @@ Cast 0.3 is an early release, used daily on macOS with one production project.
 - Other CLIs are experimental.
 - Preview is for web pages. Pictures need macOS, or an installed Chrome, Edge or Chromium.
 - Role prompts and tool responses are in Chinese. Agents write in the project language.
-- Linux and Windows are covered by automated tests, not by daily use. The tests run on Windows 11 and Windows Server; Windows 10 has not been tried yet.
+- Linux and Windows are covered by automated tests, not by daily use. The tests run on Windows 11 and Windows Server. 0.3.0 was tried on Windows 10; what went wrong there is fixed, and has not been tried again yet.
 - No installer or desktop app.
 
 ## Developing

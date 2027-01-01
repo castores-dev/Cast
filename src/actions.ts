@@ -1,5 +1,6 @@
 import type { Db } from './db/pool.ts';
 import { answerDecision, type Answer } from './decisions.ts';
+import { answeredPermission } from './ask-permission.ts';
 import { answeredCompression } from './full-compression.ts';
 import { deployCommit } from './git.ts';
 import { answeredAboutOwn } from './own-skills.ts';
@@ -12,6 +13,7 @@ import { getDirector, logEvent, sendMessage, type Decision } from './store.ts';
 export async function applyCeoAnswer(db: Db, d: Decision, a: Answer, byItself = false): Promise<{ deployed?: string; error?: string }> {
   const closed = await answerDecision(db, d, a, 'ceo', byItself ? 'settings' : undefined);
   if (!closed) return { error: '这张卡已经被处理过了' };
+  await answeredPermission(db, d, a); // first: whoever asked is already being woken
   await answeredCompression(db, d, a);
   await answeredAboutSkill(db, d, a);
   await answeredAboutOwn(db, d, a);

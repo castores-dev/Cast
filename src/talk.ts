@@ -13,6 +13,7 @@ export type Said = { missed: boolean; id: number; who: 'ceo' | 'agent' | 'system
 // What the conversation tells by itself, as one line.
 export type Happened =
   | { what: 'handover'; from: string; to: string; why: 'limit' | 'off' | 'signed-out' | 'broken' | 'choice' } // the main agent goes on with another subscription
+  | { what: 'moved'; from: string; to: string; why: 'signed-out' | 'broken' } // a tool does not do the work it was given, and another one does it
   | { what: 'nobody'; kind: string } // no subscription can do this kind of work
   | { what: 'stopped' }; // the CEO stopped the main agent's turn
 

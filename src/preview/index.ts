@@ -1,11 +1,13 @@
 import type { ChildProcess } from 'node:child_process';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, get as httpGet, type Server } from 'node:http';
 import { get as httpsGet } from 'node:https';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
 import { join, matchesGlob, relative, sep } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import express from 'express';
+import { attachmentsDir } from '../attachments.ts';
 import { emitChange } from '../bus.ts';
 import { notLive, type Change } from '../changes.ts';
 import { config } from '../config.ts';
@@ -17,10 +19,11 @@ import { currentOrg, paths, type Org } from '../project.ts';
 import { tailscaleAddress } from '../remote.ts';
 import { agentEnv } from '../runtimes/env.ts';
 import { onWindows, stop } from '../runtimes/start.ts';
-import { lastEvent, listAgents, logEvent } from '../store.ts';
+import { lastEvent, listAgents, logEvent, type Event } from '../store.ts';
 import { projectPath } from '../workers.ts';
-import { findHow, folderTree, MAX_COMMAND, type How, type Tree } from './how.ts';
-import { Proxy, type Moment, type Target } from './proxy.ts';
+import { fenceFor, holdOf, stateOf } from './check.ts';
+import { findHow, folderTree, installFor, MAX_COMMAND, type How, type Tree } from './how.ts';
+import { Proxy, type Heard, type Moment, type Target } from './proxy.ts';
 import { runCommand } from './run.ts';
 import { canShoot, shoot, type Shoot } from './screenshot.ts';
 
@@ -29,20 +32,32 @@ import { canShoot, shoot, type Shoot } from './screenshot.ts';
 // terminal, so nothing starts by itself: the command is shown, and pressing the button is the go-ahead for it. The
 // same command does not have to be confirmed again. One preview runs per project; it ends twenty minutes after its page has
 // been closed everywhere, so that a forgotten program does not keep its memory, and with the coordinator.
+//
+// A check is another thing: an agent has a version started, opened as computers and phones show it, and stopped again,
+// before the CEO is asked to look at it. It is a run of its own, which the preview of the CEO does not notice.
 
 export type Version = Pick<Change, 'key' | 'at' | 'agent' | 'worker' | 'title' | 'decision'>; // 'main': what is live
 export type Way = How & { from: 'files' | 'agent' | 'ceo'; approved: boolean };
 export type Status = 'starting' | 'ready' | 'failed' | 'stopped';
 export type RunView = { key: string; command: string | null; dir: string; status: Status; why: Why | null; code: number | null; lines: string[]; port: number | null; path: string; at: number };
-type Why = 'ended' | 'silent' | 'idle' | 'gone';
+type Why = 'ended' | 'silent' | 'slow' | 'idle' | 'gone';
 type Run = {
-  projectId: string; key: string; command: string | null; dir: string; root: string;
+  projectId: string; key: string; command: string | null; dir: string; top: string; root: string; // the folder of the version, and the one in it where it starts
   status: Status; why: Why | null; code: number | null;
   lines: string[]; rest: string; heard: number; // when it last printed something
   child: ChildProcess | null; files: Server | null; port: number; // the port it is told to take
   proxy: Proxy | null; path: string; at: number;
   typed: boolean; // by the CEO, and nobody else's proposal
+  check: { scratch: string; fenced: boolean } | null; // nobody has it on the screen
 };
+// What came of it. `pictures`: where they are; none where no browser is there to take them.
+export type Opened = {
+  ok: boolean; key: string; command: string | null; dir: string; state: string;
+  why: Why | 'page' | null; lines: string[]; heard: Heard[]; pictures: string[]; fenced: boolean;
+  unsure: boolean; // it does not start in the sandbox, and the CEO has started it outside
+};
+// How things stand with the version that the CEO gets to see
+export type Standing = { key: string; who: string; state: string; checked: boolean; failed: boolean };
 
 const MAIN = 'main';
 const KEPT_LINES = 200;
@@ -52,6 +67,8 @@ const LONGEST_MS = 15 * 60_000;
 const NOT_A_PAGE_MS = 5000; // something answers, but not with a page: perhaps the page comes up after it
 const IDLE_MS = 20 * 60_000; // without a word from a page that shows it (web/desk/preview.js, page.js)
 const STOP_MS = 10_000;
+const CHECK_MS = 5 * 60_000; // the first time everything may have to be installed
+const SIZES = [['computer', 1280, 800], ['phone', 390, 844]] as const;
 const LOCAL = /\b(https?):\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]|(?:[\w-]+\.)+localhost)(?![\w-]|\.\w)(?::(\d{1,5}))?(\/[\w\-.~%!$&*+,;=:@/?#]*)?/gi;
 
 export function addressesIn(line: string): (Target & { path: string })[] {
@@ -126,11 +143,13 @@ export class Previews {
   #closed: () => number[]; // ports of the coordinator, which no preview leads to
   #runs = new Map<string, Run>();
   #turn = new Map<string, Promise<unknown>>(); // one start or stop after the other, per project
-  #shooting = false;
+  #shooting: Promise<unknown> | null = null;
+  #checks = new Set<Run>();
+  #checking = new Map<string, Promise<unknown>>(); // one after the other, per project
   #idle: NodeJS.Timeout;
   #idleMs: number;
   #told = new Map<string, NodeJS.Timeout>();
-  #last = () => this.#runs.forEach((r) => (onWindows ? r.child && stop(r.child) : signal(r, 'SIGTERM'))); // also when the coordinator ends on an error
+  #last = () => [...this.#runs.values(), ...this.#checks].forEach((r) => (onWindows ? r.child && stop(r.child) : signal(r, 'SIGTERM'))); // also when the coordinator ends on an error
 
   constructor(db: Db, { dashboard = config.port, closed = () => [], picture = shoot, idleMs = IDLE_MS }: { dashboard?: number; closed?: () => number[]; picture?: Shoot; idleMs?: number } = {}) {
     this.#db = db;
@@ -186,7 +205,12 @@ export class Previews {
     const [agent, ceo] = await Promise.all([lastEvent(this.#db, projectId, 'preview.suggested'), lastEvent(this.#db, projectId, 'preview.typed')]);
     const told = [agent, ceo].filter((e) => e !== null).sort((a, b) => b.id - a.id)[0];
     let way: How & Pick<Way, 'from'>;
-    if (told && (!told.payload.dir || tree.has(told.payload.dir))) way = { command: told.payload.command, dir: told.payload.dir, from: told === agent ? 'agent' : 'ceo' };
+    if (told && (!told.payload.dir || tree.has(told.payload.dir))) {
+      const { command, dir } = told.payload;
+      // it was told where everything was installed already; another version has a folder of its own
+      const install = /\b(install|ci|sync)\b/.test(command) ? undefined : await installFor(tree, dir);
+      way = { command, dir, ...(install && { install }), from: told === agent ? 'agent' : 'ceo' };
+    }
     else {
       const found = await findHow(tree);
       if (!found) return null;
@@ -244,11 +268,10 @@ export class Previews {
       // what needs to be installed first now may be there the next time
       if (command !== null && !(known && way.approved)) await logEvent(this.#db, projectId, null, 'preview.approved', { command, dir: how.dir, covers: known && way.command ? [command, way.command] : [command] });
       await this.#end(projectId);
-      const run: Run = { projectId, key, command, dir: how.dir, root, status: 'starting', why: null, code: null, lines: [], rest: '', heard: Date.now(), child: null, files: null, port: await freePort(), proxy: null, path: '/', at: Date.now(), typed: command !== null && !known };
+      const run: Run = { projectId, key, command, dir: how.dir, top, root, status: 'starting', why: null, code: null, lines: [], rest: '', heard: Date.now(), child: null, files: null, port: await freePort(), proxy: null, path: '/', at: Date.now(), typed: command !== null && !known, check: null };
       this.#runs.set(projectId, run);
       if (command === null) {
-        run.files = await fileServer(root, org.denied_paths);
-        await this.#ready(run, { connect: '127.0.0.1', host: '127.0.0.1', port: (run.files.address() as AddressInfo).port, secure: false, path: '/' });
+        await this.#serve(run, org);
       } else {
         this.#launch(run, org);
         void this.#watch(run).catch((e) => {
@@ -262,6 +285,11 @@ export class Previews {
     });
   }
 
+  async #serve(run: Run, org: Org): Promise<void> {
+    run.files = await fileServer(run.root, org.denied_paths);
+    await this.#ready(run, { connect: '127.0.0.1', host: '127.0.0.1', port: (run.files.address() as AddressInfo).port, secure: false, path: '/' });
+  }
+
   async #checkOut(repo: string, dir: string): Promise<void> {
     await git(repo, 'fetch', 'origin', '--prune').catch(() => undefined); // without a network: as it was last known
     if (existsSync(dir)) return void (await git(dir, 'checkout', '--quiet', '--force', '--detach', 'origin/main'));
@@ -271,8 +299,9 @@ export class Previews {
 
   #launch(run: Run, org: Org): void {
     process.off('exit', this.#last).on('exit', this.#last);
-    const env = { ...agentEnv(org.agent_env), PORT: String(run.port), BROWSER: 'none', PYTHONUNBUFFERED: '1' };
-    const child = runCommand(run.command!, { cwd: run.root, env });
+    const fence = run.check?.fenced ? fenceFor(org, run.top, run.check.scratch) : null;
+    const env = { ...agentEnv(org.agent_env), ...fence?.env, PORT: String(run.port), BROWSER: 'none', PYTHONUNBUFFERED: '1' };
+    const child = runCommand(run.command!, { cwd: run.root, env, fence: fence?.profile });
     run.child = child;
     const hear = (chunk: string) => {
       run.heard = Date.now();
@@ -300,7 +329,7 @@ export class Previews {
     const began = Date.now();
     const others = new Map<number, number>(); // port → since when something answers there that is no page
     while (run.status === 'starting') {
-      const closed = [this.#dashboard, ...this.#closed(), ...[...this.#runs.values()].flatMap((r) => r.proxy?.port ?? [])];
+      const closed = [this.#dashboard, ...this.#closed(), ...[...this.#runs.values(), ...this.#checks].flatMap((r) => r.proxy?.port ?? [])];
       const said = [...run.lines, run.rest].flatMap(addressesIn);
       const given = { connect: 'localhost', host: 'localhost', port: run.port, secure: false, path: '/' };
       const all = [...said, given].filter((t, i, list) => !closed.includes(t.port) && list.findIndex((x) => x.port === t.port) === i);
@@ -319,8 +348,8 @@ export class Previews {
   }
 
   async #ready(run: Run, { path, ...target }: Target & { path: string }): Promise<void> {
-    const proxy = new Proxy(target, this.#dashboard);
-    await this.#reach(proxy);
+    const proxy = new Proxy(target, this.#dashboard, run.check !== null);
+    await (run.check ? proxy.listen(['127.0.0.1']) : this.#reach(proxy));
     if (run.status !== 'starting') return proxy.close(); // stopped meanwhile
     Object.assign(run, { proxy, path, status: 'ready' satisfies Status });
     // one that works is how it starts from now on
@@ -354,7 +383,9 @@ export class Previews {
   }
   async #end(projectId: string, why: Why | null = null): Promise<void> {
     const run = this.#runs.get(projectId);
-    if (!run) return;
+    if (run) await this.#close(run, why);
+  }
+  async #close(run: Run, why: Why | null = null): Promise<void> {
     if (run.status === 'starting' || run.status === 'ready') this.#over(run, 'stopped', why);
     await this.#kill(run);
   }
@@ -363,7 +394,7 @@ export class Previews {
   }
   async stopAll(): Promise<void> {
     clearInterval(this.#idle);
-    await Promise.all([...this.#runs.keys()].map((id) => this.stop(id)));
+    await Promise.all([...[...this.#runs.keys()].map((id) => this.stop(id)), ...[...this.#checks].map((r) => this.#close(r, 'gone'))]);
   }
   #sweep(): void {
     for (const r of this.#runs.values()) {
@@ -374,7 +405,8 @@ export class Previews {
   }
 
   // What it prints comes in bursts: the page is told twice a second at most.
-  #tell({ projectId }: Run, now = false): void {
+  #tell({ projectId, check }: Run, now = false): void {
+    if (check) return;
     if (now) {
       clearTimeout(this.#told.get(projectId));
       this.#told.delete(projectId);
@@ -395,14 +427,125 @@ export class Previews {
     const number = (x: unknown, from: number, to: number) => Math.min(to, Math.max(from, Math.round(Number(x)) || 0));
     const path = /^\/(?![/\\])[^\s\\]*$/.test(moment.path) ? moment.path : '/';
     if (this.#shooting) throw new Trouble('The last picture is still being taken', '上一张还没有截完，请稍等');
-    this.#shooting = true;
     try {
-      return await proxy.during({ ...moment, path, x: number(moment.x, 0, 1e6), y: number(moment.y, 0, 1e6) }, (url) => this.#shoot(url, number(width, 200, 3000), number(height, 200, 3000)));
+      return await this.#shot(() => proxy.during({ ...moment, path, x: number(moment.x, 0, 1e6), y: number(moment.y, 0, 1e6) }, (url) => this.#shoot(url, number(width, 200, 3000), number(height, 200, 3000))));
     } catch (e) {
       console.error('[preview] no picture:', e);
       throw new Trouble('No picture could be taken', '没有截成，请重试');
-    } finally {
-      this.#shooting = false;
     }
+  }
+  // One at a time: each starts a browser.
+  async #shot<T>(work: () => Promise<T>): Promise<T> {
+    while (this.#shooting) await this.#shooting.catch(() => undefined);
+    const mine = work();
+    this.#shooting = mine;
+    try {
+      return await mine;
+    } finally {
+      this.#shooting = null;
+    }
+  }
+
+  // ---- opened by an agent, before the CEO is asked to look ----
+
+  // The version that the CEO gets to see, and whether it has been opened as it is now; null: there is none, or Cast may
+  // not open it by itself here.
+  async standing(projectId: string, key?: string): Promise<Standing | null> {
+    const at = await this.#toShow(projectId, key);
+    if (!at || ['ask', 'never'].includes(holdOf(currentOrg(projectId), whole(at.way), { approved: at.way.approved, lead: at.who }).how)) return null;
+    const state = await this.#stateOf(projectId, at.version.key);
+    if (!state) return null;
+    const last = await this.checkedAs(projectId, state);
+    // the CEO has had it running, and it only does not in the sandbox: that says nothing about the page
+    if (last?.payload.unsure) return null;
+    return { key: at.version.key, who: at.who ?? MAIN, state, checked: last?.payload.ok === true, failed: last?.payload.ok === false };
+  }
+  checkedAs(projectId: string, state: string): Promise<Event | null> {
+    return lastEvent(this.#db, projectId, 'preview.checked', { state });
+  }
+
+  async #toShow(projectId: string, key?: string): Promise<{ version: Pick<Version, 'key' | 'agent'>; who: string | null; way: Way } | null> {
+    const own = Number(/^a(\d+)$/.exec(key ?? '')?.[1]);
+    const all: Pick<Version, 'key' | 'agent'>[] = own ? [{ key: key!, agent: own }] : (await this.#versions(projectId)).filter((v) => !key || v.key === key);
+    for (const version of all) {
+      const way = await this.#wayOf(projectId, version.key);
+      if (way) return { version, way, who: version.agent === null ? null : ((await listAgents(this.#db, projectId)).find((a) => a.id === version.agent)?.name ?? null) };
+    }
+    return null;
+  }
+  async #stateOf(projectId: string, key: string): Promise<string | null> {
+    if (key === MAIN) return git(paths(projectId).repo, 'rev-parse', 'origin/main^{tree}').catch(() => null);
+    const dir = await this.#folderOf(projectId, key);
+    return dir && stateOf(dir);
+  }
+
+  // `how`: as an agent proposes to start it; else as it is known to be started. Says why not, where it is not for Cast
+  // to start it: no way to start it is known, or the project does not let an agent run it.
+  check(projectId: string, key: string, by: number, how?: How): Promise<Opened | 'none' | 'ask' | 'never'> {
+    const next = (this.#checking.get(projectId) ?? Promise.resolve()).then(() => this.#check(projectId, key, by, how));
+    this.#checking.set(projectId, next.catch(() => undefined));
+    return next;
+  }
+  async #check(projectId: string, key: string, by: number, how?: How): Promise<Opened | 'none' | 'ask' | 'never'> {
+    const org = currentOrg(projectId);
+    const at = how ? null : await this.#toShow(projectId, key);
+    if (!how && !at) return 'none';
+    const way: How & { approved: boolean } = at?.way ?? { ...how!, approved: how!.command !== null && (await lastEvent(this.#db, projectId, 'preview.approved', { covers: [how!.command], dir: how!.dir })) !== null };
+    const command = whole(way);
+    const lead = (await listAgents(this.#db, projectId)).find((a) => `a${a.id}` === key)?.name;
+    const { how: hold } = holdOf(org, command, { approved: way.approved, lead });
+    if (hold === 'ask' || hold === 'never') return hold;
+    const top = await this.#folderOf(projectId, key);
+    if (!top || !existsSync(join(top, way.dir))) return 'none';
+    const scratch = mkdtempSync(join(tmpdir(), 'cast-check-'));
+    const run: Run = { projectId, key, command, dir: way.dir, top, root: join(top, way.dir), status: 'starting', why: null, code: null, lines: [], rest: '', heard: Date.now(), child: null, files: null, port: await freePort(), proxy: null, path: '/', at: Date.now(), typed: false, check: { scratch, fenced: hold === 'fence' } };
+    this.#checks.add(run);
+    try {
+      if (command === null) await this.#serve(run, org);
+      else {
+        this.#launch(run, org);
+        const watched = this.#watch(run);
+        let timer: NodeJS.Timeout | undefined;
+        const late = new Promise((r) => (timer = setTimeout(r, CHECK_MS, 'late')));
+        if ((await Promise.race([watched, late])) === 'late') this.#over(run, 'failed', 'slow');
+        clearTimeout(timer);
+      }
+      // it may be one that cannot run twice: then what the CEO has open is the same version
+      const open = this.#runs.get(projectId);
+      const proxy = run.proxy ?? (open?.key === key && open.command === command ? open.proxy : null);
+      const heard: Heard[] = [];
+      const pictures = proxy ? await this.#look(proxy, run.proxy ? run.path : open!.path, join(attachmentsDir(projectId), 'preview', key), heard) : [];
+      const bad = heard.some((h) => h.kind === 'error' || h.kind === 'empty' || (h.kind === 'answer' && h.text.endsWith(` ${run.proxy ? run.path : open!.path}`)));
+      const lines = (run.rest.trim() ? [...run.lines, run.rest] : run.lines).slice(-SHOWN_LINES);
+      const done: Opened = { ok: proxy !== null && !bad, key, command, dir: way.dir, state: (await this.#stateOf(projectId, key)) ?? '', why: proxy ? (bad ? 'page' : null) : run.why, lines, heard, pictures, fenced: hold === 'fence', unsure: !proxy && hold === 'fence' && way.approved };
+      await logEvent(this.#db, projectId, by, 'preview.checked', { state: done.state, ok: done.ok, key, command, dir: way.dir, why: done.why, pictures, unsure: done.unsure });
+      return done;
+    } finally {
+      await this.#close(run);
+      this.#checks.delete(run);
+      rmSync(scratch, { recursive: true, force: true, maxRetries: 3 });
+    }
+  }
+  // The page as a computer and as a phone shows it. Each thing that is wrong counts once.
+  async #look(proxy: Proxy, path: string, to: string, heard: Heard[]): Promise<string[]> {
+    const files: string[] = [];
+    mkdirSync(to, { recursive: true });
+    for (const [name, width, height] of this.#shoot === shoot && !canShoot() ? [] : SIZES) {
+      const hear = (h: Heard) => {
+        if (h.kind === 'wide') h = { ...h, text: `${name} ${h.text}` };
+        if (heard.length < 20 && !heard.some((x) => x.kind === h.kind && x.text === h.text)) heard.push(h);
+      };
+      const shot = () => this.#shot(() => proxy.during({ path, x: 0, y: 0, local: {}, session: {}, cookie: '', hear }, (url) => this.#shoot(url, width, height)));
+      const png = await shot().catch(shot).catch((e) => void console.error('[preview] no picture:', e));
+      if (!png) continue;
+      const file = join(to, `${name}.png`);
+      writeFileSync(file, png);
+      files.push(file);
+    }
+    if (files.length) return files;
+    // without a browser: whether the page answers at all
+    const status = await fetch(`http://127.0.0.1:${proxy.port}${path}`, { headers: { accept: 'text/html' } }).then((r) => (void r.body?.cancel(), r.status), () => 0);
+    if (!status || status >= 400) heard.push({ kind: 'answer', text: `${status || 502} ${path}` });
+    return [];
   }
 }

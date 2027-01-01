@@ -863,6 +863,11 @@ export class Scheduler {
     Object.assign(w, { runtime: way.runtime, ...settings, spec: { ...w.spec, route: way, tried } });
     await updateWorker(this.db, w.id, { runtime: w.runtime, model: w.model, effort: w.effort, spec: w.spec, status: 'queued' });
     await logEvent(this.db, w.project_id, w.lead_id, 'worker.moved', { worker: w.id, from, to: w.runtime, why: way.skipped.find((s) => s.id === from)?.why ?? null });
+    if (why === 'broken' || why === 'signed-out') {
+      // one sentence for the CEO, not one for each task that it happens to
+      const { rows } = await this.db.query(`SELECT 1 FROM talk WHERE project_id = $1 AND payload->>'what' = 'moved' AND payload->>'from' = $2 AND created_at > now() - interval '12 hours'`, [w.project_id, from]);
+      if (!rows.length) await say(this.db, w.project_id, { who: 'system', payload: { what: 'moved', from, to: w.runtime, why } });
+    }
     if (w.purpose === 'review' && w.decision_id) {
       const words = wordsFor(org.language);
       await appendDecisionContext(this.db, w.decision_id, reviewUnderWay(words, nameOf(w.runtime)), reviewUnderWay(words, nameOf(from)));

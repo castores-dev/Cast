@@ -112,6 +112,7 @@ const bubble = (x) => `<div class="you">${typedHtml(x.text)}${filesHtml(x.files)
 const LEFT = { limit: () => t('{name} 已到上限'), off: () => t('{name} 已停用'), 'signed-out': () => t('{name} 未登录'), broken: () => t('{name} 无法启动') };
 const HAPPENED = {
   handover: (h) => esc([t('主 agent 改用 {name}', { name: subName(h.to) }), LEFT[h.why]?.().replace('{name}', subName(h.from))].filter(Boolean).join(' · ')),
+  moved: (h) => `${esc([LEFT[h.why]().replace('{name}', subName(h.from)), t('任务改由 {name} 完成', { name: subName(h.to) })].join(' · '))}<button type="button" class="to" data-subs>${t('管理订阅')}</button>`,
   nobody: (h) => `${esc(t('没有可用于“{kind}”的订阅', { kind: KINDS[h.kind]?.() ?? h.kind }))}<button type="button" class="to" data-subs>${t('管理订阅')}</button>`,
   stopped: () => t('已停止'),
 };

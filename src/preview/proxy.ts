@@ -19,7 +19,10 @@ export type Target = {
   secure: boolean;
 };
 // What a picture is taken with: the user's cookies and storage, so that it shows what they see.
-export type Moment = { path: string; x: number; y: number; local: Record<string, string>; session: Record<string, string>; cookie: string };
+export type Moment = { path: string; x: number; y: number; local: Record<string, string>; session: Record<string, string>; cookie: string; hear?: (what: Heard) => void };
+// What goes wrong in a page while it is looked at: a script that fails, an answer that is an error, what it writes to
+// the console as one, nothing to see, wider than the window (in pixels).
+export type Heard = { kind: 'error' | 'answer' | 'console' | 'empty' | 'wide'; text: string };
 
 const OWN = '/__cast/';
 const MARK = 'cast_shot';
@@ -35,6 +38,28 @@ const restore = ({ local, session, x, y }: Moment) => `(() => {
   put('sessionStorage', ${JSON.stringify(session)});
   const go = () => scrollTo({ left: ${x}, top: ${y}, behavior: 'instant' });
   addEventListener('load', () => [0, 200, 600].forEach((ms) => setTimeout(go, ms)));
+})();`;
+
+// Listens from the first script of the page on. Only for a check: what the user has open stays with them.
+const LISTEN = `(() => {
+  const send = window.fetch.bind(window);
+  const tell = (kind, text) => send('${OWN}heard', { method: 'POST', body: JSON.stringify({ kind, text: String(text).slice(0, 500) }), keepalive: true }).catch(() => {});
+  const words = (e) => (e && e.stack && e.message ? e.name + ': ' + e.message : typeof e === 'object' ? JSON.stringify(e) : String(e));
+  addEventListener('error', (e) => {
+    if (e.target && e.target !== window) {
+      const at = e.target.src || e.target.href;
+      if (at && new URL(at, location.href).origin !== location.origin) tell('answer', at); // its own are heard where they pass through
+    } else tell('error', e.message + (e.filename ? ' (' + e.filename.replace(location.origin, '') + ':' + e.lineno + ')' : ''));
+  }, true);
+  addEventListener('unhandledrejection', (e) => tell('error', words(e.reason)));
+  const own = console.error;
+  console.error = (...all) => (tell('console', all.map(words).join(' ')), own.apply(console, all));
+  addEventListener('load', () => setTimeout(() => {
+    const body = document.body;
+    if (!body || (!body.innerText.trim() && !body.querySelector('img,svg,canvas,video,iframe,input,button'))) tell('empty', '');
+    const over = document.documentElement.scrollWidth - innerWidth;
+    if (over > 1) tell('wide', over);
+  }, 900));
 })();`;
 
 // The script goes first in the head; a page without one gets it in front of everything but its doctype.
@@ -71,6 +96,7 @@ const plainCookie = (c: string): string => c.replace(/;\s*(secure|partitioned|do
 
 export class Proxy {
   readonly target: Target;
+  readonly passing: boolean; // for a check: it leaves the port alone that the user's own preview has each time
   port = 0;
   seen = Date.now(); // when somebody last asked for something
   #live = 0; // connections that stay open while a page is on somebody's screen
@@ -79,8 +105,9 @@ export class Proxy {
   #sockets = new Set<Duplex>();
   #moments = new Map<string, Moment>();
 
-  constructor(target: Target, dashboard: number) {
+  constructor(target: Target, dashboard: number, passing = false) {
     this.target = target;
+    this.passing = passing;
     this.#dashboard = dashboard;
   }
 
@@ -128,7 +155,7 @@ export class Proxy {
       return void (await listening(server, this.port, address).catch(() => this.#servers.delete(address)));
     }
     // a port that stays the same from one time to the next: what the page keeps in the browser belongs to it
-    for (let port = this.#dashboard + 1; port <= this.#dashboard + 20; port++) {
+    if (!this.passing) for (let port = this.#dashboard + 1; port <= this.#dashboard + 20; port++) {
       if ((await answers(port)) || !(await listening(server, port, address).then(() => true, () => false))) continue;
       this.port = port;
       return;
@@ -190,6 +217,7 @@ export class Proxy {
 
     const up = this.#ask(req, this.#headersFor(req));
     up.on('response', (from) => {
+      if (moment?.hear && from.statusCode! >= 400 && !req.url!.startsWith('/favicon.ico')) moment.hear({ kind: 'answer', text: `${from.statusCode} ${req.url}` });
       const headers = this.#headersBack(from.headers, req.headers.host!);
       const page = req.method === 'GET' && /^text\/html/i.test(from.headers['content-type'] ?? '') && !from.headers['content-encoding'] && wantsPage(req.headers) && ![204, 304].includes(from.statusCode!);
       if (page) delete headers['content-length'];
@@ -211,11 +239,23 @@ export class Proxy {
   #own(req: IncomingMessage, res: ServerResponse, moment?: Moment): void {
     const [path, key = ''] = req.url!.slice(OWN.length).split('?');
     if (path === 'page.js') {
-      res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store', 'Cross-Origin-Resource-Policy': 'same-origin', 'X-Content-Type-Options': 'nosniff' }).end(moment ? restore(moment) : PAGE);
-    } else if (path === 'open') res.writeHead(204).end(); // heard above
+      res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store', 'Cross-Origin-Resource-Policy': 'same-origin', 'X-Content-Type-Options': 'nosniff' }).end(moment ? (moment.hear ? LISTEN : '') + restore(moment) : PAGE);
+    } else if (path === 'heard' && moment?.hear) this.#hear(req, res, moment.hear);
+    else if (path === 'open') res.writeHead(204).end(); // heard above
     else if (path === 'shot' && this.#moments.has(key)) {
       res.writeHead(302, { Location: this.#moments.get(key)!.path, 'Set-Cookie': `${MARK}=${key}; Path=/; HttpOnly; SameSite=Lax`, 'Cache-Control': 'no-store' }).end();
     } else res.writeHead(404).end();
+  }
+
+  #hear(req: IncomingMessage, res: ServerResponse, hear: NonNullable<Moment['hear']>): void {
+    let text = '';
+    req.setEncoding('utf8').on('data', (d) => (text = (text + d).slice(0, 4000))).on('end', () => {
+      res.writeHead(204).end();
+      try {
+        const { kind, text: said } = JSON.parse(text);
+        if (['error', 'answer', 'console', 'empty', 'wide'].includes(kind)) hear({ kind, text: String(said) });
+      } catch { /* the page may send anything here */ }
+    });
   }
 
   // Who may show the page: the dashboard at the address that it was asked for by, and nobody else.

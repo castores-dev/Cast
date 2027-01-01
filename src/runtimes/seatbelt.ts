@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 // nest sandboxes, so the CLI's own has to be off.
 
 export type Fence = {
-  bin: string; // the CLI's program itself, not a script that starts it (program.ts)
+  bin: string | null; // the CLI's program itself, not a script that starts it (program.ts); null: a command of the project and no CLI
   pack: string | null; // the directory it was installed in, if it has one to itself: its other programs are the CLI, too
   cwd: string;
   write: boolean; // whether it may change cwd
@@ -60,13 +60,15 @@ const SYSTEM = ['/System', '/usr', '/bin', '/sbin', '/Library', '/opt', '/Applic
 const SERVICES = ['com.apple.system.opendirectoryd.libinfo', 'com.apple.system.opendirectoryd.membership', 'com.apple.system.notification_center', 'com.apple.system.logger', 'com.apple.logd', 'com.apple.diagnosticd', 'com.apple.bsd.dirhelper'];
 // What going online takes on top: certificates, the network's settings. And what the CLI does: its sign-in in the keychain.
 const NET_SERVICES = ['com.apple.trustd', 'com.apple.trustd.agent', 'com.apple.ocspd', 'com.apple.SystemConfiguration.configd', 'com.apple.SystemConfiguration.DNSConfiguration'];
+// Development servers watch the files of the project and end where they cannot.
+const WATCHING = ['com.apple.FSEvents'];
 const OWN_SERVICES = [...NET_SERVICES, 'com.apple.SecurityServer', 'com.apple.securityd.xpc', 'com.apple.cfprefsd.agent', 'com.apple.cfprefsd.daemon'];
 
 export function seatbelt(f: Fence): string {
-  const [cwd, scratch, bin] = [real(f.cwd), real(f.scratch), real(f.bin)];
+  const [cwd, scratch, bin] = [real(f.cwd), real(f.scratch), f.bin && real(f.bin)];
   const git = f.git && { ...f.git, common: real(f.git.common), dir: real(f.git.dir) };
   const pack = f.pack && real(f.pack);
-  const self = pack ? `(require-any (process-path ${quoted(bin)}) (process-path-prefix ${quoted(`${pack}/`)}))` : `(process-path ${quoted(bin)})`;
+  const self = !bin ? null : pack ? `(require-any (process-path ${quoted(bin)}) (process-path-prefix ${quoted(`${pack}/`)}))` : `(process-path ${quoted(bin)})`;
   const names = (list: string[]) => list.map((n) => `(global-name ${quoted(n)})`).join(' ');
   const rules = [
     '(version 1)',
@@ -74,7 +76,7 @@ export function seatbelt(f: Fence): string {
     '(allow process-fork)',
     '(allow process-exec*)',
     // a command must not start the CLI anew and speak through it
-    `(deny process-exec* (require-all (require-any ${literal(bin)} ${pack ? subpath(pack) : ''}) (require-not ${self}) (require-not (process-path ${quoted(SANDBOX_EXEC)}))))`,
+    ...(bin ? [`(deny process-exec* (require-all (require-any ${literal(bin)} ${pack ? subpath(pack) : ''}) (require-not ${self}) (require-not (process-path ${quoted(SANDBOX_EXEC)}))))`] : []),
     '(allow process-info* (target same-sandbox))',
     '(allow signal (target same-sandbox))',
     '(allow sysctl-read)',
@@ -103,19 +105,23 @@ export function seatbelt(f: Fence): string {
     }
   }
   const own = f.own.read.map(real).map(subpath).join(' ');
-  if (own) rules.push(`(deny file-read* file-write* ${own})`, `(allow file-read* (require-all (require-any ${own}) ${self}))`);
-  for (const p of f.own.write) rules.push(`(allow file-write* (require-all ${subpath(real(p))} ${self}))`);
+  if (own && self) rules.push(`(deny file-read* file-write* ${own})`, `(allow file-read* (require-all (require-any ${own}) ${self}))`);
+  if (self) for (const p of f.own.write) rules.push(`(allow file-write* (require-all ${subpath(real(p))} ${self}))`);
   rules.push(
-    `(allow file-read* (require-all ${literal(bin)} ${self}))`,
     `(allow file-map-executable)`,
-    `(allow mach-lookup (require-all (require-any ${names(OWN_SERVICES)}) ${self}))`,
-    `(allow system-socket ${self})`,
-    `(allow network-outbound (require-all (require-any (remote ip) (literal "/private/var/run/mDNSResponder")) ${self}))`,
+    ...(bin
+      ? [
+          `(allow file-read* (require-all ${literal(bin)} ${self}))`,
+          `(allow mach-lookup (require-all (require-any ${names(OWN_SERVICES)}) ${self}))`,
+          `(allow system-socket ${self})`,
+          `(allow network-outbound (require-all (require-any (remote ip) (literal "/private/var/run/mDNSResponder")) ${self}))`,
+        ]
+      : []),
     ...(f.online
-      ? [`(allow mach-lookup ${names(NET_SERVICES)})`, '(allow system-socket)', '(allow network-outbound (remote ip) (literal "/private/var/run/mDNSResponder"))', '(allow network-bind network-inbound (local ip "localhost:*"))', ...(f.port ? [`(deny network-outbound (remote tcp "localhost:${f.port}"))`] : [])]
+      ? [`(allow mach-lookup ${names([...NET_SERVICES, ...WATCHING])})`, '(allow system-socket)', '(allow network-outbound (remote ip) (literal "/private/var/run/mDNSResponder"))', '(allow network-bind network-inbound (local ip "localhost:*"))', ...(f.port ? [`(deny network-outbound (remote tcp "localhost:${f.port}"))`] : [])]
       : ['(deny network-outbound (remote ip "localhost:*"))']), // the coordinator, its database and whatever else runs here
   );
-  if (f.port) rules.push(`(allow network-outbound (require-all (remote tcp "localhost:${f.port}") ${self}))`);
+  if (f.port && self) rules.push(`(allow network-outbound (require-all (remote tcp "localhost:${f.port}") ${self}))`);
   for (const glob of f.denied) {
     const { covers, above: parents } = globRules(glob, cwd);
     rules.push(`(deny file-read* file-write* ${regex(covers)})`, ...parents.map((p) => `(deny file-write-unlink ${regex(p)})`));

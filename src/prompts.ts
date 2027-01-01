@@ -82,6 +82,7 @@ const wordsOn = (org: Org) => ({
     : '不读、不写、不打印任何 `.env` 文件和密钥。',
   // not every system can keep a command to the project, so it is said as well
   inside: org.permissions.access === 'project' ? 'yes' : '',
+  listed: org.permissions.access === 'listed' ? 'yes' : '',
 });
 
 // What a worker may run, from its actual permissions. Nobody can approve a prompt in a worker's run, so

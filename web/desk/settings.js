@@ -343,7 +343,7 @@ const ACCESS = {
     }[(state ?? setup.basics).system];
     return byRule ? t('可以改代码、运行任何命令、联网和提交，不使用项目外的文件。') + byRule : t('可以改代码、运行任何命令、联网和提交，但打不开项目外的文件。');
   },
-  listed: () => t('只能读写项目文件、使用 Git，以及运行下面的命令。其他命令会被拒绝，不会询问你。'),
+  listed: () => t('只能读写项目文件、使用 Git，以及运行下面的命令。需要其他命令时会请你确认。'),
   full: () => t('可以使用这台电脑上你能使用的一切，包括密钥和已登录的账号。'),
 };
 const accessHtml = (act, now) => setting(t('文件、命令和网络'), pickOne(act, [['project', t('只限本项目')], ['listed', t('只运行指定的命令')], ['full', t('不限制')]], now, t('文件、命令和网络')), ACCESS[now](), ' under');

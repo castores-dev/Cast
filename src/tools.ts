@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { askPermission, notToAsk } from './ask-permission.ts';
 import { emitChange } from './bus.ts';
 import type { Db } from './db/pool.ts';
 import {
@@ -29,6 +30,7 @@ import { condenseLog } from './runlog.ts';
 import { getQuota } from './quota.ts';
 import { fileIn, PICTURE, pictureIn, shownType } from './pictures.ts';
 import { MAX_COMMAND } from './preview/how.ts';
+import type { Opened, Previews } from './preview/index.ts';
 import { nextRound, releaseByItself, replaceCards, reviewRelease } from './reviews.ts';
 import { KIND, route, runSettings, whyNot, type Route } from './routing.ts';
 import type { Ask } from './runtimes/types.ts';
@@ -151,7 +153,8 @@ export function compressInbox(msgs: { id: number; from_name: string | null; kind
 
 // Builds the tool set for one agent. Its role and its place in the org decide which tools exist at all.
 // `ask`: puts a plain question to a model, for the quiz of a whole review of the memory. `hands`: stops who is at work.
-export function buildMcpServer(db: Db, agent: Agent, ask?: Ask, hands: Hands | null = null): McpServer {
+// `previews`: opens the pages of the project.
+export function buildMcpServer(db: Db, agent: Agent, ask?: Ask, hands: Hands | null = null, previews: Previews | null = null): McpServer {
   const server = new McpServer({ name: 'coord', version: '0.1.0' });
   const project = agent.project_id;
   const isDirector = agent.role === 'director';
@@ -370,18 +373,50 @@ export function buildMcpServer(db: Db, agent: Agent, ask?: Ask, hands: Hands | n
 
   tool(
     'set_preview',
-    '项目里做出能在浏览器里打开的页面后，登记怎么启动它，CEO 在 Cast 里点「预览」就能看到。命令变了再登记一次。只是登记，不会运行：CEO 第一次点「启动」时会看到这条命令。',
+    '项目里做出能在浏览器里打开的页面后，登记怎么启动它，CEO 在 Cast 里点「预览」就能看到。命令变了再登记一次。登记时会在你的工作目录里真的启动一次、打开首页、截图，再停掉；打不开就不登记，告诉你原因。',
     {
       command: z.string().trim().min(1).max(MAX_COMMAND).regex(/^[^\x00-\x1f\x7f]+$/, '写在一行里').describe('在项目文件夹里直接能跑、一直运行到被停下的命令，例如 npm run dev。端口用环境变量 PORT，或者在启动后打印本机网址'),
       dir: z.string().max(200).default('').describe('在哪个文件夹里运行，相对项目根目录；根目录留空'),
+      anyway: z.string().trim().min(1).max(300).optional().describe('打不开但确定不是代码的问题（例如要连只有 CEO 电脑上才有的服务）时写原因，照样登记'),
     },
-    async ({ command, dir }) => {
+    async ({ command, dir, anyway }) => {
       const at = projectPath(paths(project).worktree(agent.name), dir || '.', org.denied_paths);
       if ('error' in at) return fail(at.error);
       if (!existsSync(join(paths(project).worktree(agent.name), at.rel))) return fail(`没有 ${dir} 这个文件夹`);
+      const opened = anyway ? 'none' : await previews?.check(project, `a${agent.id}`, agent.id, { command, dir: at.rel === '.' ? '' : at.rel });
+      if (opened && typeof opened === 'object' && !opened.ok) return fail(`没有登记。${openedAs(opened)}`);
       await logEvent(db, project, agent.id, 'preview.suggested', { command, dir: at.rel });
       emitChange({ projectId: project, type: 'preview' });
-      return ok('已登记。自己先确认这条命令能启动；CEO 随时可以在 Cast 里打开预览。');
+      if (opened && typeof opened === 'object') return ok(`已登记。${openedAs(opened)}`);
+      return ok(`已登记，但没有打开过：${opened ? NOT_OPENED[opened] : '这里不能替你打开'}。确认能打开之前，不要请 CEO 看。`);
+    },
+  );
+
+  if (previews) tool(
+    'check_preview',
+    `请 CEO 看页面之前用：真的启动一次，分别按电脑和手机的宽度打开首页，截图，记下报错，再停掉。代码改过就要重新检查。${isDirector ? '不写 version 就检查 CEO 点「预览」会看到的那一版。' : '检查的是你工作目录里现在的版本。'}`,
+    isDirector ? { version: z.string().regex(/^[aw]\d{1,15}$/).optional().describe('要检查别的版本时写它的编号，例如 a3（主任）或 w12（Worker）') } : {},
+    async ({ version }: { version?: string }) => {
+      const now = isDirector && !version ? (await previews.standing(project))?.key : undefined;
+      const opened = await previews.check(project, version ?? (now && now !== 'main' ? now : `a${agent.id}`), agent.id);
+      if (typeof opened === 'string') return fail(NOT_OPENED[opened]);
+      return opened.ok ? ok(openedAs(opened)) : fail(openedAs(opened));
+    },
+  );
+
+  if (org.permissions.access === 'listed') tool(
+    'ask_permission',
+    '这个项目只运行指定的命令。需要的命令因为不在清单里被拒绝、又没有别的做法时，用它向 CEO 申请：他会看到一张卡，点一下就批准并记住，对你和子 agent 都生效。不要反复重试，也不要在回复里让他去放行。',
+    {
+      command: z.string().trim().min(2).max(120).describe('命令开头不变的部分，例如 npm test、uv run pytest。以后这样开头的命令都允许'),
+      why: z.string().trim().min(4).max(300).describe('用来做什么、不批准会怎样，一两句话，写给不懂代码的人看'),
+      task_id: z.number().int().optional(),
+    },
+    async ({ command, why, task_id }) => {
+      const no = notToAsk(command);
+      if (no) return fail(no);
+      if (task_id !== undefined && (await getTask(db, task_id))?.project_id !== project) return fail(`任务 ${task_id} 不存在`);
+      return ok((await askPermission(db, agent, command, why, task_id)).text);
     },
   );
 
@@ -424,11 +459,34 @@ export function buildMcpServer(db: Db, agent: Agent, ask?: Ask, hands: Hands | n
   );
 
   if (isDirector || reportsOf(org, agent.name).length) registerManagerTools(db, agent, org, tool, hands);
-  if (isDirector) registerDirectorTools(db, agent, tool);
+  if (isDirector) registerDirectorTools(db, agent, tool, previews);
   else if (reportsOf(org, agent.name).length) registerTakeOverTools(db, agent, org, tool);
-  registerBranchTools(db, agent, org, tool);
+  registerBranchTools(db, agent, org, tool, previews);
   registerWorkerTools(db, agent, tool, hands);
   return server;
+}
+
+const NOT_OPENED = {
+  none: '还不知道怎么启动这个项目的页面：先用 set_preview 登记',
+  ask: '这个项目只运行指定的命令，启动命令不在清单里：用 ask_permission 申请，或者等 CEO 在预览里点过「启动」',
+  never: '在这台电脑上，Cast 不能替你打开：自己启动，用浏览器或 curl 确认能打开',
+} as const;
+const WHY_NOT: Record<string, string> = { ended: '程序一启动就退出了', silent: '程序在运行，但等不到网页', slow: '5 分钟还没启动好', gone: 'Cast 正在停止，稍后再试', page: '页面打开了，但有错误' };
+// What a check has found, for the agent that asked for it.
+function openedAs(c: Opened): string {
+  const of = (kind: string) => c.heard.filter((h) => h.kind === kind).map((h) => h.text);
+  const list = (title: string, all: string[]) => (all.length ? [`${title}：\n${all.map((x) => `- ${x}`).join('\n')}`] : []);
+  return [
+    c.ok ? `页面打开过了，${c.pictures.length ? '首页没有脚本错误' : '首页有回应；这台电脑没能截图，没有看到页面的样子'}。` : `页面还不能给 CEO 看：${WHY_NOT[c.why ?? ''] ?? '没能打开'}。`,
+    ...(of('empty').length ? ['首页是空白的。'] : []),
+    ...list('脚本错误', of('error')),
+    ...list('加载失败', of('answer')),
+    ...list('控制台里的错误', of('console')),
+    ...list('横向超出屏幕', of('wide').map((w) => `${w.startsWith('phone') ? '手机' : '电脑'}宽度下超出 ${w.split(' ')[1]} 像素`)),
+    ...(c.why && c.why !== 'page' ? [`启动命令：${c.command}${c.dir ? `（在 ${c.dir}/ 里）` : ''}\n输出的最后几行：\n${c.lines.slice(-25).join('\n') || '（没有输出）'}`] : []),
+    ...(c.why && c.fenced ? [`检查时只能读写项目里的文件。${c.unsure ? 'CEO 在预览里启动过这条命令，也许只是检查时的限制造成的。是这样的话可以请他看，但要说明这一版没有检查过。' : ''}`] : []),
+    ...(c.pictures.length ? [`截图（打开看一眼：文字、图片、两种语言和数字对不对）：\n${c.pictures.map((f) => `- ${f}`).join('\n')}`] : []),
+  ].join('\n\n');
 }
 
 type ToolFn = <S extends z.ZodRawShape>(
@@ -756,24 +814,48 @@ function registerTakeOverTools(db: Db, agent: Agent, org: Org, tool: ToolFn): vo
   );
 }
 
-function registerDirectorTools(db: Db, agent: Agent, tool: ToolFn): void {
+// What a message to the CEO comes to: Chinese characters, and words of other languages. Code and tables are not for reading through.
+export const lengthOf = (text: string): number => {
+  const prose = text.replace(/```[\s\S]*?(```|$)/g, '').replace(/^\s*\|.*$/gm, '');
+  return (prose.match(/\p{Script=Han}/gu)?.length ?? 0) + (prose.match(/[\p{L}\p{N}][\p{L}\p{N}'._/-]*/gu)?.filter((w) => !/\p{Script=Han}/u.test(w)).length ?? 0);
+};
+const MAX_REPLY = 300;
+
+function registerDirectorTools(db: Db, agent: Agent, tool: ToolFn, previews: Previews | null): void {
   const project = agent.project_id;
 
   tool(
     'reply',
-    '在对话里对 CEO 说话，他马上能看到。他说了什么、问了什么，都用它回答；有他要知道的结果也用它说。他只看得到你用 reply 说的话，看不到你的其他输出。第一句就是结论。需要他选择或批准的，提决策卡，不要写在这里。',
-    { text: z.string().min(1).max(4000).describe('Markdown。先说结论，再说必要的细节；短'), task_id: z.number().int().optional().describe('说的是哪个任务'),
+    '在对话里对 CEO 说话，他马上能看到。他说了什么、问了什么，都用它回答；有他要知道的结果也用它说。他只看得到你用 reply 说的话，看不到你的其他输出。第一句就是结论，只说三件事里有的：做好了什么、要他定什么、哪里卡住。需要他选择或批准的，提决策卡，不要写在这里。',
+    { text: z.string().min(1).max(4000).describe(`Markdown。先说结论，再说必要的细节，${MAX_REPLY} 字以内`), task_id: z.number().int().optional().describe('说的是哪个任务'),
       answers: z.array(z.number().int()).describe('回应的是 CEO 的第几句（他每句话前面写着），可以一次回应几句；他没有问、你主动说的写 []'),
-      files: z.array(z.string().min(1).max(500)).max(MAX_FILES).optional().describe('直接放进对话给他看的东西：图片、表格（csv）、文档、音视频、单个网页文件。写你工作目录里的路径，或 "#12"（子 agent 12 画好的图片）') },
-    async ({ text, task_id, answers, files }) => {
+      files: z.array(z.string().min(1).max(500)).max(MAX_FILES).optional().describe('直接放进对话给他看的东西：图片、表格（csv）、文档、音视频、单个网页文件。写你工作目录里的路径，或 "#12"（子 agent 12 画好的图片）；"preview" 是 check_preview 刚截的图'),
+      preview: z.enum(['ready', 'not_ready']).optional().describe('提到预览时写：ready = 请他看，要先用 check_preview 打开过现在这一版；not_ready = 这一版还不能看，或者只是提到'),
+      detailed: z.boolean().optional().describe('他明确要详细说明时才写 true') },
+    async ({ text, task_id, answers, files, preview, detailed }) => {
       if (task_id !== undefined && (await getTask(db, task_id))?.project_id !== project) return fail(`任务 ${task_id} 不存在`);
+      const length = lengthOf(text);
+      if (!detailed && length > MAX_REPLY) return fail(`没有发出：${length} 字，太长。压到 ${MAX_REPLY} 字以内，只留做好了什么、要他定什么、哪里卡住；过程和细节不用说，真要给他的放进文件`);
+      const at = preview === 'not_ready' || !(preview || /预览|\bpreview\b/i.test(text)) ? null : await previews?.standing(project);
+      if (at && !at.checked)
+        return fail(`没有发出：CEO 点「预览」会看到 ${at.who === 'main' ? '已上线的版本' : `${at.who ?? '主任'} 的版本（${at.key}）`}，它${at.failed ? '上次检查没有通过' : '改过以后还没有打开过'}。先用 check_preview 检查，有问题就修好再请他看；一时修不好，写 preview: "not_ready" 并说明哪里卡住`);
+      if (at && !answers.length && (await lastEvent(db, project, 'preview.offered', { state: at.state })))
+        return fail('没有发出：同一版已经请他看过了，之后没有改动。不要再催，等他回话；有别的事就只说那件事');
       const sent: Upload[] = [];
       for (const path of files ?? []) {
+        if (path === 'preview') {
+          const last = await lastEvent(db, project, 'preview.checked', { ok: true });
+          const picture = last?.payload.pictures?.[0];
+          if (!picture || !existsSync(picture)) return fail('还没有截图：先用 check_preview');
+          sent.push({ name: 'preview.png', data: readFileSync(picture).toString('base64') });
+          continue;
+        }
         const file = await fileToSend(db, agent, loadOrg(project), path);
         if (typeof file === 'string') return fail(`${path}：${file}`);
         sent.push(file);
       }
       const left = await answer(db, project, await currentRun(db, agent.id), answers, { text, taskId: task_id, files: sent });
+      if (at) await logEvent(db, project, agent.id, 'preview.offered', { state: at.state });
       return ok(left.length ? `CEO 看到了。他还有话你没有回应，处理完再结束这一轮：\n\n${inWords(left)}` : 'CEO 看到了。');
     },
   );
@@ -895,12 +977,22 @@ function registerDirectorTools(db: Db, agent: Agent, tool: ToolFn): void {
 
 // ---- for whoever has a branch: how it gets out of there --------------------------------
 
-function registerBranchTools(db: Db, agent: Agent, org: Org, tool: ToolFn): void {
+function registerBranchTools(db: Db, agent: Agent, org: Org, tool: ToolFn, previews: Previews | null): void {
   const project = agent.project_id;
   const isDirector = agent.role === 'director';
   const p = paths(project);
   const branch = leadBranch(agent.name);
   const worktree = p.worktree(agent.name);
+
+  // for the card of a release: whether anybody has opened the page as it is now
+  const lookedAt = async (sha: string, words: ReturnType<typeof wordsFor>): Promise<string[]> => {
+    const key = `a${agent.id}`;
+    if (!(await previews?.standing(project, key))) return [];
+    const last = await previews!.checkedAs(project, (await git(p.repo, 'rev-parse', `${sha}^{tree}`)).trim());
+    const title = words('**Page:** ', '**页面**：');
+    if (!last) return [`⚠️ ${title}${words('not opened since the last change', '最后一次改动后没有打开检查过')}`];
+    return [last.payload.ok ? `${title}${words('opened at computer and phone width, no errors', '已按电脑和手机宽度打开，没有错误')}` : `⚠️ ${title}${words('opened with errors', '打开时有错误')}`];
+  };
 
   tool(
     'push_branch',
@@ -963,6 +1055,7 @@ function registerBranchTools(db: Db, agent: Agent, org: Org, tool: ToolFn): void
       const context = [
         summary,
         `${words('**Tests:** ', '**测试**：')}${test_result}`,
+        ...(await lookedAt(s.sha, words)),
         `${words('**Going back:** ', '**回滚**：')}${rollback}`,
         `${words(`**Commits (${s.commits.length}):**`, `**提交（${s.commits.length}）**：`)}\n${s.commits.map((c) => `- ${c}`).join('\n')}`,
         `${words(`**Files changed (${s.files.length}):** `, `**改动文件（${s.files.length}）**：`)}${s.files.slice(0, 40).join(words(', ', '、'))}${s.files.length > 40 ? ' …' : ''}`,

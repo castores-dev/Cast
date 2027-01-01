@@ -99,7 +99,7 @@ const subscriptionsFor = (org: Org) =>
   });
 
 // The agents' tools (stateless: one server per request, identity from the bearer token).
-function mcpEndpoint(app: express.Express, db: Db, scheduler: Scheduler | null): void {
+function mcpEndpoint(app: express.Express, db: Db, scheduler: Scheduler | null, previews: Previews): void {
   app.post('/mcp', async (req: Request, res: Response) => {
     const token = req.header('authorization')?.replace(/^Bearer\s+/i, '');
     const agent = token ? await getAgentByToken(db, token) : undefined;
@@ -107,7 +107,7 @@ function mcpEndpoint(app: express.Express, db: Db, scheduler: Scheduler | null):
       res.status(401).json({ jsonrpc: '2.0', error: { code: -32001, message: 'unknown agent token' }, id: null });
       return;
     }
-    const server = buildMcpServer(db, agent, scheduler?.askFor(agent).ask, scheduler);
+    const server = buildMcpServer(db, agent, scheduler?.askFor(agent).ask, scheduler, previews);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => {
       void transport.close();
@@ -123,11 +123,11 @@ function mcpEndpoint(app: express.Express, db: Db, scheduler: Scheduler | null):
 
 // The agents' tools and nothing else, for a port of their own: a command line tool that is held in may reach this
 // port, but not the one where the dashboard answers for the CEO.
-export function createToolsDoor(db: Db, scheduler: Scheduler | null): express.Express {
+export function createToolsDoor(db: Db, scheduler: Scheduler | null, previews: Previews = new Previews(db)): express.Express {
   const app = express();
   app.use(onlyOwnPages);
   app.use(express.json({ limit: '20mb' }));
-  mcpEndpoint(app, db, scheduler);
+  mcpEndpoint(app, db, scheduler, previews);
   return app;
 }
 
@@ -149,7 +149,7 @@ export function createApp(
   }
   app.use(express.json({ limit: '200mb' })); // idea attachments arrive base64-encoded
 
-  mcpEndpoint(app, db, scheduler);
+  mcpEndpoint(app, db, scheduler, previews);
 
   // ---- dashboard API ----
   const api = express.Router();

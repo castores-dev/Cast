@@ -28,27 +28,39 @@ const MANAGERS: [lock: string, name: string, install: string][] = [
 ];
 const PORT = process.platform === 'win32' ? '%PORT%' : '$PORT';
 
-async function nodeCommand(tree: Tree, at: (file: string) => string): Promise<Omit<How, 'dir'> | null> {
-  let pack: any;
+const inDir = (dir: string) => (file: string) => (dir ? `${dir}/${file}` : file);
+async function packIn(tree: Tree, dir: string): Promise<any> {
   try {
-    pack = JSON.parse((await tree.read(at('package.json'))) ?? 'null');
+    return JSON.parse((await tree.read(inDir(dir)('package.json'))) ?? 'null');
   } catch {
     return null; // half written: an agent is at it
   }
+}
+const managerIn = (tree: Tree, dir: string): { name: string; install: string } => {
+  const own = MANAGERS.find(([lock]) => tree.has(inDir(dir)(lock)));
+  const [, name, install] = own ?? MANAGERS.find(([lock]) => tree.has(lock)) ?? ['', 'npm', 'npm install'];
+  // the lock of a workspace is at the top, where "npm ci" would not look for it from in here
+  return { name, install: !own && name === 'npm' ? 'npm install' : install };
+};
+// What a project written for Node has to fetch first, as long as it is not there.
+export async function installFor(tree: Tree, dir: string): Promise<string | undefined> {
+  const pack = await packIn(tree, dir);
+  const needs = Object.keys({ ...pack?.dependencies, ...pack?.devDependencies }).length > 0;
+  return needs && !tree.has(inDir(dir)('node_modules')) && !tree.has('node_modules') ? managerIn(tree, dir).install : undefined;
+}
+
+async function nodeCommand(tree: Tree, dir: string): Promise<Omit<How, 'dir'> | null> {
+  const pack = await packIn(tree, dir);
   const script = SCRIPTS.find((s) => typeof pack?.scripts?.[s] === 'string');
   if (!script) return null;
-  const own = MANAGERS.find(([lock]) => tree.has(at(lock)));
-  const [, name, install] = own ?? MANAGERS.find(([lock]) => tree.has(lock)) ?? ['', 'npm', 'npm install'];
-  const needs = Object.keys({ ...pack.dependencies, ...pack.devDependencies }).length > 0;
-  const there = tree.has(at('node_modules')) || tree.has('node_modules');
-  // the lock of a workspace is at the top, where "npm ci" would not look for it from in here
-  return { command: `${name} run ${script}`, ...(needs && !there && { install: !own && name === 'npm' ? 'npm install' : install }) };
+  const install = await installFor(tree, dir);
+  return { command: `${managerIn(tree, dir).name} run ${script}`, ...(install && { install }) };
 }
 
 export async function findHow(tree: Tree): Promise<How | null> {
   for (const dir of PLACES) {
-    const at = (file: string) => (dir ? `${dir}/${file}` : file);
-    const node = tree.has(at('package.json')) && (await nodeCommand(tree, at));
+    const at = inDir(dir);
+    const node = tree.has(at('package.json')) && (await nodeCommand(tree, dir));
     if (node) return { ...node, dir };
     const python = tree.has(at('uv.lock')) || tree.has('uv.lock') ? 'uv run python' : process.platform === 'win32' ? 'python' : 'python3';
     if (tree.has(at('preview/__main__.py'))) return { command: `${python} -m preview`, dir };

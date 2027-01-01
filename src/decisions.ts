@@ -99,6 +99,8 @@ export const CLEAR_LOGS = 'clear-logs';
 export const SKILL = 'remove-skill';
 // … and on the one that asks whether a project can do without skills of a command line tool (own-skills.ts).
 export const OWN_SKILLS = 'own-skills-off';
+// … and on the one that asks whether the agents of a project may run a command (ask-permission.ts).
+export const ALLOW = 'allow-command';
 
 // What the CEO (or the director) sends back.
 export const answerSchema = z.object({

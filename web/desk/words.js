@@ -18,7 +18,7 @@ Object.assign(EN, {
   '撤下': 'Withdraw', '已撤下': 'Withdrawn', '撤下这条消息？还没有处理，撤下后不再处理。': 'Withdraw this message? It has not been read yet and will not be acted on.',
   '全部继续': 'Resume all', '已继续': 'Resumed', '暂停全部任务？正在运行的步骤会立即中断，进度保留，继续后接着做。': 'Pause all tasks? Steps that are running stop at once. Progress is kept and work continues when you resume.',
   '{name} 已停用，{who}暂停运行。可在“设置 · 订阅”中启用。': '{name} is off, so these are paused: {who}. Turn it on in Settings · Subscriptions.', '{name} 用量已用完，{time} 重新检查。': '{name} is used up. Next check {time}.', '{name} 已到你设置的上限（{window} {at}），{time} 重置后继续。': '{name} has reached the limit you set ({window} {at}). Continues after the reset {time}.',
-  '收起': 'Show less', '开始': 'Start', '删除': 'Delete', '展开全文': 'Show all', '等待处理': 'Waiting to be read', '正在处理': 'Working', '停止': 'Stop', '已停止': 'Stopped', '主 agent 改用 {name}': 'The main agent goes on with {name}',
+  '收起': 'Show less', '开始': 'Start', '删除': 'Delete', '展开全文': 'Show all', '等待处理': 'Waiting to be read', '正在处理': 'Working', '停止': 'Stop', '已停止': 'Stopped', '任务改由 {name} 完成': '{name} does the work instead', '主 agent 改用 {name}': 'The main agent goes on with {name}',
   '没有可用于“{kind}”的订阅': 'No subscription available for: {kind}', '管理订阅': 'Manage subscriptions', '以后再做': 'For later', '已加入“以后再做”': 'Added to “For later”',
   // beside it
   '进展': 'Progress', '收起进展': 'Hide progress', '展开进展': 'Show progress', '进行中': 'In progress', '另有 {n} 个': '{n} more', '受阻': 'Blocked', '等待上线': 'Waiting to go live', '未开始': 'Not started', '最近完成': 'Recently done', '最近汇报': 'Latest report', '已定的决策': 'Decisions taken',
@@ -99,7 +99,7 @@ Object.assign(EN, {
   '可以改代码、运行任何命令、联网和提交，但打不开项目外的文件。': 'Agents can change code, run any command, go online and commit, but cannot open files outside the project.',
   '在 Windows 上，系统不会阻止命令打开项目外的文件，只靠规则约束。需要更严格时，选择“只运行指定的命令”。': 'On Windows nothing stops a command from opening them: it is a rule the agents are given. For more than that, choose “Listed commands only”.',
   '在 Linux 上，只有 Claude Code 能阻止命令打开项目外的文件，并且需要安装 bubblewrap 和 socat；其他工具只靠规则约束。': 'On Linux only Claude Code can stop a command from opening them, and only with bubblewrap and socat installed. For the other tools it is a rule they are given.',
-  '只能读写项目文件、使用 Git，以及运行下面的命令。其他命令会被拒绝，不会询问你。': 'Agents read and write the files of the project, use Git and run the commands below. Any other command is refused without asking you.',
+  '只能读写项目文件、使用 Git，以及运行下面的命令。需要其他命令时会请你确认。': 'Only the files of the project, Git and the commands below. For any other command you are asked.',
   '可以使用这台电脑上你能使用的一切，包括密钥和已登录的账号。': 'Agents can use everything you can use on this computer, keys and signed-in accounts included.',
   '上线': 'Release', '需要我批准': 'After my approval', '自动上线': 'Automatic', '自动上线时，交叉审查没有必须修的问题就直接上线，否则仍由你决定。': 'When automatic, a release goes out once the cross review finds nothing that must be fixed. Otherwise it is still yours to decide.',
   '只能读取文件和使用 Git': 'Only reading files and Git', '例如：npm test': 'For example: npm test', '访问网络在“成员”中逐个设置。': 'Network access is set for each member under Members.', '已保存，从下次运行起生效': 'Saved. Counts from the next run on', '请输入命令': 'Enter a command',

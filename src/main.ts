@@ -31,7 +31,8 @@ if (imported) console.log(`imported ${imported} working-memory file(s) as handof
 const notifier = notifierFromEnv();
 if (!notifier) console.log('push notifications are off (set NOTIFY in .env)');
 const scheduler = new Scheduler(db, runtimeFor, { mcpUrl: mcpUrl(), notifier });
-const door = createToolsDoor(db, scheduler).listen(0, '127.0.0.1');
+const previews: Previews = new Previews(db, { closed: () => [(door.address() as AddressInfo).port] });
+const door = createToolsDoor(db, scheduler, previews).listen(0, '127.0.0.1');
 await once(door, 'listening');
 scheduler.toolsUrl = `http://127.0.0.1:${(door.address() as AddressInfo).port}/mcp`;
 const headCommit = () => git(ROOT, 'rev-parse', '--short', 'HEAD');
@@ -65,7 +66,6 @@ const system = {
   diskCommit: headCommit,
   restart: (force: boolean) => void shutdown(RESTART_EXIT_CODE, force),
 };
-const previews = new Previews(db, { closed: () => [(door.address() as AddressInfo).port] });
 const app = createApp(db, scheduler, system, { previews });
 const server = app.listen(config.port, config.host, () => {
   console.log(`Cast ${commit}: http://${config.host}:${config.port}`);

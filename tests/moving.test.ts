@@ -201,6 +201,8 @@ test('a tool that does not start is left alone for a while: the work goes to ano
     fake.script('worker', fails, async () => ({ resultText: json({}) }));
     const asked = await ended((await spawn({ kind: 'research', runtime: 'codex' })).id);
     assert.deepEqual([ran.map((r) => r.on), asked.status], [['codex', 'claude'], 'done']);
+    const { rows } = await db.query(`SELECT payload FROM talk WHERE payload->>'what' = 'moved' AND payload->>'from' = 'codex'`);
+    assert.deepEqual(rows, [{ payload: { what: 'moved', from: 'codex', to: 'claude', why: 'broken' } }], 'the CEO reads it once');
 
     // with nobody left, what it said goes to whoever handed out the work
     subs.noteStart('codex', null);
