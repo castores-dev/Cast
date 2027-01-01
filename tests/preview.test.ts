@@ -83,7 +83,7 @@ before(async () => {
       const cookie = String(first.headers['set-cookie']).split(';')[0];
       const [page, script] = await Promise.all([first.headers.location, '/__cast/page.js'].map((path) => ask(Number(at.port), path, { cookie })));
       shots.push({ url, width, height, page: page.text, script: script.text, cookie });
-      return Buffer.from('a picture');
+      return { pictures: [Buffer.from('a picture')], all: 1 };
     },
   });
   fake = new FakeRuntime(`${base}/mcp`);
@@ -365,9 +365,29 @@ test('what is live is shown from a folder of its own', async () => {
 });
 
 test('elsewhere than on a Mac a browser that is there takes the picture', { skip: windows }, async () => {
+  // it answers as a browser does, over the pipe, and writes down what it was asked
   const at = mkdtempSync(join(tmpdir(), 'shot-'));
   const bin = join(at, 'browser');
-  writeFileSync(bin, '#!/bin/sh\nfor a; do case "$a" in --screenshot=*) printf "%s" "$*" > "${a#--screenshot=}";; esac; done\n', { mode: 0o755 });
-  const args = String(await withBrowser(bin, 'http://127.0.0.1:1/x', 390, 844, at));
-  assert.match(args, /--headless=new .*--window-size=390,844 .*http:\/\/127\.0\.0\.1:1\/x$/);
+  writeFileSync(bin, `#!${process.execPath}
+const fs = require('fs');
+const from = fs.createReadStream(null, { fd: 3 }), to = fs.createWriteStream(null, { fd: 4 });
+const say = (x) => to.write(JSON.stringify(x) + '\\0');
+let rest = '';
+from.on('data', (c) => {
+  const parts = (rest + c).split('\\0'); rest = parts.pop();
+  for (const { id, method, params, sessionId } of parts.map((x) => JSON.parse(x))) {
+    fs.appendFileSync('${join(at, 'asked')}', JSON.stringify([method, params]) + '\\n');
+    if (method === 'Browser.close') process.exit(0);
+    if (method === 'Page.navigate') say({ method: 'Page.loadEventFired', params: {}, sessionId });
+    const result = { 'Target.createTarget': { targetId: 't' }, 'Target.attachToTarget': { sessionId: 's' }, 'Page.captureScreenshot': { data: Buffer.from('shot').toString('base64') }, 'Runtime.evaluate': { result: { value: 2000 } } }[method] ?? {};
+    say({ id, result, sessionId });
+  }
+});
+`, { mode: 0o755 });
+  const got = await withBrowser(bin, 'http://127.0.0.1:1/x', 390, 844, 2, at);
+  assert.deepEqual([got.all, got.pictures.map(String)], [3, ['shot', 'shot']]);
+  const asked = readFileSync(join(at, 'asked'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(asked.find(([m]) => m === 'Emulation.setDeviceMetricsOverride')[1], { width: 390, height: 844, deviceScaleFactor: 1, mobile: false }, 'no window is as narrow as a phone');
+  assert.equal(asked.find(([m]) => m === 'Page.navigate')[1].url, 'http://127.0.0.1:1/x');
+  await assert.rejects(withBrowser(join(at, 'none'), 'http://127.0.0.1:1/x', 390, 844, 1, at), /cannot start/);
 });

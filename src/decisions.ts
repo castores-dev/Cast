@@ -3,6 +3,7 @@ import { saveOptionPictures, type Saved } from './attachments.ts';
 import type { Db } from './db/pool.ts';
 import { recordCeoDecision } from './memory.ts';
 import { superiorsOf } from './org-tree.ts';
+import { wordsFor } from './language.ts';
 import { currentOrg, superiorOf } from './project.ts';
 import {
   closeDecision,
@@ -143,8 +144,10 @@ export async function raiseChoice(db: Db, agent: Agent, card: ChoiceCard, pictur
     taskId: task_id,
     defaultDeadline: !to && card.default_after_hours ? new Date(Date.now() + card.default_after_hours * 3600_000) : null,
   }, pictures.length ? shown : undefined);
-  const seen = saved.length ? `选项的图片（按选项顺序，用 Read 打开）：${saved.map((f) => f.path).join('、')}。` : '';
-  if (to) await handTo(db, d, agent, to, `${agent.name} 提交了决策卡 #${d.id}「${d.title}」。${seen}`);
+  const words = wordsFor(currentOrg(agent.project_id).language);
+  const at = saved.map((f) => f.path);
+  const seen = saved.length ? words(` Pictures of the options, in their order (open them with Read): ${at.join(', ')}.`, `选项的图片（按选项顺序，用 Read 打开）：${at.join('、')}。`) : '';
+  if (to) await handTo(db, d, agent, to, `${words(`${agent.name} raised decision card #${d.id} “${d.title}”.`, `${agent.name} 提交了决策卡 #${d.id}「${d.title}」。`)}${seen}`);
   return d;
 }
 
@@ -162,7 +165,7 @@ export async function raiseOpen(db: Db, agent: Agent, card: OpenCard): Promise<D
     card: rest,
     taskId: task_id,
   });
-  if (to) await handTo(db, d, agent, to, `${agent.name} 提出了开放问题 #${d.id}「${d.title}」。`);
+  if (to) await handTo(db, d, agent, to, wordsFor(currentOrg(agent.project_id).language)(`${agent.name} asked an open question, decision card #${d.id} “${d.title}”.`, `${agent.name} 提出了开放问题 #${d.id}「${d.title}」。`));
   return d;
 }
 
@@ -170,7 +173,7 @@ export async function raiseOpen(db: Db, agent: Agent, card: OpenCard): Promise<D
 export async function escalate(db: Db, d: Decision, by: Agent, note: string, defaultDeadline: Date | null): Promise<Agent | null> {
   const to = await superiorOf(db, by);
   await escalateDecision(db, d.id, by, to, note, to ? null : defaultDeadline);
-  if (to) await handTo(db, d, by, to, `${by.name} 上报了决策卡 #${d.id}「${d.title}」。`);
+  if (to) await handTo(db, d, by, to, wordsFor(currentOrg(by.project_id).language)(`${by.name} passed decision card #${d.id} “${d.title}” on to you.`, `${by.name} 上报了决策卡 #${d.id}「${d.title}」。`));
   return to;
 }
 
@@ -181,7 +184,10 @@ async function handTo(db: Db, d: Decision, from: Agent, to: Agent, what: string)
     to: to.id,
     kind: 'question',
     taskId: d.task_id,
-    body: `${what}请用 resolve_decision 回答，或用 escalate_decision 上报给${to.role === 'director' ? ' CEO' : '你的上级'}。`,
+    body: wordsFor(currentOrg(d.project_id).language)(
+      `${what} Answer it with resolve_decision, or pass it on to ${to.role === 'director' ? 'the CEO' : 'your superior'} with escalate_decision.`,
+      `${what}请用 resolve_decision 回答，或用 escalate_decision 上报给${to.role === 'director' ? ' CEO' : '你的上级'}。`,
+    ),
   });
 }
 
@@ -200,15 +206,15 @@ export function checkAnswer(d: Decision, a: Answer): string | null {
   return null;
 }
 
-export function describeAnswer(d: Decision, a: Answer): string {
-  if (a.rework !== undefined) return `打回，要求补充：${a.rework}`;
+export function describeAnswer(d: Decision, a: Answer, words = wordsFor('zh')): string {
+  if (a.rework !== undefined) return words(`Sent back, to be completed: ${a.rework}`, `打回，要求补充：${a.rework}`);
   if (d.kind === 'open') return a.text ?? '';
   return (d.card.questions as any[])
     .map((q) => {
       const got = a.answers![q.id];
       const opt = got.option ? q.options.find((o: any) => o.id === got.option) : null;
-      const pick = opt ? `${opt.id}（${opt.label}）` : `其他：${got.other}`;
-      const extra = opt && got.other ? `；补充：${got.other}` : '';
+      const pick = opt ? words(`${opt.id} (${opt.label})`, `${opt.id}（${opt.label}）`) : `${words('Other: ', '其他：')}${got.other}`;
+      const extra = opt && got.other ? `${words('; added: ', '；补充：')}${got.other}` : '';
       return `- ${q.id} ${q.question} → ${pick}${extra}`;
     })
     .join('\n');
@@ -235,16 +241,21 @@ export async function answerDecision(
   const closed = await closeDecision(db, d.id, status, a, by === 'ceo' ? by : by.name);
   if (!closed) return undefined;
 
-  const who = by === 'ceo' ? (defaulted ? '超时未答，按默认选项执行' : unasked ? '项目设置（自动上线）' : 'CEO') : by.title;
-  const files = a.files?.length ? `\n附件（用 Read 打开）：\n${a.files.map((f) => `- ${f.path}`).join('\n')}` : '';
-  const body = `决策卡 #${d.id}「${d.title}」已由${who}答复：\n${describeAnswer(d, a)}${files}`;
+  const words = wordsFor(currentOrg(d.project_id).language);
+  const files = a.files?.length ? `\n${words('Files (open them with Read):', '附件（用 Read 打开）：')}\n${a.files.map((f) => `- ${f.path}`).join('\n')}` : '';
+  const name = words(`Decision card #${d.id} “${d.title}”`, `决策卡 #${d.id}「${d.title}」`);
+  const says = by !== 'ceo' ? words(`was answered by the ${by.title}`, `已由${by.title}答复`)
+    : defaulted ? words('was not answered in time, so the default counts', '超时未答，已按默认选项执行')
+    : unasked ? words('was answered by the settings of the project (automatic release)', '已由项目设置（自动上线）答复')
+    : words('was answered by the CEO', '已由CEO答复');
+  const body = `${name}${words(' ', '')}${says}${words(':', '：')}\n${describeAnswer(d, a, words)}${files}`;
   const raiser = await getAgent(db, d.raised_by);
   const above = superiorsOf(currentOrg(d.project_id), raiser!.name);
   const passed = by === 'ceo' ? above : above.slice(0, Math.max(0, above.indexOf(by.name)));
   const agents = await listAgents(db, d.project_id);
   const recipients = new Set<number>([raiser!.id, ...agents.filter((x) => passed.includes(x.name)).map((x) => x.id)]);
   const ideas = await ideasWaitingOn(db, d.id);
-  const follow = `\n想法 ${ideas.map((i) => `#${i}`).join('、')} 在等这张卡：定下怎么做后，用 triage_idea 更新它的状态。`;
+  const follow = `\n${words(`Ideas waiting for this card: ${ideas.map((i) => `#${i}`).join(', ')}. Once it is settled what to do, update them with triage_idea.`, `想法 ${ideas.map((i) => `#${i}`).join('、')} 在等这张卡：定下怎么做后，用 triage_idea 更新它的状态。`)}`;
   for (const to of recipients) {
     // such a card starts its own work: whoever raised it has nothing to do with a plain answer
     const settled = [COMPRESS, CLEAR_LOGS, SKILL, OWN_SKILLS].includes(d.action?.type) && a.answers?.Q1?.option !== undefined;
@@ -254,8 +265,8 @@ export async function answerDecision(
   // CEO answers become part of the shared memory, but not send-backs, nor cards that only start an action.
   if (by === 'ceo' && !d.action && a.rework === undefined) {
     const day = new Date().toISOString().slice(0, 10);
-    const answer = describeAnswer(d, a).replace(/^- /gm, '').split('\n').join('；');
-    await recordCeoDecision(d.project_id, `- ${day} #${d.id}「${d.title}」${defaulted ? '（超时按默认）' : ''}：${answer}`).catch((e) =>
+    const answer = describeAnswer(d, a, words).replace(/^- /gm, '').split('\n').join(words('; ', '；'));
+    await recordCeoDecision(d.project_id, `- ${day} #${d.id}「${d.title}」${defaulted ? words(' (default, not answered in time)', '（超时按默认）') : ''}：${answer}`).catch((e) =>
       console.error(`[memory] could not record decision #${d.id}:`, e),
     );
   }

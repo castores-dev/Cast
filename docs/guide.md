@@ -48,11 +48,11 @@ Add a Git address, a local folder or an empty project with **New** on the dashbo
 
 The main agent reads the repository and publishes a first report. No code changes until you make a request. Agents follow the `CLAUDE.md` or `AGENTS.md` in your repository.
 
-**Settings → Changes** lists what is not live yet and what has gone live, down to each file. **View changes** on a release decision opens the changes it is about. **Settings → Statistics → Tests** lists the tests that agents have run, with results and output, read from the logs on your computer.
+**Settings → Changes** lists what is not live yet and what has gone live, down to each file. **View changes** on a release decision opens the changes it is about. A release that is open there can be taken back with **Undo release**: `main` gets one more commit that brings back what was there before it, and other changes made since then stay. Where later changes touch the same places it cannot be undone by itself; ask the main agent. Undoing needs Git 2.40 or newer. **Settings → Statistics → Tests** lists the tests that agents have run, with results and output, read from the logs on your computer.
 
 **Preview** runs the web page of the project beside the conversation: the version of any agent, or what is live. The start command is found in the project (`package.json`, `manage.py`, a Python package `preview`, a plain `index.html`), registered by an agent or typed by you, and is shown before it runs for the first time. A picture of the page goes into the message field. One preview runs per project. It stops 20 minutes after it was closed and starts again when it is opened.
 
-Before you are asked to look at a page, an agent opens it: it starts the program, takes a picture at the width of a computer and of a phone, and checks the first page for script errors, failed requests and an empty screen. If something is wrong, you are not asked yet; after a change it is checked again. Pictures are taken with the WebKit of macOS, or with an installed Chrome, Edge or Chromium. Without one, only whether the page answers is checked. This covers the first page and does not replace your own look.
+Before you are asked to look at a page, an agent opens it: it starts the program, takes pictures from top to bottom at the width of a computer and of a phone (up to 5 screens each), and checks the first page for script errors, failed requests and an empty screen. If something is wrong, you are not asked yet; after a change it is checked again. Pictures are taken with the WebKit of macOS, or with an installed Chrome, Edge or Chromium. Without one, only whether the page answers is checked. This covers the first page and does not replace your own look.
 
 Whatever stands in the conversation has the buttons that fit it: code is copied in one click, a table is copied or downloaded as CSV, pictures, documents and single web pages open large and can be copied or downloaded. The main agent can put files of the project into the conversation itself.
 
@@ -151,6 +151,7 @@ With **No limits**, agents can read and change every file that you can open on t
 
 - **After my approval:** Cast pushes `main` once you have approved. A `git push` of an agent fails, and decisions and permissions are only accepted from the dashboard page. This stops mistakes, not an agent that sets out to get around it. For more certainty, choose **Listed commands only**.
 - **Automatic:** A release goes out as soon as the cross review finds nothing that must be fixed. If it finds something or breaks off, the decision is yours. With no other vendor available there is no review, and the release goes out at once.
+- **Personal data:** If a release would make a phone number, an e-mail address, a street address, an identity card number or a key public, the decision says where; a project with automatic releases asks you, too. It goes by the form of the text and can miss something. PDF and Office files are only listed, not read.
 
 **Also:**
 
@@ -234,7 +235,7 @@ Cast 0.3 is an early release, used daily on macOS with one production project.
 - Other CLIs are experimental.
 - Preview is for web pages. Pictures need macOS, or an installed Chrome, Edge or Chromium.
 - Role prompts and tool responses are in Chinese. Agents write in the project language.
-- Linux and Windows are covered by automated tests, not by daily use. The tests run on Windows 11 and Windows Server. 0.3.0 was tried on Windows 10; what went wrong there is fixed, and has not been tried again yet.
+- Linux and Windows are covered by automated tests, not by daily use. The tests run on Windows 11 and Windows Server. 0.3.2 has been used on Windows 10: new projects, the preview and decisions work there. Releasing and undoing a release have not been tried there yet.
 - No installer or desktop app.
 
 ## Developing

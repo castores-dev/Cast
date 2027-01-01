@@ -10,7 +10,8 @@ import type { Db } from './db/pool.ts';
 import { git } from './git.ts';
 import { oneAtATime, openBranch, ownWork, shelveBranch, trunkOf } from './org-code.ts';
 import { areaOf, ARCHIVIST, DIRECTOR, managerOf, MAX_LEVELS, orgProblems, reportsOf, superiorsOf, titleOf } from './org-tree.ts';
-import { checkRunSettings, editOrgFile, leadSchema, loadOrg, orgRev, paths, type LeadConfig, type Org } from './project.ts';
+import { wordsFor } from './language.ts';
+import { checkRunSettings, editOrgFile, leadSchema, loadOrg, orgRev, paths, wordsIn, type LeadConfig, type Org } from './project.ts';
 import {
   closeDecision,
   disableAgent,
@@ -355,7 +356,8 @@ export function applyOrg(db: Db, projectId: string, input: unknown, dismiss: (ag
     if (now.director.title !== main.title) await db.query('UPDATE agents SET title = $3 WHERE project_id = $1 AND name = $2', [projectId, DIRECTOR, main.title]);
 
     const news = new News(db, projectId);
-    for (const l of joined) news.tell(l.reports_to, `${l.title}（${l.name}）加入，归你管。${areaOf(l).length ? `负责：${areaOf(l).join('、')}。` : ''}适合他的活可以派过去`);
+    const words = wordsFor(target.language);
+    for (const l of joined) news.tell(l.reports_to, words(`${l.title} (${l.name}) has joined and reports to you.${areaOf(l).length ? ` Responsible for: ${areaOf(l).join(', ')}.` : ''} Hand over what suits them`, `${l.title}（${l.name}）加入，归你管。${areaOf(l).length ? `负责：${areaOf(l).join('、')}。` : ''}适合他的活可以派过去`));
     for (const l of plan.leaving) await farewell(db, projectId, now, target, facts, l, draft.heirs[l.name] ?? null, news, dismiss);
     for (const l of target.leads) {
       const old = now.leads.find((o) => o.name === l.name);
@@ -366,7 +368,7 @@ export function applyOrg(db: Db, projectId: string, input: unknown, dismiss: (ag
       const boss = superiorsOf(target, c.raised_by_name)[0];
       const to = await getAgentByName(db, projectId, boss);
       await db.query(`UPDATE decisions SET waiting_on = $2 WHERE id = $1 AND status = 'open'`, [c.id, boss === DIRECTOR ? null : to!.id]);
-      news.tell(boss, `决策卡 #${c.id}「${c.title}」（${c.raised_by_name} 提的）现在等你答复：用 resolve_decision 回答，或用 escalate_decision 上报`, true);
+      news.tell(boss, words(`Decision card #${c.id} “${c.title}” (raised by ${c.raised_by_name}) now waits for you: answer it with resolve_decision or pass it on with escalate_decision`, `决策卡 #${c.id}「${c.title}」（${c.raised_by_name} 提的）现在等你答复：用 resolve_decision 回答，或用 escalate_decision 上报`), true);
     }
     await news.send();
     await logEvent(db, projectId, null, 'org.changed', { id: randomUUID(), effects: plan.effects, left: plan.leaving.map((l) => ({ name: l.name, to: draft.heirs[l.name] ?? null })) });
@@ -375,7 +377,8 @@ export function applyOrg(db: Db, projectId: string, input: unknown, dismiss: (ag
   });
 }
 
-const taskLine = (t: { id: number; title: string; status: string }) => `#${t.id}「${t.title}」（${t.status}）`;
+type Words = ReturnType<typeof wordsFor>;
+const taskLine = (words: Words) => (t: { id: number; title: string; status: string }) => words(`#${t.id} “${t.title}” (${t.status})`, `#${t.id}「${t.title}」（${t.status}）`);
 const handOver = (db: Db, id: number, set: { owner?: number; parent: number | null; by: number; status?: string; note?: string }) =>
   db.query(
     `UPDATE tasks SET owner_agent_id = COALESCE($2, owner_agent_id), parent_task_id = $3, created_by = $4, status = COALESCE($5, status), last_note = COALESCE($6, last_note), updated_at = now() WHERE id = $1`,
@@ -393,13 +396,25 @@ async function move(db: Db, projectId: string, now: Org, target: Org, facts: Fac
   const [me, boss] = [(await getAgentByName(db, projectId, l.name))!, (await getAgentByName(db, projectId, l.reports_to))!];
   const tasks = facts.tasks.filter((t) => t.owner_name === l.name);
   for (const t of tasks) await handOver(db, t.id, { parent: await parentFor(db, t.id, boss.id, me.id), by: boss.id });
-  const theirs = tasks.length ? `手上的任务：${tasks.map(taskLine).join('、')}` : '';
-  const from = titleOf(now, old.reports_to);
-  news.tell(l.reports_to, `${l.title}（${l.name}）改为归你管（原来归${from}）。${theirs && `${theirs}，以后由你审阅。`}`.replace(/。$/, ''));
+  const words = wordsFor(target.language);
+  const theirs = tasks.length ? words(`In hand: ${tasks.map(taskLine(words)).join(', ')}`, `手上的任务：${tasks.map(taskLine(words)).join('、')}`) : '';
+  const [from, to] = [titleOf(now, old.reports_to), titleOf(target, l.reports_to)];
+  news.tell(l.reports_to, words(
+    `${l.title} (${l.name}) now reports to you (before: ${from})${theirs && `. ${theirs}; from now on you review it`}`,
+    `${l.title}（${l.name}）改为归你管（原来归${from}）${theirs && `。${theirs}，以后由你审阅`}`,
+  ));
   if (target.leads.some((t) => t.name === old.reports_to) || old.reports_to === DIRECTOR)
-    news.tell(old.reports_to, `${l.title}（${l.name}）改为归${titleOf(target, l.reports_to)}管${tasks.length ? '，任务跟着他走，不再挂在你的任务下面' : ''}`);
-  const code = l.reports_to === DIRECTOR ? '你的分支以后直接接在 main 后面，协调器会在你下一轮开始前搬好。' : '先提交手上的改动，再调用一次 sync_branch，把分支接到新上级后面。';
-  news.tell(l.name, `你改为归${titleOf(target, l.reports_to)}（${l.reports_to}）管，以后由对方派活、审阅和答复决策卡。手上的任务照旧。${code}`);
+    news.tell(old.reports_to, words(
+      `${l.title} (${l.name}) now reports to ${to}${tasks.length ? '. Their tasks go along and no longer hang under yours' : ''}`,
+      `${l.title}（${l.name}）改为归${to}管${tasks.length ? '，任务跟着他走，不再挂在你的任务下面' : ''}`,
+    ));
+  const code = l.reports_to === DIRECTOR
+    ? words('Your branch now stands on main directly; the coordinator moves it before your next turn', '你的分支以后直接接在 main 后面，协调器会在你下一轮开始前搬好')
+    : words('Commit what you have, then call sync_branch once to put your branch on that of your new superior', '先提交手上的改动，再调用一次 sync_branch，把分支接到新上级后面');
+  news.tell(l.name, words(
+    `You now report to ${to} (${l.reports_to}), who hands you work, reviews it and answers your decision cards. Your tasks stay as they are. ${code}`,
+    `你改为归${to}（${l.reports_to}）管，以后由对方派活、审阅和答复决策卡。手上的任务照旧。${code}`,
+  ));
 }
 
 async function farewell(
@@ -414,7 +429,9 @@ async function farewell(
   const tasks = (await listTasks(db, projectId)).filter((t) => t.owner_agent_id === me.id && !['done', 'cancelled'].includes(t.status));
   const code = await shelveBranch(projectId, now, l.name);
   const boss = superiorsOf(now, l.name).find((n) => n === DIRECTOR || target.leads.some((t) => t.name === n))!;
-  const who = `${l.title}（${l.name}）`;
+  const words = wordsFor(target.language);
+  const line = taskLine(words);
+  const who = words(`${l.title} (${l.name})`, `${l.title}（${l.name}）`);
 
   const ideas: number[] = [];
   const cards = facts.cards.filter((c) => c.raised_by === me.id);
@@ -428,7 +445,7 @@ async function farewell(
     const over = (await getAgentByName(db, projectId, managerOf(target, heir.name)!))!;
     for (const t of tasks) {
       const back = ['review', 'queuing'].includes(t.status); // the code is not on the heir's branch yet
-      await handOver(db, t.id, { owner: heir.id, parent: await parentFor(db, t.id, over.id, heir.id), by: over.id, ...(back && { status: 'doing' }), note: `从${l.title}接手。${t.last_note}`.slice(0, 1000) });
+      await handOver(db, t.id, { owner: heir.id, parent: await parentFor(db, t.id, over.id, heir.id), by: over.id, ...(back && { status: 'doing' }), note: `${words(`Taken over from ${l.title}. `, `从${l.title}接手。`)}${t.last_note}`.trim().slice(0, 1000) });
     }
     const { rows: branches } = await db.query(`SELECT id, title, branch FROM workers WHERE lead_id = $1 AND branch IS NOT NULL AND status = 'done' AND NOT COALESCE((result->>'merged')::boolean, false) ORDER BY id DESC LIMIT 10`, [me.id]);
     const kept = [];
@@ -441,25 +458,39 @@ async function farewell(
       to: heir.id,
       kind: 'assign',
       body: [
-        `${who}离开了团队，CEO 让你接手他没做完的事。`,
-        tasks.length ? `任务已经转到你名下：\n${tasks.map((t) => `- ${taskLine(t)}${t.last_note ? `：${t.last_note.slice(0, 200)}` : ''}`).join('\n')}` : '他手上没有未完成的任务。',
+        words(`${who} has left the team. The CEO asks you to take over what was unfinished.`, `${who}离开了团队，CEO 让你接手他没做完的事。`),
+        tasks.length
+          ? `${words('These tasks are yours now:', '任务已经转到你名下：')}\n${tasks.map((t) => `- ${line(t)}${t.last_note ? words(`: ${t.last_note.slice(0, 200)}`, `：${t.last_note.slice(0, 200)}`) : ''}`).join('\n')}`
+          : words('There was no unfinished task.', '他手上没有未完成的任务。'),
         commits.length
-          ? `代码在本地分支 \`${code!.branch}\`，有 ${commits.length} 个提交还没合并：\n${commits.slice(0, 20).map((c) => `- ${c}`).join('\n')}${commits.length > 20 ? '\n- …' : ''}\n` +
-            `先看 git log ${trunk}..${code!.branch}，要用的按从旧到新的顺序用 git cherry-pick 搬到你的分支，跑过测试再交审。原来审过或排队上线的，搬过来以后要重新交审。` +
-            (code!.unfinished ? '最新的那个 wip 提交是他没提交的半成品，搬之前先看清楚。' : '')
-          : '他没有留下还没合并的代码。',
-        kept.length ? `他的 Worker 做完、还没合并的分支：${kept.map((b) => `\`${b.branch}\`（${b.title}）`).join('、')}` : '',
-        cards.length ? `他提的决策卡已撤回，还需要的话由你重新提：${cards.map((c) => `#${c.id}「${c.title}」`).join('、')}` : '',
-        handoff ? `他最后的交接记录：\n${handoff.slice(0, 2500)}` : '',
+          ? `${words(`The code is on the local branch \`${code!.branch}\`; commits that are not merged yet: ${commits.length}`, `代码在本地分支 \`${code!.branch}\`，有 ${commits.length} 个提交还没合并：`)}\n${commits.slice(0, 20).map((c) => `- ${c}`).join('\n')}${commits.length > 20 ? '\n- …' : ''}\n` +
+            words(
+              `Look at git log ${trunk}..${code!.branch} first. Bring what you need to your branch with git cherry-pick, the oldest first, and run the tests before you hand it in. What had been reviewed or was waiting for its release has to be handed in again.`,
+              `先看 git log ${trunk}..${code!.branch}，要用的按从旧到新的顺序用 git cherry-pick 搬到你的分支，跑过测试再交审。原来审过或排队上线的，搬过来以后要重新交审。`,
+            ) + (code!.unfinished ? words(' The latest commit, wip, is unfinished work: look at it before you take it.', '最新的那个 wip 提交是他没提交的半成品，搬之前先看清楚。') : '')
+          : words('There is no code left that is not merged.', '他没有留下还没合并的代码。'),
+        kept.length ? `${words('Branches of their sub agents that are done and not merged: ', '他的 Worker 做完、还没合并的分支：')}${kept.map((b) => words(`\`${b.branch}\` (${b.title})`, `\`${b.branch}\`（${b.title}）`)).join(words(', ', '、'))}` : '',
+        cards.length ? words(`Their decision cards are withdrawn; raise again what is still needed: ${cards.map((c) => `#${c.id} “${c.title}”`).join(', ')}`, `他提的决策卡已撤回，还需要的话由你重新提：${cards.map((c) => `#${c.id}「${c.title}」`).join('、')}`) : '',
+        handoff ? `${words('The last handoff:', '他最后的交接记录：')}\n${handoff.slice(0, 2500)}` : '',
       ].filter(Boolean).join('\n\n'),
     });
-    for (const m of unread.sort((a, b) => a.id - b.id)) await sendMessage(db, { projectId, from: m.from_agent, to: heir.id, kind: 'note', taskId: m.task_id, body: `（原来发给${l.title}，他没来得及看）${m.body}` });
-  } else for (const t of tasks) await db.query(`UPDATE tasks SET status = 'cancelled', last_note = $2, updated_at = now() WHERE id = $1`, [t.id, `${l.title}离开了团队，这个任务作罢。${t.last_note}`.slice(0, 1000)]);
+    for (const m of unread.sort((a, b) => a.id - b.id)) await sendMessage(db, { projectId, from: m.from_agent, to: heir.id, kind: 'note', taskId: m.task_id, body: `${words(`(Sent to ${l.title}, who did not get to read it) `, `（原来发给${l.title}，他没来得及看）`)}${m.body}` });
+  } else for (const t of tasks) await db.query(`UPDATE tasks SET status = 'cancelled', last_note = $2, updated_at = now() WHERE id = $1`, [t.id, `${words(`${l.title} has left the team; this task is dropped. `, `${l.title}离开了团队，这个任务作罢。`)}${t.last_note}`.trim().slice(0, 1000)]);
 
-  const what = tasks.length ? (heir ? `没做完的任务交给${titleOf(target, heir.name)}：${tasks.map(taskLine).join('、')}` : `没做完的任务已作罢：${tasks.map(taskLine).join('、')}`) : '';
-  const rest = [what, code?.commits.length ? `代码留在本地分支 ${code.branch}` : '', !heir && cards.length ? `他提的决策卡已撤回：${cards.map((c) => `#${c.id}`).join('、')}` : ''].filter(Boolean);
-  news.tell(boss, [`${who}离开了团队`, ...rest].join('。'));
-  if (ideas.length) news.tell(DIRECTOR, `想法 ${ideas.map((i) => `#${i}`).join('、')} 等的决策卡撤回了：重新看一下，用 triage_idea 更新它们的状态`);
+  const list = tasks.map(line).join(words(', ', '、'));
+  const what = !tasks.length ? '' : heir
+    ? words(`unfinished tasks go to ${titleOf(target, heir.name)}: ${list}`, `没做完的任务交给${titleOf(target, heir.name)}：${list}`)
+    : words(`unfinished tasks are dropped: ${list}`, `没做完的任务已作罢：${list}`);
+  const rest = [
+    what,
+    code?.commits.length ? words(`the code stays on the local branch ${code.branch}`, `代码留在本地分支 ${code.branch}`) : '',
+    !heir && cards.length ? words(`their decision cards are withdrawn: ${cards.map((c) => `#${c.id}`).join(', ')}`, `他提的决策卡已撤回：${cards.map((c) => `#${c.id}`).join('、')}`) : '',
+  ].filter(Boolean);
+  news.tell(boss, [words(`${who} has left the team`, `${who}离开了团队`), ...rest].join(words('; ', '。')));
+  if (ideas.length) news.tell(DIRECTOR, words(
+    `The decision cards that these ideas waited for are withdrawn: ${ideas.map((i) => `#${i}`).join(', ')}. Look at them again and update them with triage_idea`,
+    `想法 ${ideas.map((i) => `#${i}`).join('、')} 等的决策卡撤回了：重新看一下，用 triage_idea 更新它们的状态`,
+  ));
 }
 
 // One message per person about everything that has changed for them.
@@ -476,9 +507,10 @@ class News {
     this.lines.set(name, { text: [...n.text, line], urgent: n.urgent || urgent });
   }
   async send(): Promise<void> {
+    const words = wordsIn(this.projectId);
     for (const [name, { text, urgent }] of this.lines) {
       const to = await getAgentByName(this.db, this.projectId, name);
-      if (to) await sendMessage(this.db, { projectId: this.projectId, from: null, to: to.id, kind: 'system', priority: urgent ? 'urgent' : 'normal', body: `CEO 刚调整了组织：\n${text.map((l) => `- ${l}。`).join('\n')}` });
+      if (to) await sendMessage(this.db, { projectId: this.projectId, from: null, to: to.id, kind: 'system', priority: urgent ? 'urgent' : 'normal', body: `${words('The CEO has just changed the team:', 'CEO 刚调整了组织：')}\n${text.map((l) => `- ${l}${words('.', '。')}`).join('\n')}` });
     }
   }
 }

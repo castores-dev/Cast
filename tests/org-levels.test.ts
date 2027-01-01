@@ -144,7 +144,7 @@ test('work goes down one level at a time and has to come back the same way', asy
   await refused('web', 'update_task', { task_id: middle, status: 'done' }, /不归你负责，由 backend 审阅/);
   await refused('director', 'update_task', { task_id: middle, status: 'done' }, /由 backend 审阅/);
   // nobody reports a task finished while parts of it are still out
-  await refused('payments', 'update_task', { task_id: middle, status: 'review' }, new RegExp(`还有没做完的任务：#${bottom}（refunds）`));
+  await refused('payments', 'update_task', { task_id: middle, status: 'review' }, new RegExp(`还有没做完的任务：任务 #${bottom}（refunds）`));
   await good('refunds', 'update_task', { task_id: bottom, status: 'review' });
   await refused('refunds', 'update_task', { task_id: bottom, status: 'queuing' }, /由总监审阅通过后设置/);
   await refused('payments', 'update_task', { task_id: bottom, status: 'queuing' }, /收进你的分支后设为 done/);

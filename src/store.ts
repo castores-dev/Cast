@@ -244,6 +244,8 @@ export async function resetSession(db: Db, agentId: number): Promise<void> {
   await db.query('UPDATE agents SET session_id = NULL WHERE id = $1', [agentId]);
 }
 
+export const RESTARTED = 'resume after coordinator restart'; // the dashboard has its own words for it
+
 // Agents left 'running' by a crash are put back to idle (and woken, so they pick up where they left off).
 export async function recoverStaleRuns(db: Db): Promise<void> {
   await db.query(`UPDATE workers SET status = 'queued', started_at = NULL WHERE status = 'running'`);
@@ -252,8 +254,8 @@ export async function recoverStaleRuns(db: Db): Promise<void> {
   await db.query(`UPDATE runs SET status = 'killed', finished_at = now(), error = 'coordinator restarted'
                   WHERE status = 'running'`);
   await db.query(`UPDATE agents SET status = 'idle', wake_requested_at = now(),
-                    wake_reasons = array_append(wake_reasons, 'resume after coordinator restart')
-                  WHERE status = 'running'`);
+                    wake_reasons = array_append(wake_reasons, $1)
+                  WHERE status = 'running'`, [RESTARTED]);
 }
 
 // Puts the reasons of a failed run back in the queue, to be retried after a delay.
@@ -312,11 +314,13 @@ export async function sendMessage(
     [m.projectId, m.from, m.to, m.kind, m.body, m.taskId ?? null, priority],
   );
   await logEvent(db, m.projectId, m.from, 'message', { id: rows[0].id, to: m.to, kind: m.kind, priority });
-  if (priority === 'urgent') await requestWake(db, m.to, `message #${rows[0].id}`);
-  else if (priority === 'normal') await requestWake(db, m.to, `message #${rows[0].id}`, config.normalWakeDelayMinutes);
+  if (priority === 'urgent') await requestWake(db, m.to, wokenBy(rows[0].id));
+  else if (priority === 'normal') await requestWake(db, m.to, wokenBy(rows[0].id), config.normalWakeDelayMinutes);
   else emitChange({ projectId: m.projectId, type: 'message' });
   return rows[0].id;
 }
+
+const wokenBy = (message: number): string => `message #${message}`;
 
 // The full text of one message, for its recipient (inboxes may show long messages shortened).
 export async function getMessage(db: Db, id: number, agentId: number): Promise<(Message & { from_name: string | null }) | undefined> {
@@ -344,6 +348,13 @@ export async function takeInbox(db: Db, agentId: number): Promise<(Message & { f
      WHERE m.id = src.id AND m.to_agent = $1 AND m.read_at IS NULL
      RETURNING m.*, f.name AS from_name`,
     [agentId],
+  );
+  // whoever was to be woken for one of these need not be woken again
+  if (rows.length) await db.query(
+    `UPDATE agents SET wake_reasons = left_over, wake_requested_at = CASE WHEN left_over <> '{}' THEN wake_requested_at END
+     FROM (SELECT ARRAY(SELECT r FROM unnest(wake_reasons) WITH ORDINALITY u(r, n) WHERE r <> ALL($2) ORDER BY n) AS left_over FROM agents WHERE id = $1 FOR UPDATE) l
+     WHERE id = $1 AND wake_reasons && $2`,
+    [agentId, rows.map((m) => wokenBy(m.id))],
   );
   return rows.sort((a, b) => a.id - b.id);
 }

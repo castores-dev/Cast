@@ -7,6 +7,8 @@ Object.assign(EN, {
   '搜索项目': 'Search projects', '没有匹配的项目': 'No matching projects', '归档': 'Archive', '已归档': 'Archived', '撤销': 'Undo', '{name} 已归档': '{name} is archived', '{name} 已恢复': '{name} is restored',
   '归档 {name}？正在运行的步骤会立即中断，进度保留，恢复后接着做。': 'Archive {name}? Steps that are running stop at once. Progress is kept and work continues when you restore it.',
   '全部项目': 'All projects', '已暂停': 'Paused', '{n} 项待确认': '{n} to confirm', '{n} 个 agent 运行中': 'Agents running: {n}', '运行中': 'Running', '待确认': 'To confirm', '{name} 已停用': '{name} is off', '{time} 继续': 'Continues {time}',
+  '撤回上线': 'Undo release', '已撤回': 'Undone', '撤回这次上线？项目会恢复到这次上线前的内容，之后的其他改动保留。': 'Undo this release? The project goes back to what it was before it. Other changes made since then stay.',
+  '消息 #{n}': 'Message #{n}', '重启后继续': 'Goes on after a restart',
   '读取': 'Reading', '修改': 'Editing', '搜索': 'Searching', '查阅': 'Looking up', '与团队同步': 'Syncing with the team', '撰写说明': 'Writing', '使用': 'Use', '运行': 'Run',
   '未安装': 'Not installed', '未登录': 'Not signed in', '已停用': 'Off', '已到上限': 'Limit reached', '未提供用量': 'No usage reported', '无法启动': 'Does not start', '未设置': 'Not set up',
   '有新版本': 'New version', '正在重启…': 'Restarting…', '连接已断开，正在重新连接…': 'Connection lost. Reconnecting…',

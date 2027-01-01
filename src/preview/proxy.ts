@@ -21,8 +21,8 @@ export type Target = {
 // What a picture is taken with: the user's cookies and storage, so that it shows what they see.
 export type Moment = { path: string; x: number; y: number; local: Record<string, string>; session: Record<string, string>; cookie: string; hear?: (what: Heard) => void };
 // What goes wrong in a page while it is looked at: a script that fails, an answer that is an error, what it writes to
-// the console as one, nothing to see, wider than the window (in pixels).
-export type Heard = { kind: 'error' | 'answer' | 'console' | 'empty' | 'wide'; text: string };
+// the console as one, nothing to see, wider than the window (in pixels); `long`: more screens than there are pictures.
+export type Heard = { kind: 'error' | 'answer' | 'console' | 'empty' | 'wide' | 'long'; text: string };
 
 const OWN = '/__cast/';
 const MARK = 'cast_shot';

@@ -4,7 +4,8 @@ import { answeredPermission } from './ask-permission.ts';
 import { answeredCompression } from './full-compression.ts';
 import { deployCommit } from './git.ts';
 import { answeredAboutOwn } from './own-skills.ts';
-import { paths } from './project.ts';
+import { wordsFor } from './language.ts';
+import { currentOrg, paths } from './project.ts';
 import { answeredAboutSkill } from './skill-care.ts';
 import { getDirector, logEvent, sendMessage, type Decision } from './store.ts';
 
@@ -21,6 +22,7 @@ export async function applyCeoAnswer(db: Db, d: Decision, a: Answer, byItself = 
 
   const { sha } = d.action as { branch: string; sha: string };
   const director = await getDirector(db, d.project_id);
+  const words = wordsFor(currentOrg(d.project_id).language);
   const notify = async (body: string) => {
     for (const to of new Set([director.id, d.raised_by])) {
       const priority = to === d.raised_by ? 'urgent' : 'info';
@@ -30,12 +32,15 @@ export async function applyCeoAnswer(db: Db, d: Decision, a: Answer, byItself = 
   try {
     const out = await deployCommit(paths(d.project_id).repo, sha);
     await logEvent(db, d.project_id, null, 'deploy', { decision: d.id, sha });
-    await notify(`部署卡 #${d.id} 已执行：main → ${sha.slice(0, 8)}。CI 会跑测试并部署，确认上线后再开始下一步；仓库没有 CI 的，推送成功就算上线。\n${out}`);
+    await notify(words(
+      `Release card #${d.id} is done: main → ${sha.slice(0, 8)}. CI now tests and deploys it: make sure that it is live before the next step. Without CI in the repository, the push is the release.\n${out}`,
+      `部署卡 #${d.id} 已执行：main → ${sha.slice(0, 8)}。CI 会跑测试并部署，确认上线后再开始下一步；仓库没有 CI 的，推送成功就算上线。\n${out}`,
+    ));
     return { deployed: sha };
   } catch (e: any) {
     const error = String(e?.message ?? e);
     await logEvent(db, d.project_id, null, 'deploy.failed', { decision: d.id, sha, error });
-    await notify(`部署卡 #${d.id} ${byItself ? '按设置自动上线' : '已批准'}，但推送失败：${error}`);
+    await notify(words(`Release card #${d.id} was ${byItself ? 'released by the settings' : 'approved'}, but the push failed: ${error}`, `部署卡 #${d.id} ${byItself ? '按设置自动上线' : '已批准'}，但推送失败：${error}`));
     return { error };
   }
 }

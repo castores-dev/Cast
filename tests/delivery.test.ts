@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -108,7 +108,10 @@ http.createServer((q, s) => { if (q.url !== '/') return s.writeHead(404).end(); 
   assert.equal(told.isError, false, told.text);
   const pictures = [...told.text.matchAll(/^- (.+\.png)$/gm)].map((m) => m[1]);
   assert.equal(pictures.length, canShoot() ? 2 : 0, told.text);
-  for (const f of pictures) assert.equal(readFileSync(f).toString('latin1', 1, 4), 'PNG');
+  // as wide as a phone, which no window of a browser is on Windows
+  const dots = process.platform === 'darwin' ? [1, 2] : [1]; // for each pixel, as the screen has it
+  const wide = (f: string) => dots.map((n) => readFileSync(f).readUInt32BE(16) / n).find((w) => w === 1280 || w === 390);
+  assert.deepEqual(pictures.map((f) => [basename(f), wide(f)]), canShoot() ? [['computer.png', 1280], ['phone.png', 390]] : []);
 
   const sent = await use('reply', { text: '主页做好了，点「预览」就能看。', answers: [], ...(pictures.length && { files: ['preview'] }) });
   assert.equal(sent.isError, false, sent.text);
@@ -140,7 +143,14 @@ test('a page that has changed is opened again, and one with errors is not shown'
   commit('wide');
   const wide = await use('check_preview');
   assert.equal(wide.isError, false, wide.text);
-  assert.match(wide.text, /手机宽度下超出 \d+ 像素/);
+  assert.match(wide.text, /手机宽度下超出 218 像素/); // 8 + 600 in 390
+  put('index.html', page().replace('<h1>', '<h1 style="height:2900px">'));
+  commit('long');
+  const long = await use('check_preview');
+  assert.deepEqual([...long.text.matchAll(/^- .*?([\w-]+\.png)$/gm)].map((m) => m[1]), ['computer.png', 'computer-2.png', 'computer-3.png', 'computer-4.png', 'phone.png', 'phone-2.png', 'phone-3.png', 'phone-4.png']);
+  put('index.html', page().replace('<h1>', '<h1 style="height:9000px">'));
+  commit('longer');
+  assert.match((await use('check_preview')).text, /电脑宽度共 12 屏，手机宽度共 11 屏，没有截完/);
   put('index.html', page().replace('<h1>Hello</h1>', ''));
   commit('nothing');
   assert.match((await use('check_preview')).text, /空白/);

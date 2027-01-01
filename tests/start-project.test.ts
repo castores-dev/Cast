@@ -105,7 +105,7 @@ test('a folder on this computer: look, team, off, and a release arrives in the f
   assert.match(org.rules, /must never go wrong[\s\S]+payments/);
   assert.equal(org.leads[0].reports_to, 'director');
   assert.deepEqual((await listAgents(db, 'My-Shop')).map((a) => a.name).sort(), ['archivist', 'director', 'shop']);
-  await waitFor(async () => told.find((p) => /首次接入[\s\S]+Sell things[\s\S]+payments/.test(p)), 'the director to start on the first report');
+  await waitFor(async () => told.find((p) => /First look at this project[\s\S]+Sell things[\s\S]+payments/.test(p)), 'the director to start on the first report');
   assert.ok(nothingLeft());
   assert.equal((await call(`/new-project/${d.id}/create`, agreed(team))).status, 400, 'once only');
   assert.match((await look('folder', at)).error, /My Shop/, 'and one team per project');

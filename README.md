@@ -105,7 +105,7 @@ Agents of different vendors work on one project from the same curated memory. Ea
 
 ### Decisions, Not Diffs
 
-Options, trade-offs, effort and a recommendation in one place. By default, every release waits for your approval. Every past decision stays searchable.
+Options, trade-offs, effort and a recommendation in one place. By default, every release waits for your approval. A release can be undone. Every past decision stays searchable.
 
 </td>
 <td width="50%">

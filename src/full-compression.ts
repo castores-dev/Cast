@@ -3,7 +3,7 @@ import { COMPRESS, type Answer } from './decisions.ts';
 import { loadMemory, rulesDraft, shelveEdits } from './memory.ts';
 import { wordsFor } from './language.ts';
 import { occupancy, occupancyLine, percent, type Occupancy } from './memory-budget.ts';
-import { loadOrg, type Org } from './project.ts';
+import { loadOrg, wordsIn, type Org } from './project.ts';
 import { archivistRanSince, getAgentByName, getDirector, insertDecision, lastEvent, listDecisions, logEvent, requestWake, sendMessage, type Agent, type Decision } from './store.ts';
 
 // The last of the four ways to compress the memory (T4): the core keeps the backbone of the project and everything else moves to topics.
@@ -71,14 +71,15 @@ export async function answeredCompression(db: Db, d: Decision, a: Answer): Promi
   const answer = d.action?.type === COMPRESS ? a.answers?.Q1 : undefined;
   if (answer?.option !== 'A') return;
   const note = answer.other?.trim();
-  await start(db, d.project_id, d.id, 1, `CEO 批准了决策卡 #${d.id}${note ? `，并补充：${note}` : ''}`);
+  await start(db, d.project_id, d.id, 1, wordsIn(d.project_id)(`the CEO approved decision card #${d.id}${note ? ` and added: ${note}` : ''}`, `CEO 批准了决策卡 #${d.id}${note ? `，并补充：${note}` : ''}`));
 }
 
 async function start(db: Db, projectId: string, decision: number, attempt: number, why: string): Promise<void> {
   const [archivist, m, size] = [await getAgentByName(db, projectId, 'archivist'), await loadMemory(projectId), await occupancy(db, loadOrg(projectId))];
   if (!archivist || !m || !size) return;
   await logEvent(db, projectId, archivist.id, 'memory.consolidation', { level: 'T4', decision, attempt, rev: m.rev, why, share: size.share, tokens: size.tokens, budget: size.budget });
-  await requestWake(db, archivist.id, `全局压缩共同记忆（T4）：${why}。${occupancyLine(size)}。按你的角色说明里「T4 全局压缩」一节做`);
+  const words = wordsIn(projectId);
+  await requestWake(db, archivist.id, words(`Compress the whole shared memory (T4): ${why}. ${occupancyLine(size, words)}. Do it by the section 「T4 全局压缩」 of your role`, `全局压缩共同记忆（T4）：${why}。${occupancyLine(size)}。按你的角色说明里「T4 全局压缩」一节做`));
 }
 
 // Called by the scheduler while the archivist is idle. An approved compression that was not published is
@@ -93,7 +94,7 @@ export async function tendFullCompression(db: Db, org: Org, archivist: Agent, si
   if (level === 'T4' && !(await settled())) {
     if (age(last.ts) < RETRY_AFTER_MINUTES * 60_000) return false;
     if (attempt < MAX_ATTEMPTS) {
-      await start(db, org.id, decision, attempt + 1, `决策卡 #${decision} 批准的压缩上次没有发布成功，这是第 ${attempt + 1} 次：工作目录里的改动都还在，接着做`);
+      await start(db, org.id, decision, attempt + 1, wordsFor(org.language)(`the compression approved by decision card #${decision} was not published last time, this is attempt ${attempt + 1}: the changes in your working folder are all there, go on with them`, `决策卡 #${decision} 批准的压缩上次没有发布成功，这是第 ${attempt + 1} 次：工作目录里的改动都还在，接着做`));
       return true;
     }
     const shelved = await shelveEdits(org.id, `unpublished T4 (decision ${decision})`);
@@ -105,7 +106,7 @@ export async function tendFullCompression(db: Db, org: Org, archivist: Agent, si
       to: director.id,
       kind: 'system',
       priority: 'normal',
-      body: `全局压缩（决策卡 #${decision}）试了 ${attempt} 次都没有通过检查，已经放弃：大家读到的共同记忆没有变，没发布的改动收在 memory-repo 的 git stash 里。请在下次汇报里告诉 CEO。`,
+      body: wordsFor(org.language)(`The full compression (decision card #${decision}) has not passed the checks in ${attempt} attempts and was given up. The shared memory that everybody reads is as it was; what was not published is in the git stash of memory-repo. Tell the CEO in your next report.`, `全局压缩（决策卡 #${decision}）试了 ${attempt} 次都没有通过检查，已经放弃：大家读到的共同记忆没有变，没发布的改动收在 memory-repo 的 git stash 里。请在下次汇报里告诉 CEO。`),
     });
     return false;
   }

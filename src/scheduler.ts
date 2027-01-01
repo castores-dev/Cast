@@ -19,7 +19,7 @@ import { quizFor } from './memory-quiz.ts';
 import { push, remindOverdueDecisions, sentRecently, type Notifier } from './notify.ts';
 import { tidyLogs } from './old-logs.ts';
 import { askAboutOwn, catchUpOnTurns, noteOwn } from './own-skills.ts';
-import { limitsFor, accountFor, currentOrg, loadOrg, mayStart, paths, runtimeUse, type Org } from './project.ts';
+import { limitsFor, accountFor, currentOrg, loadOrg, mayStart, paths, runtimeUse, wordsIn, type Org } from './project.ts';
 import { commitPicture } from './pictures.ts';
 import { portraitAfter, Portraits } from './portrait.ts';
 import { renderRole, renderSearcherRole, renderSystem, renderWake, renderWorkerRole } from './prompts.ts';
@@ -64,6 +64,7 @@ import {
   getAgent,
   getDirector,
   noteReason,
+  RESTARTED,
   openTasksOf,
   openWorkOf,
   setRotation,
@@ -263,7 +264,7 @@ export class Scheduler {
     for (const r of [...this.running.values(), ...this.workerRuns.values()]) r.abort.abort();
     await Promise.all([...this.running.values(), ...this.workerRuns.values()].map((r) => r.done));
     // Their state is in the DB; queue them so the next start picks up where they stopped.
-    for (const agentId of interrupted) await requestWake(this.db, agentId, 'Coordinator 重启：继续被打断的工作');
+    for (const agentId of interrupted) await requestWake(this.db, agentId, RESTARTED);
   }
 
   // Kills the project's running agents; their state stays in the DB and they are woken again on resume.
@@ -274,7 +275,7 @@ export class Scheduler {
     for (const [id] of workers) this.requeueOnAbort.add(id);
     for (const [, r] of [...runs, ...workers]) r.abort.abort();
     await Promise.all([...runs, ...workers].map(([, r]) => r.done));
-    for (const [agentId] of runs) await requestWake(this.db, agentId, '暂停后恢复：继续被打断的工作');
+    for (const [agentId] of runs) await requestWake(this.db, agentId, wordsIn(projectId)('Goes on after a pause: take up the work that was interrupted', '暂停后恢复：继续被打断的工作'));
   }
 
   // Somebody leaves the team (already disabled): their turn and their workers stop for good.
@@ -477,17 +478,18 @@ export class Scheduler {
       if (!a || a.wake_requested_at) continue;
       const size = await occupancy(this.db, org);
       if (size && (await tendFullCompression(this.db, org, a, size))) continue;
-      const why = size && (await wholeReviewDue(this.db, p.id, size));
+      const words = wordsFor(org.language);
+      const why = size && (await wholeReviewDue(this.db, p.id, size, words));
       if (size && why) {
         const rev = (await loadMemory(p.id))?.rev;
         await logEvent(this.db, p.id, a.id, 'memory.consolidation', { level: 'T2', rev, why, share: size.share, tokens: size.tokens, budget: size.budget });
-        await requestWake(this.db, a.id, `全局整理共同记忆（T2）：${why}。${occupancyLine(size)}。按你的角色说明里「T2 全局整理」一节做`);
+        await requestWake(this.db, a.id, words(`Go through the whole shared memory (T2): ${why}. ${occupancyLine(size, words)}. Do it by the section 「T2 全局整理」 of your role`, `全局整理共同记忆（T2）：${why}。${occupancyLine(size)}。按你的角色说明里「T2 全局整理」一节做`));
         continue;
       }
       if (a.last_run_at && stats.newest && a.last_run_at > stats.newest) continue;
       const old = stats.oldest && Date.now() - new Date(stats.oldest).getTime() > org.archivist.review_after_hours * 3600_000;
       if (stats.count && (stats.count >= org.archivist.review_batch || old)) {
-        await requestWake(this.db, a.id, `有 ${stats.count} 条小本子提交等你审阅`);
+        await requestWake(this.db, a.id, words(`Notebook entries waiting for your review: ${stats.count}`, `有 ${stats.count} 条小本子提交等你审阅`));
       }
     }
   }
@@ -696,6 +698,7 @@ export class Scheduler {
     const kit = agent.role === 'archivist' ? null : await kitFor(this.db, agent.project_id);
     const before = isMain && !sessionId ? inWords(await recentTalk(this.db, agent.project_id, TALK_TO_GO_ON)) : '';
 
+    const words = wordsFor(org.language);
     const limit = org.limits.run_timeout_minutes;
     let timedOut = false; // as opposed to a pause or restart, which queue the agent again themselves
     const timeout = setTimeout(() => {
@@ -759,7 +762,7 @@ export class Scheduler {
       }
       if (silenced) {
         await say(this.db, agent.project_id, { who: 'system', payload: { what: 'stopped' }, runId });
-        await noteReason(this.db, agent.id, 'CEO 停下了你的上一轮：以他接下来说的为准，没做完的先不要接着做');
+        await noteReason(this.db, agent.id, words('The CEO stopped your last turn: what they say next is what counts, do not go on with what was unfinished', 'CEO 停下了你的上一轮：以他接下来说的为准，没做完的先不要接着做'));
       }
       if (!outcome.isError) await setRotation(this.db, agent.id, leaving ? 'now' : nextRotation(agent, Boolean(sessionId), outcome, org));
       // A session that failed on its first turn holds nothing worth resuming.
@@ -768,16 +771,16 @@ export class Scheduler {
       else if (!sessionId) await resetSession(this.db, agent.id);
       if (outcome.sessionLost) {
         await resetSession(this.db, agent.id);
-        await requestWake(this.db, agent.id, '会话丢失，已开新会话：按交接记录继续');
+        await requestWake(this.db, agent.id, words('The session was lost, this is a new one: go on by the handoff', '会话丢失，已开新会话：按交接记录继续'));
       } else if (outcome.limited) {
         // The subscription is out of quota: hold every agent on it and probe until it is back.
         await markLimited(this.db, agent.runtime, outcome.quotaResetAt ?? null);
         await requeueAfterError(this.db, agent.id, reasons, 0);
         await logEvent(this.db, agent.project_id, agent.id, 'run.quota', { resetAt: outcome.quotaResetAt });
       } else if (outcome.hitTurnLimit) {
-        await requestWake(this.db, agent.id, '上一轮用完了轮数上限，工作还没做完：接着做');
+        await requestWake(this.db, agent.id, words('The last turn came to its limit before the work was done: go on', '上一轮用完了轮数上限，工作还没做完：接着做'));
       } else if (outcome.isError && (timedOut || !abort.signal.aborted)) {
-        const note = `上一轮超过 ${limit} 分钟的时限被中止（电脑睡眠的时间也算）：先看看做到哪了，再接着做`;
+        const note = words(`The last turn was ended after its limit of ${limit} minutes (sleep of the computer counts): see how far it got, then go on`, `上一轮超过 ${limit} 分钟的时限被中止（电脑睡眠的时间也算）：先看看做到哪了，再接着做`);
         // another subscription can take over from a tool that does not start: no reason to wait
         const others = isMain && outcome.unstarted ? mainNow(org, new Map((await listQuota(this.db)).map((q) => [q.runtime, q]))) : null;
         if (others && others !== agent.runtime) await requeueAfterError(this.db, agent.id, reasons, 0);
@@ -1030,7 +1033,8 @@ export class Scheduler {
     }
     this.keep(currentOrg(w.project_id), { kind: 'worker', id: w.id, projectId: w.project_id, agent: null, runtime: w.runtime, model: w.ranOn ?? w.model });
     if (!w.lead_id) return;
-    const body = result ? resultMessage(w, result) : `Worker #${w.id}「${w.title}」失败了：${(error ?? '').slice(0, 500)}`;
+    const words = wordsIn(w.project_id);
+    const body = result ? resultMessage(w, result, words) : `${words(`Worker #${w.id} “${w.title}” failed: `, `Worker #${w.id}「${w.title}」失败了：`)}${(error ?? '').slice(0, 500)}`;
     const main = (await getAgent(this.db, w.lead_id))?.role === 'director'; // the CEO may be waiting for this
     await sendMessage(this.db, { projectId: w.project_id, from: null, to: w.lead_id, kind: 'report', taskId: w.task_id, body, ...(main && { priority: 'urgent' }) });
   }

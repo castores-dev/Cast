@@ -28,7 +28,7 @@ const WRITE_IN = {
   en: `
 ## Language: English
 
-The people of this project read English. Everything you write for them or for other agents is in English: tasks, messages, reports, decision cards with their options, answers, notebook entries and handoffs, the shared memory, documents, code comments and commit messages (unless the project's rules say otherwise). That these instructions and the answers of the tools are in Chinese changes nothing about it. Call people by their English titles.
+The people of this project read English. Everything you write for them or for other agents is in English: tasks, messages, reports, decision cards with their options, answers, notebook entries and handoffs, the shared memory, documents, code comments and commit messages (unless the project's rules say otherwise). That these instructions and the answers of the tools are in Chinese changes nothing about it. Call people by their English titles. The one exception is the tool reply: answer the CEO in the language they write to you in.
 
 Leave as they are: names of tools, fields, statuses and files, and the Chinese headings that the files of the shared memory already have. The coordinator finds its place by them.
 `,

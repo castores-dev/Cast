@@ -12,7 +12,7 @@ import { clear, move } from './files.ts';
 import { CLONE_FLAGS, ensureName, git } from './git.ts';
 import { Trouble, wordsFor, type Language } from './language.ts';
 import { entryOf, firstTeam, orgTemplates } from './org-edit.ts';
-import { ACCESS, accountFor, initProject, listOrgIds, loadOrg, parseOrg, paths, type LeadConfig, type Org, type Access } from './project.ts';
+import { ACCESS, accountFor, initProject, listOrgIds, loadOrg, parseOrg, paths, wordsIn, type LeadConfig, type Org, type Access } from './project.ts';
 import { onWindows } from './runtimes/start.ts';
 import { commandsOf, KITS, scan, type Scan } from './scan.ts';
 import { getDirector, listProjects, requestWake } from './store.ts';
@@ -299,10 +299,17 @@ export async function createProject(p: NewProject, db: Db | null = null): Promis
 // Wakes the director for a first report. `isNew`: there is nothing but a README.
 export async function kickoff(db: Db, project: string, note = '', isNew = false): Promise<void> {
   const director = await getDirector(db, project);
+  const words = wordsIn(project);
   const task = isNew
-    ? '这是一个从零开始的项目，仓库里只有一份 README。这一轮不要立项、不要派活，只用 publish_briefing 发出第一份汇报：你理解的目标、第一版建议做到哪里、打算用什么技术（用大白话说清楚利弊）、需要 CEO 确认的问题（做成决策卡）。'
-    : '首次接入：读项目的 README、CLAUDE.md 或 AGENTS.md，以及规格和计划文档（有的话），弄清当前阶段。这一轮不要立项、不要派活，只用 publish_briefing 发出第一份汇报：你理解的当前阶段、建议的下一步（排好优先级）、需要 CEO 确认的问题（做成决策卡）。';
-  await requestWake(db, director.id, `${task}${note ? `CEO 补充：${note}` : ''}`);
+    ? words(
+        'This project starts from nothing: there is only a README. In this turn create no task and hand out no work, only publish the first report with publish_briefing: the goal as you understand it, how far you suggest the first version goes, the technology you would use (its good and bad sides in plain words), and what the CEO has to confirm (as decision cards).',
+        '这是一个从零开始的项目，仓库里只有一份 README。这一轮不要立项、不要派活，只用 publish_briefing 发出第一份汇报：你理解的目标、第一版建议做到哪里、打算用什么技术（用大白话说清楚利弊）、需要 CEO 确认的问题（做成决策卡）。',
+      )
+    : words(
+        'First look at this project: read its README, CLAUDE.md or AGENTS.md and the specifications and plans, if there are any, and find out where it stands. In this turn create no task and hand out no work, only publish the first report with publish_briefing: where the project stands as you understand it, what you suggest next (in order of priority), and what the CEO has to confirm (as decision cards).',
+        '首次接入：读项目的 README、CLAUDE.md 或 AGENTS.md，以及规格和计划文档（有的话），弄清当前阶段。这一轮不要立项、不要派活，只用 publish_briefing 发出第一份汇报：你理解的当前阶段、建议的下一步（排好优先级）、需要 CEO 确认的问题（做成决策卡）。',
+      );
+  await requestWake(db, director.id, `${task}${note ? `${words(' The CEO adds: ', 'CEO 补充：')}${note}` : ''}`);
 }
 
 // ---- the dashboard's steps in between ------------------------------------------------------

@@ -123,7 +123,7 @@ function said(words: Words, runtime: string, r: WorkerResult, note = ''): string
 // at once. null: it waits for the CEO.
 export async function releaseByItself(db: Db, decisionId: number): Promise<{ deployed?: string; error?: string } | null> {
   const d = await getDecision(db, decisionId);
-  if (d?.status !== 'open' || currentOrg(d.project_id).permissions.release !== 'auto') return null;
+  if (d?.status !== 'open' || currentOrg(d.project_id).permissions.release !== 'auto' || d.action?.asks) return null; // `asks`: it would make something private public
   return applyCeoAnswer(db, d, { answers: { deploy: { option: 'go' } } }, true);
 }
 
@@ -142,13 +142,13 @@ export async function releaseReviewed(db: Db, w: Worker, result: WorkerResult | 
   const director = await getDirector(db, w.project_id);
   const tell = (to: number, body: string, priority: 'urgent' | 'info') => sendMessage(db, { projectId: w.project_id, from: null, to, kind: 'system', taskId: d.task_id, body, priority });
   if (result && !found.length && (await releaseByItself(db, id))) return; // whoever asked for it hears of the release
-  if (!found.length) return void (await tell(director.id, `部署卡 #${id} 的交叉审查${result ? '已完成，没有上线前必须修的问题' : '没有完成'}。`, 'info'));
+  if (!found.length) return void (await tell(director.id, words(`The review of release card #${id} ${result ? 'is done: nothing that must be fixed first' : 'was not finished'}.`, `部署卡 #${id} 的交叉审查${result ? '已完成，没有上线前必须修的问题' : '没有完成'}。`), 'info'));
   const live = d.answer?.answers?.deploy?.option === 'go';
   const next = live
-    ? '这张卡在审查完成前已经批准了。先逐条核对，属实就马上修好，再申请上线。'
-    : `先逐条核对。属实：修好、跑测试、push_branch，再用 request_deploy 交一张新卡${w.spec.recheck ? '（已经复查过一次，不会再审查，改完自己核对）' : '，会复查一次，只看修过的地方'}。不属实或决定先不修：同样交一张新卡，在 summary 里写明理由，由 CEO 决定。`;
-  await tell(d.raised_by, `部署卡 #${id} 的交叉审查提了 ${found.length} 条上线前必须修的问题：\n${listed(found)}\n\n${next}`, 'urgent');
-  if (director.id !== d.raised_by) await tell(director.id, `部署卡 #${id} 的交叉审查提了 ${found.length} 条上线前必须修的问题，已经交给申请上线的主任处理。`, 'info');
+    ? words('The card was approved before the review was done. Check each point; fix what is right at once, and ask for a release again.', '这张卡在审查完成前已经批准了。先逐条核对，属实就马上修好，再申请上线。')
+    : words(`Check each point first. What is right: fix it, run the tests, push_branch, and hand in a new card with request_deploy${w.spec.recheck ? ' (it has been checked again once and will not be reviewed any more: go over it yourself)' : '; it is checked once more, only where it was fixed'}. What is wrong, or can wait: hand in a new card too, with the reason in the summary, and the CEO decides.`, `先逐条核对。属实：修好、跑测试、push_branch，再用 request_deploy 交一张新卡${w.spec.recheck ? '（已经复查过一次，不会再审查，改完自己核对）' : '，会复查一次，只看修过的地方'}。不属实或决定先不修：同样交一张新卡，在 summary 里写明理由，由 CEO 决定。`);
+  await tell(d.raised_by, `${words(`The review of release card #${id} found ${found.length} to fix first:`, `部署卡 #${id} 的交叉审查提了 ${found.length} 条上线前必须修的问题：`)}\n${listed(found)}\n\n${next}`, 'urgent');
+  if (director.id !== d.raised_by) await tell(director.id, words(`The review of release card #${id} found ${found.length} to fix first. Whoever asked for the release has them.`, `部署卡 #${id} 的交叉审查提了 ${found.length} 条上线前必须修的问题，已经交给申请上线的主任处理。`), 'info');
 }
 
 // The card recommends to wait, and says why where the choice is made.

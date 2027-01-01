@@ -45,7 +45,7 @@ PAGES.changes = {
     if (change) return changeHtml(change);
     if (opening || !changes) return heading(t('改动')) + none(t('正在读取…'));
     const row = (x) => {
-      const says = [x.worker ? subName(x.worker.runtime) : x.key.startsWith('d') ? titleOf(agentById(x.agent)) : x.title, x.uncommitted && t('{n} 个文件未提交', { n: x.uncommitted })].filter(Boolean).join(' · ');
+      const says = [x.worker ? subName(x.worker.runtime) : x.key.startsWith('d') ? titleOf(agentById(x.agent)) : x.title, x.undone && t('已撤回'), x.uncommitted && t('{n} 个文件未提交', { n: x.uncommitted })].filter(Boolean).join(' · ');
       const waits = x.decision && x.key.startsWith('a') ? `<em class="needs">${t('待确认')}</em>` : '';
       return `<button type="button" class="go" data-do="change" data-v="${x.key}"${x.files ? '' : ' disabled'}>${x.worker ? face(workerLook(x.worker)) : portrait(agentById(x.agent))}<span class="t"><b>${esc(nameOfChange(x))}${waits}</b><small>${esc(says)}</small></span>${x.plus || x.minus ? sums(x) : x.files ? `<small>${t('{n} 个文件', { n: x.files })}</small>` : ''}<time>${when(x.at)}</time></button>`; // a picture has no lines
     };
@@ -67,6 +67,13 @@ DO['more-changes'] = async () => {
   const got = await api(inProject(`/changes?before=${changes.live.at(-1).key.slice(1)}`));
   changes = { ...changes, live: [...changes.live, ...got.live], more: got.more };
 };
+DO['undo-release'] = async (key) => {
+  if (!confirm(t('撤回这次上线？项目会恢复到这次上线前的内容，之后的其他改动保留。'))) return;
+  await api(inProject(`/changes/${key}/undo`), {});
+  toast(t('已撤回'));
+  changes = null;
+  await DO.change(key);
+};
 // back to the card that asks whether this may go live
 DO['to-card'] = (id) => {
   Settings.close();
@@ -86,7 +93,7 @@ function changeHtml(x) {
     return folded(lineOf(f), `<span class="t file${f.status === 'deleted' ? ' gone' : ''}"><b>${esc(f.path.slice(cut))}<i>${f.status === 'renamed' ? '← ' : ''}${esc(from)}</i></b></span>${STATE[f.status] ? `<small>${STATE[f.status]()}</small>` : ''}${sums(f)}`, () => diffHtml(f));
   };
   return `<header><button type="button" class="back" data-do="change" data-v="">‹ ${t('改动')}</button><h1 title="${esc(x.title)}">${esc(nameOfChange(x))}</h1></header>`
-    + `<p class="s-note facts"><span>${t('{n} 个文件', { n: x.files.length })}</span>${sums(all)}${x.worker || !x.title ? '' : `<span>${esc(titleOf(agentById(x.agent)))}</span>`}${x.key.startsWith('d') ? '' : btn('preview', t('预览'), x.key)}${x.open ? btn('to-card', t('返回决策卡'), x.open) : ''}</p>`
+    + `<p class="s-note facts"><span>${t('{n} 个文件', { n: x.files.length })}</span>${sums(all)}${x.worker || !x.title ? '' : `<span>${esc(titleOf(agentById(x.agent)))}</span>`}${x.key.startsWith('d') ? '' : btn('preview', t('预览'), x.key)}${x.open ? btn('to-card', t('返回决策卡'), x.open) : ''}${x.undo === 'can' ? btn('undo-release', t('撤回上线'), x.key) : x.undo ? `<span>${t('已撤回')}</span>` : ''}</p>`
     + (last ? folded(`commits-${x.key}`, `<span class="t"><b>${esc(last.subject)}</b></span><span>${t('{n} 个提交', { n: `${x.commits.length}${x.moreCommits ? '+' : ''}` })}</span><time>${when(last.at)}</time>`, () => `<ul class="commits">${x.commits.map(commit).join('')}</ul>`) : '')
     + (pictures.length ? `<div class="shown">${pictures.map(pictureHtml).join('')}</div>` : '')
     + (rest.length ? `<div class="files">${rest.map(file).join('')}</div>` : '');

@@ -155,9 +155,13 @@ function portraitHtml(agent) {
       : `<div class="s-mix">${input('wish', wish, t('描述要生成的头像'), t('描述要生成的头像'), 'maxlength="300" data-enter="draw"')}<button type="button" class="btn" data-do="draw" data-v="" title="${t('约需 10 秒，计入订阅用量')}"${busy ? ' disabled' : ''}>${busy ? t('正在生成…') : t('生成')}</button><label class="btn">${t('上传图片')}<input type="file" accept="image/*" data-file="portrait" aria-label="${t('上传图片')}"></label></div>`}</div></div>`;
 }
 const RUN = { running: () => t('运行中'), ok: () => t('已完成'), error: () => t('出错'), killed: () => t('已中断') };
+const reasonText = (r) => {
+  const message = /^message #(\d+)$/.exec(r);
+  return message ? t('消息 #{n}', { n: message[1] }) : r === 'resume after coordinator restart' ? t('重启后继续') : r;
+};
 function historyHtml(agent) {
   const info = agentInfo?.id === agent.id ? agentInfo : null;
-  const run = (r) => folded(`run-${r.id}`, `<span class="t"><b>${esc((r.reasons ?? []).join('; ') || t('运行'))}</b></span><span${r.status === 'error' ? ' class="s-bad"' : ''}>${(RUN[r.status] ?? (() => esc(r.status)))()}</span>${r.cost_usd == null ? '' : `<code style="width:56px">$${Number(r.cost_usd).toFixed(2)}</code>`}<time>${when(r.started_at)}</time>`, () => `${r.error ? `<p class="bad">${esc(r.error)}</p>` : ''}${logs.html(`run-${r.id}`)}`);
+  const run = (r) => folded(`run-${r.id}`, `<span class="t"><b>${esc((r.reasons ?? []).map(reasonText).join('; ') || t('运行'))}</b></span><span${r.status === 'error' ? ' class="s-bad"' : ''}>${(RUN[r.status] ?? (() => esc(r.status)))()}</span>${r.cost_usd == null ? '' : `<code style="width:56px">$${Number(r.cost_usd).toFixed(2)}</code>`}<time>${when(r.started_at)}</time>`, () => `${r.error ? `<p class="bad">${esc(r.error)}</p>` : ''}${logs.html(`run-${r.id}`)}`);
   const who = (n) => (n ? titleOf(agentByName(n)) || n : t('系统'));
   const mail = (m) => folded(`mail-${m.id}`, `<span class="t"><b>${esc(m.body)}</b></span><span>${esc(who(m.from_name))} → ${esc(who(m.to_name))}</span><time>${when(m.created_at)}</time>`, () => `<div class="md">${md(m.body)}</div>`);
   return `<h2>${t('运行记录')}</h2><div class="s-mix">${input('wake-reason', wakeReason, t('运行原因，可留空'), t('运行原因'), 'data-enter="wake"')}${btn('wake', t('立即运行'))}</div>${!info ? none(t('正在读取…')) : info.runs.map(run).join('') || none(t('暂无运行记录'))}

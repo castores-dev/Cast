@@ -76,6 +76,8 @@ test('agents get the project’s variables, never the coordinator’s own .env',
   assert.equal(env.DATABASE_URL, undefined);
   assert.equal(env.TEST_DATABASE_URL, 'throwaway');
   assert.equal(env.CLAUDECODE, undefined);
+  // Claude Code reads nothing in a folder whose name is given in its short form
+  if (process.platform === 'win32') for (const k of ['TEMP', 'TMP']) assert.doesNotMatch(env[k]!, /~\d/);
 });
 
 test('codex events are read: thread, final message, usage, errors and rate limits', () => {

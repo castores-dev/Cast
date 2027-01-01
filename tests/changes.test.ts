@@ -178,6 +178,38 @@ test('a release: its card leads to what it is about, and afterwards it stands wi
   const past = await get(`changes/d${id}`);
   assert.deepEqual([past.open, past.files.length], [null, files]);
 
+  // taken back: the files are as they were, what came later stays, and it is done only once
+  const undo = async (key = `d${id}`) => {
+    const r = await fetch(`${base}/api/projects/demo/changes/${key}/undo`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    return { status: r.status, body: await r.json() };
+  };
+  assert.deepEqual([waiting.undo, past.undo, now.live[0].undone], [undefined, 'can', false]);
+  const other = join(dir, 'other-clone');
+  sh(dir, 'clone', '-q', remote, other);
+  put(other, 'later.txt', 'later\n');
+  commit(other, 'later');
+  sh(other, 'push', '-q', 'origin', 'HEAD:main');
+  const { status, body } = await undo();
+  assert.equal(status, 200, body.error);
+  sh(other, 'pull', '-q');
+  assert.equal(sh(other, 'rev-parse', 'HEAD'), body.sha);
+  assert.equal(sh(other, 'diff', '--name-only', main, 'HEAD'), 'later.txt');
+  assert.match(sh(other, 'log', '-1', '--format=%s'), new RegExp(`^撤回上线 #${id}: 首页列表$`));
+  assert.equal((await get('changes')).live[0].undone, true);
+  assert.equal((await get(`changes/d${id}`)).undo, 'done');
+  assert.deepEqual([await undo(), (await undo('d999')).status], [{ status: 400, body: { error: '这次上线已经撤回过了', en: 'This release has been undone already' } }, 400]);
+  const { rows: told } = await db.query(`SELECT to_agent, body FROM messages WHERE body LIKE '%CEO 撤回了部署卡%'`);
+  assert.deepEqual([told.length, told.some((m) => m.to_agent === web.id)], [2, true]);
+
+  // somebody has gone on in the same place: nothing is pushed, and it says what to do
+  await db.query(`DELETE FROM events WHERE type = 'deploy.undone'`);
+  sh(other, ...gitIdentity, 'revert', '--no-edit', 'HEAD');
+  put(other, '.gitignore', 'all of it\n');
+  const last = commit(other, 'on top');
+  sh(other, 'push', '-q', 'origin', 'HEAD:main');
+  assert.match((await undo()).body.error, /后来的改动涉及相同的位置/);
+  assert.equal(sh(remote, 'rev-parse', 'main'), last);
+
   // cards from before the base was written down: from the commits that they list
   await db.query(`UPDATE decisions SET action = action - 'base' WHERE id = $1`, [id]);
   assert.deepEqual((await get(`changes/d${id}`)).files, past.files);

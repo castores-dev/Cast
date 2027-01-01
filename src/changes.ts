@@ -21,6 +21,7 @@ export type Change = {
   title: string; // the latest commit, or what the release card says first
   files: number; plus: number; minus: number;
   uncommitted: number; // files in the worktree that are in none of this yet
+  undone?: boolean; // a release that the CEO has taken back
 };
 export type Commit = { sha: string; at: string; subject: string };
 export const PICTURES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
@@ -84,7 +85,7 @@ async function sumOf(repo: string, r: Range) {
 
 // Where main was when the release was asked for. Cards from before that was written down list their commits: main was
 // the one that these stand on.
-async function releaseRange(repo: string, d: Pick<Decision, 'action' | 'context'>): Promise<Range | null> {
+export async function releaseRange(repo: string, d: Pick<Decision, 'action' | 'context'>): Promise<Range | null> {
   const { sha, base } = (d.action ?? {}) as { sha?: unknown; base?: unknown };
   if (!ok(sha) || !(await commitOf(repo, sha))) return null;
   if (ok(base)) return (await commitOf(repo, base)) ? { base, sha } : null;
@@ -115,8 +116,10 @@ const aboutWorker = (w: any): Change['worker'] => ({ id: w.id, title: w.title, s
 const WORKERS = `SELECT id, lead_id, title, short, runtime, branch, worktree, status, spec->>'base_branch' AS "from" FROM workers`;
 
 // What a change is about: whose it is and, of a release, what its card says first; `open`: the card still waits.
-type About = Pick<Change, 'agent' | 'worker' | 'title'> & { open: number | null };
+// `undo`: of a release, whether it can be taken back or has been.
+type About = Pick<Change, 'agent' | 'worker' | 'title'> & { open: number | null; undo?: 'can' | 'done' };
 const nobody: About = { agent: null, worker: null, title: '', open: null };
+const HAPPENED = (type: string) => `id IN (SELECT (payload->>'decision')::bigint FROM events WHERE project_id = $2 AND type = '${type}')`;
 const firstOf = (context: string): string => context.split('\n\n')[0].slice(0, 400);
 
 async function rangeOf(db: Db, projectId: string, key: string): Promise<(Range & { about: About }) | null> {
@@ -133,9 +136,9 @@ async function rangeOf(db: Db, projectId: string, key: string): Promise<(Range &
     const range = w && (await workerRange(repo, w));
     return range ? { ...range, about: { ...nobody, agent: w.lead_id, worker: aboutWorker(w) } } : null;
   }
-  const d = (await db.query(`SELECT id, raised_by, status, action, context FROM decisions WHERE id = $1 AND project_id = $2 AND kind = 'deploy'`, [id, projectId])).rows[0];
+  const d = (await db.query(`SELECT id, raised_by, status, action, context, ${HAPPENED('deploy')} AS live, ${HAPPENED('deploy.undone')} AS undone FROM decisions WHERE id = $1 AND project_id = $2 AND kind = 'deploy'`, [id, projectId])).rows[0];
   const range = d && (await releaseRange(repo, d));
-  return range ? { ...range, about: { ...nobody, agent: d.raised_by, title: firstOf(d.context), open: d.status === 'open' ? d.id : null } } : null;
+  return range ? { ...range, about: { ...nobody, agent: d.raised_by, title: firstOf(d.context), open: d.status === 'open' ? d.id : null, ...(d.live && { undo: d.undone ? 'done' : 'can' }) } } : null;
 }
 
 // ---- the lists ----
@@ -181,7 +184,8 @@ export async function live(db: Db, projectId: string, before?: number): Promise<
   const { repo } = paths(projectId);
   if (!existsSync(repo)) return { list: [], more: false };
   const { rows } = await db.query(
-    `SELECT id, raised_by, action, context, answered_at AS at FROM decisions
+    `SELECT id, raised_by, action, context, answered_at AS at,
+       id IN (SELECT (payload->>'decision')::bigint FROM events WHERE project_id = $1 AND type = 'deploy.undone') AS undone FROM decisions
      WHERE project_id = $1 AND kind = 'deploy' AND status = 'answered'
        AND id IN (SELECT (payload->>'decision')::bigint FROM events WHERE project_id = $1 AND type = 'deploy')
        AND ($2::bigint IS NULL OR (answered_at, id) < (SELECT answered_at, id FROM decisions WHERE id = $2))
@@ -191,7 +195,7 @@ export async function live(db: Db, projectId: string, before?: number): Promise<
   const list = await Promise.all(rows.slice(0, PAGE).map(async (d): Promise<Change> => {
     const range = await releaseRange(repo, d);
     const { files, plus, minus } = range ? await sumOf(repo, range) : { files: 0, plus: 0, minus: 0 };
-    return { key: `d${d.id}`, at: d.at, agent: d.raised_by, worker: null, decision: d.id, title: firstOf(d.context), files, plus, minus, uncommitted: 0 };
+    return { key: `d${d.id}`, at: d.at, agent: d.raised_by, worker: null, decision: d.id, title: firstOf(d.context), files, plus, minus, uncommitted: 0, undone: d.undone };
   }));
   return { list, more: rows.length > PAGE };
 }

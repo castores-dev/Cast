@@ -303,7 +303,7 @@ test('stopping the scheduler queues interrupted agents for the next start', asyn
   await stopping;
   const a = (await store.getAgent(db, director.id))!;
   assert.equal(a.status, 'idle');
-  assert.ok(a.wake_reasons.some((r) => r.includes('重启')));
+  assert.ok(a.wake_reasons.some((r) => r === store.RESTARTED));
 });
 
 test('hitting the subscription limit holds every agent that has only this one until a probe finds quota again', async () => {

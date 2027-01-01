@@ -10,6 +10,7 @@ import { specOf } from './runtimes/catalog.ts';
 import { mainOrder, mainSettings } from './main-agent.ts';
 import { ensureMemory } from './memory.ts';
 import { openBranch } from './org-code.ts';
+import { wordsFor } from './language.ts';
 import { DIRECTOR, orgProblems, superiorsOf } from './org-tree.ts';
 import { canStart, type PauseLimits, type QuotaRow } from './quota.ts';
 import { brokenWhy, canLead, isSignedIn, isSubscriptionId, listSubscriptions, looksLikeId, nameOf, vendorOf } from './subscriptions.ts';
@@ -268,6 +269,9 @@ export function roles(org: Org): Record<string, { intro: string; duties: string[
   return { director: of(org.director), archivist: of(org.archivist), ...Object.fromEntries(org.leads.map((l) => [l.name, of(l, l.owns)])) };
 }
 
+// What Cast itself writes in a project: into its tasks and between its agents. People read that, too.
+export const wordsIn = (projectId: string) => wordsFor(currentOrg(projectId).language);
+
 // The project's own titles and role texts in the dashboard's other languages: { en: { 研究主任: 'Research Lead' } }.
 export function roleWords(org: Org): { en: Record<string, string> } {
   const en: [string, string | undefined][] = [];
@@ -404,7 +408,10 @@ export async function initProject(db: Db, org: Org): Promise<void> {
       await requestWake(
         db,
         archivist.id,
-        '共同记忆刚拆成几个文件（见你的角色说明）。请整理一次：① 把 AGENTS.md 里只有做某类事才用得上的细节移进 topics/；② 把 CEO.md 里逐条照搬的原文合并成仍然有效的规则，一次性的、已被取代的列进「不再适用」并写明原因；③ publish_memory，规则会先交总监核对。',
+        wordsFor(org.language)(
+          'The shared memory has just been split into several files (see your role). Tidy it up once: ① move the details of AGENTS.md that only matter for a certain kind of work into topics/; ② merge the word for word copies in CEO.md into the rules that still hold, and list what was for once or has been replaced under 「不再适用」 with the reason; ③ publish_memory; the rules go to the director first.',
+          '共同记忆刚拆成几个文件（见你的角色说明）。请整理一次：① 把 AGENTS.md 里只有做某类事才用得上的细节移进 topics/；② 把 CEO.md 里逐条照搬的原文合并成仍然有效的规则，一次性的、已被取代的列进「不再适用」并写明原因；③ publish_memory，规则会先交总监核对。',
+        ),
       );
   }
   await disableAgentsExcept(db, org.id, ['director', 'archivist', ...org.leads.map((l) => l.name)]);

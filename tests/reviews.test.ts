@@ -216,6 +216,15 @@ test('whoever may run any command can neither push nor approve, and releases go 
     const bad = await release('auto.js', 'one\n');
     await reviewed(bad);
     assert.equal((await cardOf(bad)).status, 'open', 'with something to fix it waits for the CEO');
+    // what it would make public is for the CEO to say
+    fake.script('reviewer', async () => ({ resultText: json({}) }));
+    const personal = await release('contact.js', "call('139 1357 2468')\n");
+    await reviewed(personal);
+    const held = await cardOf(personal);
+    assert.deepEqual([held.status, held.card.questions[0].recommendation], ['open', 'go']);
+    assert.match(held.context, /上线后会公开.*电话号码 139…68（contact\.js:1）/);
+    sh(tree(), 'rm', '-q', 'contact.js');
+    fake.script('reviewer', async () => ({ resultText: json({}) }));
     const good = await release('auto.js', 'two\n');
     const gone = await waitFor(async () => { const d = await cardOf(good); return d.status === 'answered' && d; }, 'the release');
     assert.equal(gone.answer?.answers?.deploy?.option, 'go');

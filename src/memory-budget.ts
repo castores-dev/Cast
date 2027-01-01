@@ -1,5 +1,6 @@
 import type { Db } from './db/pool.ts';
 import { DOMAIN_SECTION, RULES_SECTION, loadMemory, sections, under, viewFor, type Gate, type Memory, type Reader } from './memory.ts';
+import { wordsFor } from './language.ts';
 import type { Org } from './project.ts';
 import { archivistBusySince, archivistRanSince, lastEvent, logEvent, openTaskCount, topicReads } from './store.ts';
 
@@ -81,15 +82,15 @@ export async function openReview(db: Db, projectId: string): Promise<Review | nu
 }
 
 // Is it time to go through the whole memory (T2)? Returns why.
-export async function wholeReviewDue(db: Db, projectId: string, o: Occupancy): Promise<string | null> {
+export async function wholeReviewDue(db: Db, projectId: string, o: Occupancy, words = wordsFor('zh')): Promise<string | null> {
   const last = await lastEvent(db, projectId, 'memory.consolidation');
   const start = last ?? (await lastEvent(db, projectId, 'project.created'));
   if (!start) await logEvent(db, projectId, null, 'project.created'); // starts the weekly clock
-  else if (since(start) > WHOLE_EVERY_DAYS * DAY) return '距上次全局整理满一周';
+  else if (since(start) > WHOLE_EVERY_DAYS * DAY) return words('a week has passed since the last one', '距上次全局整理满一周');
   if (o.share < WHOLE_AT || since(last) < DAY) return null;
   const after = await lastEvent(db, projectId, 'memory.published', { whole: true });
   if (after && o.share < Number(after.payload.share) + GREW) return null;
-  return `占用到了 ${percent(o.share)}`;
+  return words(`it takes ${percent(o.share)} of its budget`, `占用到了 ${percent(o.share)}`);
 }
 
 export async function publishGate(db: Db, org: Org, review: Review | null): Promise<Gate | undefined> {
@@ -101,8 +102,9 @@ export const REVIEW_NAMES = { T2: '全局整理（T2）', T4: '全局压缩（T4
 
 export const percent = (share: number) => `${Math.round(share * 100)}%`;
 
-export function occupancyLine(o: Occupancy): string {
-  return `核心记忆占用 ${percent(o.share)}：约 ${o.tokens} token，预算 ${o.budget}（未完成任务 ${o.openTasks} 个${o.adjust ? `，档案员调整 ${o.adjust > 0 ? '+' : ''}${o.adjust}%` : ''}）`;
+export function occupancyLine(o: Occupancy, words = wordsFor('zh')): string {
+  const adjust = `${o.adjust > 0 ? '+' : ''}${o.adjust}%`;
+  return words(`The core takes ${percent(o.share)}: about ${o.tokens} tokens of ${o.budget} (open tasks: ${o.openTasks}${o.adjust ? `, adjusted by the archivist: ${adjust}` : ''})`, `核心记忆占用 ${percent(o.share)}：约 ${o.tokens} token，预算 ${o.budget}（未完成任务 ${o.openTasks} 个${o.adjust ? `，档案员调整 ${adjust}` : ''}）`);
 }
 
 // What the archivist needs to know about the size before it starts, with the level that applies.

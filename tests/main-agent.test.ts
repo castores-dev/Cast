@@ -321,7 +321,7 @@ test('stopping a task ends its sub agents at once, by the main agent or by the C
   fake.script('director', async (t) => void (said = (await t.call('stop_task', { task_id: task, reason: '方向变了' })).text));
   await tell('这件事不做了');
   await idle();
-  assert.match(said, new RegExp(`已停止：#${task}；子 agent #${worker} 已结束`));
+  assert.match(said, new RegExp(`已停止：任务 #${task}；子 agent #${worker} 已结束`));
   assert.deepEqual([(await store.getTask(db, task))!.status, (await getWorker(db, worker))!.status], ['cancelled', 'killed']);
 
   [task, worker] = await start();
@@ -337,6 +337,20 @@ test('stopping a task ends its sub agents at once, by the main agent or by the C
   assert.equal((await getWorker(db, worker))!.status, 'killed');
   await assert.rejects(api(`/workers/${worker}/stop`, {}), /已经结束了/);
   await idle();
+
+  // a changed task: a sub agent is mentioned only if one is at work on it
+  const change = async (id: number) => {
+    let text = '';
+    fake.script('director', async (t) => void (text = (await t.call('change_task', { task_id: id, what: '改成蓝色', brief: 'blue' })).text));
+    await tell('改成蓝色');
+    await idle();
+    return text;
+  };
+  [task, worker] = await start();
+  assert.match(await change(task), new RegExp(`子 agent #${worker} 还在按原来的要求做`));
+  await api(`/workers/${worker}/stop`, {});
+  await idle();
+  assert.equal(await change(task), `任务 #${task} 已经改了。`);
 });
 
 test('ideas for another time start when the CEO says so', async () => {

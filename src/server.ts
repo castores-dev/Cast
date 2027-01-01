@@ -13,7 +13,7 @@ import { answerSchema, checkAnswer, formatIssues, type Answer } from './decision
 import { applyOrg, orgDraft, orgTemplates, OrgChanged, planOrg, type Plan } from './org-edit.ts';
 import { DIRECTOR, MAX_LEVELS } from './org-tree.ts';
 import { mainNow, mainOrder } from './main-agent.ts';
-import { agentSettings, agentsOn, currentOrg, initProject, listOrgIds, loadOrg, mayStart, pauseLimits, roles, roleWords, runtimeUse, saveAgentSettings, savePermissions, saveSubscription, type Org } from './project.ts';
+import { agentSettings, agentsOn, currentOrg, initProject, listOrgIds, loadOrg, mayStart, pauseLimits, roles, roleWords, runtimeUse, saveAgentSettings, savePermissions, saveSubscription, wordsIn, type Org } from './project.ts';
 import { notifierFromEnv, push } from './notify.ts';
 import { onlyOwnPages } from './origin.ts';
 import { occupancy } from './memory-budget.ts';
@@ -33,6 +33,7 @@ import { ceoSays, dropLater, keepForLater, laterIdeas, startLater } from './talk
 import { decisionIndex, feed, overview, pastTasks, reports } from './history.ts';
 import { addFolder, create, draftForPage, draftOf, dropDraft, foldersIn, headsFor, languages, lookAt, orgLike, placeOf, shortPath, type Kind } from './new-project.ts';
 import { Trouble } from './language.ts';
+import { undoRelease } from './undo.ts';
 import { KITS } from './scan.ts';
 import { MAX_ANSWER, readyMade, suggest, type Pace } from './suggest.ts';
 import { KINDS } from './kinds.ts';
@@ -286,6 +287,16 @@ export function createApp(
     if (!found) return void res.status(404).end();
     res.set({ 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=3600' }).type(found.mime).send(found.data);
   });
+  api.post('/projects/:id/changes/:key/undo', async (req, res) => {
+    const card = Number(/^d(\d{1,15})$/.exec(req.params.key)?.[1]);
+    if (!card || !listOrgIds().includes(req.params.id)) return void res.status(404).json({ error: '已经没有这处改动了，请刷新' });
+    if (!fromPage(req, currentOrg(req.params.id))) return void res.status(403).json({ error: ONLY_THERE });
+    try {
+      res.json(await undoRelease(db, req.params.id, card));
+    } catch (e: any) {
+      res.status(400).json({ error: String(e?.stderr?.trim() || e?.message || e), ...(e instanceof Trouble && { en: e.en }) });
+    }
+  });
   api.get('/projects/:id/tests', async (req, res) => {
     res.json(await testRuns(db, req.params.id, String(req.query.before ?? '')));
   });
@@ -326,7 +337,7 @@ export function createApp(
       res.status(400).json({ error: text ? '这个项目还没有档案员' : '指示不能为空' });
       return;
     }
-    await sendMessage(db, { projectId: req.params.id, from: null, to: archivist.id, kind: 'note', body: `CEO 的指示：${text}`, priority: 'urgent' });
+    await sendMessage(db, { projectId: req.params.id, from: null, to: archivist.id, kind: 'note', body: `${wordsIn(req.params.id)('From the CEO: ', 'CEO 的指示：')}${text}`, priority: 'urgent' });
     res.json({ ok: true });
   });
 
@@ -380,7 +391,7 @@ export function createApp(
   api.post('/tasks/:id/stop', async (req, res) => {
     const t = await getTask(db, Number(req.params.id) || 0);
     if (!t || !isOpen(t)) return void res.status(404).json({ error: '这个任务已经结束了' });
-    res.json(await stopTask(db, scheduler, t, null, 'CEO 停止了它'));
+    res.json(await stopTask(db, scheduler, t, null, wordsIn(t.project_id)('Stopped by the CEO', 'CEO 停止了它')));
   });
   // A sub agent the main agent sent out; it hears of it, so that it does not wait for the result.
   api.post('/workers/:id/stop', async (req, res) => {
@@ -388,7 +399,7 @@ export function createApp(
     if (!w || !['queued', 'running'].includes(w.status) || w.purpose === 'review') return void res.status(404).json({ error: '它已经结束了' });
     await (scheduler?.endWorker(w.id) ?? updateWorker(db, w.id, { status: 'killed', finished_at: new Date() }));
     emitChange({ projectId: w.project_id, type: 'worker' });
-    if (w.lead_id) await sendMessage(db, { projectId: w.project_id, from: null, to: w.lead_id, kind: 'system', priority: 'normal', taskId: w.task_id, body: `CEO 停止了 Worker #${w.id}「${w.title}」。不要重新派同样的，除非 CEO 要求。` });
+    if (w.lead_id) await sendMessage(db, { projectId: w.project_id, from: null, to: w.lead_id, kind: 'system', priority: 'normal', taskId: w.task_id, body: wordsIn(w.project_id)(`The CEO stopped Worker #${w.id} “${w.title}”. Do not send out the same again unless the CEO asks for it.`, `CEO 停止了 Worker #${w.id}「${w.title}」。不要重新派同样的，除非 CEO 要求。`) });
     res.json({ ok: true });
   });
 

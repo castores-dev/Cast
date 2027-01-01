@@ -69,6 +69,7 @@ const IDLE_MS = 20 * 60_000; // without a word from a page that shows it (web/de
 const STOP_MS = 10_000;
 const CHECK_MS = 5 * 60_000; // the first time everything may have to be installed
 const SIZES = [['computer', 1280, 800], ['phone', 390, 844]] as const;
+const SCREENS = 5; // of a long page, at each size
 const LOCAL = /\b(https?):\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]|(?:[\w-]+\.)+localhost)(?![\w-]|\.\w)(?::(\d{1,5}))?(\/[\w\-.~%!$&*+,;=:@/?#]*)?/gi;
 
 export function addressesIn(line: string): (Target & { path: string })[] {
@@ -428,7 +429,8 @@ export class Previews {
     const path = /^\/(?![/\\])[^\s\\]*$/.test(moment.path) ? moment.path : '/';
     if (this.#shooting) throw new Trouble('The last picture is still being taken', '上一张还没有截完，请稍等');
     try {
-      return await this.#shot(() => proxy.during({ ...moment, path, x: number(moment.x, 0, 1e6), y: number(moment.y, 0, 1e6) }, (url) => this.#shoot(url, number(width, 200, 3000), number(height, 200, 3000))));
+      const { pictures } = await this.#shot(() => proxy.during({ ...moment, path, x: number(moment.x, 0, 1e6), y: number(moment.y, 0, 1e6) }, (url) => this.#shoot(url, number(width, 200, 3000), number(height, 200, 3000), 1)));
+      return pictures[0];
     } catch (e) {
       console.error('[preview] no picture:', e);
       throw new Trouble('No picture could be taken', '没有截成，请重试');
@@ -529,18 +531,22 @@ export class Previews {
   // The page as a computer and as a phone shows it. Each thing that is wrong counts once.
   async #look(proxy: Proxy, path: string, to: string, heard: Heard[]): Promise<string[]> {
     const files: string[] = [];
+    rmSync(to, { recursive: true, force: true, maxRetries: 3 }); // a shorter page leaves none of the longer one
     mkdirSync(to, { recursive: true });
     for (const [name, width, height] of this.#shoot === shoot && !canShoot() ? [] : SIZES) {
       const hear = (h: Heard) => {
         if (h.kind === 'wide') h = { ...h, text: `${name} ${h.text}` };
         if (heard.length < 20 && !heard.some((x) => x.kind === h.kind && x.text === h.text)) heard.push(h);
       };
-      const shot = () => this.#shot(() => proxy.during({ path, x: 0, y: 0, local: {}, session: {}, cookie: '', hear }, (url) => this.#shoot(url, width, height)));
-      const png = await shot().catch(shot).catch((e) => void console.error('[preview] no picture:', e));
-      if (!png) continue;
-      const file = join(to, `${name}.png`);
-      writeFileSync(file, png);
-      files.push(file);
+      const shot = () => this.#shot(() => proxy.during({ path, x: 0, y: 0, local: {}, session: {}, cookie: '', hear }, (url) => this.#shoot(url, width, height, SCREENS)));
+      const got = await shot().catch(shot).catch((e) => void console.error('[preview] no picture:', e));
+      if (!got) continue;
+      if (got.all > SCREENS) heard.push({ kind: 'long', text: `${name} ${got.all}` });
+      for (const [i, png] of got.pictures.entries()) {
+        const file = join(to, `${name}${i ? `-${i + 1}` : ''}.png`);
+        writeFileSync(file, png);
+        files.push(file);
+      }
     }
     if (files.length) return files;
     // without a browser: whether the page answers at all

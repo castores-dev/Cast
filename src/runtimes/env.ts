@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { DOTENV_KEYS } from '../config.ts';
 import { onWindows, start, stop } from './start.ts';
@@ -22,6 +23,8 @@ export function agentEnv(extra: Record<string, string> = {}, env: NodeJS.Process
         ([k]) => !SESSION_VARS.test(k) && !DOTENV_KEYS.has(k) && !(inherited && k === 'ANTHROPIC_BASE_URL'),
       ),
     ),
+    // In its short form (ADMINI~1) Claude Code refuses every file in it, whatever the rules say.
+    ...(onWindows && { TEMP: realpathSync.native(tmpdir()), TMP: realpathSync.native(tmpdir()) }),
     ...extra,
     // Agents keep no memory of their own: shared knowledge goes through the coordinator.
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',

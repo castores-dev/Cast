@@ -1,4 +1,6 @@
 import type { Db } from './db/pool.ts';
+import { wordsFor } from './language.ts';
+import { currentOrg } from './project.ts';
 import { getDirector, sendMessage, updateTask, type Agent, type Task } from './store.ts';
 
 // Stopping and changing work that has already been handed out: by whoever handed it out, or by the CEO in the page
@@ -24,18 +26,25 @@ export async function stopTask(db: Db, hands: Hands | null, task: Task, by: Agen
   await Promise.all(workers.map((w) => at.endWorker(w.id)));
 
   const director = await getDirector(db, task.project_id);
+  const words = wordsFor(currentOrg(task.project_id).language);
   for (const owner of new Set(parts.map((t) => t.owner_agent_id))) {
     if (owner === null || owner === by?.id || owner === director.id) continue;
     const theirs = parts.filter((t) => t.owner_agent_id === owner);
     if (!(await busyWith(db, owner))) await at.interrupt(owner);
-    const list = theirs.map((t) => `#${t.id}「${t.title}」`).join('、');
+    const list = theirs.map((t) => words(`task #${t.id} “${t.title}”`, `#${t.id}「${t.title}」`)).join(words(', ', '、'));
     await sendMessage(db, {
       projectId: task.project_id, from: by?.id ?? null, to: owner, kind: 'system', priority: 'urgent', taskId: theirs[0].id,
-      body: `不做了：${list}。${why}\n到此为止，不要再往下做。分支上还没提交的改动：还有用的先提交，没用的还原；做到哪了记进 handoff。`,
+      body: words(
+        `Called off: ${list}. ${why}\nStop here and do not go on with it. Changes on your branch that are not committed: commit what is still of use, undo the rest, and note in a handoff how far you got.`,
+        `不做了：${list}。${why}\n到此为止，不要再往下做。分支上还没提交的改动：还有用的先提交，没用的还原；做到哪了记进 handoff。`,
+      ),
     });
   }
   if (!by && parts.length) {
-    const what = `CEO 停止了任务 #${task.id}「${task.title}」${workers.length ? `，它的 ${workers.length} 个子 agent 已经结束` : ''}。${why}`;
+    const what = words(
+      `The CEO stopped task #${task.id} “${task.title}”${workers.length ? `; its sub agents (${workers.length}) have ended` : ''}. ${why}`,
+      `CEO 停止了任务 #${task.id}「${task.title}」${workers.length ? `，它的 ${workers.length} 个子 agent 已经结束` : ''}。${why}`,
+    );
     await sendMessage(db, { projectId: task.project_id, from: null, to: director.id, kind: 'system', priority: 'normal', taskId: task.id, body: what });
   }
   return { tasks: parts.map((t) => t.id), workers: workers.map((w) => w.id) };
@@ -55,13 +64,19 @@ export async function changeTask(db: Db, hands: Hands | null, task: Task, by: Ag
     [task.id, change.title ?? null, change.brief ?? null, change.acceptance ?? null, change.short ?? null],
   );
   const t: Task = rows[0];
+  const words = wordsFor(currentOrg(t.project_id).language);
   // what had been handed in no longer is
-  await updateTask(db, t.id, { ...(['review', 'queuing'].includes(t.status) && { status: 'doing' }), note: `任务改了：${what}`.slice(0, 1000) }, by.id);
+  await updateTask(db, t.id, { ...(['review', 'queuing'].includes(t.status) && { status: 'doing' }), note: words(`Changed: ${what}`, `任务改了：${what}`).slice(0, 1000) }, by.id);
   if (t.owner_agent_id !== null && t.owner_agent_id !== by.id) {
     if (t.status === 'doing') await (hands ?? NOBODY).interrupt(t.owner_agent_id);
     await sendMessage(db, {
       projectId: t.project_id, from: by.id, to: t.owner_agent_id, kind: 'assign', taskId: t.id,
-      body: [`任务 #${t.id}「${t.title}」改了：${what}`, change.brief && `## 新的说明\n${t.brief}`, change.acceptance && `## 新的验收标准\n${t.acceptance}`, '以这里为准。已经做的里面还用得上的留着，在它的基础上接着做。'].filter(Boolean).join('\n\n'),
+      body: [
+        words(`Task #${t.id} “${t.title}” has changed: ${what}`, `任务 #${t.id}「${t.title}」改了：${what}`),
+        change.brief && `## ${words('The new brief', '新的说明')}\n${t.brief}`,
+        change.acceptance && `## ${words('The new acceptance criteria', '新的验收标准')}\n${t.acceptance}`,
+        words('This is what counts now. Keep what is done already and still fits, and go on from there.', '以这里为准。已经做的里面还用得上的留着，在它的基础上接着做。'),
+      ].filter(Boolean).join('\n\n'),
     });
   }
   return t;

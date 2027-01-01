@@ -50,8 +50,9 @@ import {
 } from './workers.ts';
 import { borrowed, ownWork, syncBranch, takeOver, trunkOf } from './org-code.ts';
 import { cardReached, contactsOf, DIRECTOR, isNear, managerOf, reportsOf, titleOf } from './org-tree.ts';
+import { privateIn, privateLines } from './private-data.ts';
 import { brokenWhy, canDo, isSignedIn, listSubscriptions, nameOf, vendorOf } from './subscriptions.ts';
-import { accountFor, currentOrg, loadOrg, mayStart, paths, runtimeUse, type Org } from './project.ts';
+import { accountFor, currentOrg, loadOrg, mayStart, paths, runtimeUse, wordsIn, type Org } from './project.ts';
 import { SHORT_HINT, shortName } from './short-names.ts';
 import { answer, inWords, keepForLater, laterIdeas, say, takeTalk } from './talk.ts';
 import { judgementDue, lastJudgement, MAX_JUDGEMENT, mayRead, pastJudgements, renderTaskFile, taskFile, writeJudgement } from './task-file.ts';
@@ -202,7 +203,7 @@ export function buildMcpServer(db: Db, agent: Agent, ask?: Ask, hands: Hands | n
       if (ACK_ONLY.test(body.trim())) return fail('不用发纯确认的消息：对方不需要知道你收到了');
       if (await isRepeat(db, agent.id, target.id, body)) return fail('30 分钟内已经给对方发过一模一样的内容');
       const id = await sendMessage(db, { projectId: project, from: agent.id, to: target.id, kind, body, taskId: task_id });
-      return ok(`已发送（#${id}）`);
+      return ok(`已发送（消息 #${id}）`);
     },
   );
 
@@ -270,20 +271,22 @@ export function buildMcpServer(db: Db, agent: Agent, ask?: Ask, hands: Hands | n
       // work that a lead handed on has to come back before the whole is called finished
       const closing = status !== undefined && ['review', 'queuing', 'done', 'cancelled'].includes(status);
       const waiting = closing && owner !== DIRECTOR ? await openSubtasks(db, t) : [];
-      const list = waiting.map((w) => `#${w.id}（${w.owner_name}）`).join('、');
-      if (waiting.length && status !== 'cancelled') return fail(`#${t.id} 下面还有没做完的任务：${list}。先等它们完成，或者取消不需要的`);
+      const list = waiting.map((w) => `任务 #${w.id}（${w.owner_name}）`).join('、');
+      if (waiting.length && status !== 'cancelled') return fail(`任务 #${t.id} 下面还有没做完的任务：${list}。先等它们完成，或者取消不需要的`);
       // the questions that came with the task are part of handing it in
       const handingIn = mine && (status === 'review' || (status === 'done' && !['review', 'queuing'].includes(t.status)));
       if (handingIn && t.questions.length !== (answers?.length ?? 0))
         return fail(
           t.questions.length
-            ? `交回 #${t.id} 要在 answers 里按顺序逐条回答这 ${t.questions.length} 个问题：\n${renderQuestions(t.questions)}`
-            : `#${t.id} 没有要回答的问题，不用填 answers`,
+            ? `交回任务 #${t.id} 要在 answers 里按顺序逐条回答这 ${t.questions.length} 个问题：\n${renderQuestions(t.questions)}`
+            : `任务 #${t.id} 没有要回答的问题，不用填 answers`,
         );
       const u = await updateTask(db, task_id, { status, progressPct: progress_pct, note }, agent.id);
       const reader = handingIn && t.questions.length && reviewer ? await getAgentByName(db, project, reviewer) : undefined;
       if (reader) {
-        const body = [`#${u.id}「${u.title}」${status === 'review' ? '做完了，请审阅' : '做完了'}。`, note, ...t.questions.map((q, i) => `- 问：${q}\n  答：${answers![i]}`)];
+        const say = wordsFor(org.language);
+        const done = status === 'review' ? say('is done, please review it', '做完了，请审阅') : say('is done', '做完了');
+        const body = [say(`Task #${u.id} “${u.title}” ${done}.`, `任务 #${u.id}「${u.title}」${done}。`), note, ...t.questions.map((q, i) => `- ${say('Q: ', '问：')}${q}\n  ${say('A: ', '答：')}${answers![i]}`)];
         await sendMessage(db, { projectId: project, from: agent.id, to: reader.id, kind: 'report', taskId: u.id, body: body.filter(Boolean).join('\n') });
       }
       const left = status === 'done' && !mine && !isDirector ? await ownWork(project, owner!).then((w) => w.commits.length, () => 0) : 0;
@@ -485,7 +488,7 @@ function openedAs(c: Opened): string {
     ...list('横向超出屏幕', of('wide').map((w) => `${w.startsWith('phone') ? '手机' : '电脑'}宽度下超出 ${w.split(' ')[1]} 像素`)),
     ...(c.why && c.why !== 'page' ? [`启动命令：${c.command}${c.dir ? `（在 ${c.dir}/ 里）` : ''}\n输出的最后几行：\n${c.lines.slice(-25).join('\n') || '（没有输出）'}`] : []),
     ...(c.why && c.fenced ? [`检查时只能读写项目里的文件。${c.unsure ? 'CEO 在预览里启动过这条命令，也许只是检查时的限制造成的。是这样的话可以请他看，但要说明这一版没有检查过。' : ''}`] : []),
-    ...(c.pictures.length ? [`截图（打开看一眼：文字、图片、两种语言和数字对不对）：\n${c.pictures.map((f) => `- ${f}`).join('\n')}`] : []),
+    ...(c.pictures.length ? [`截图（从上到下每屏一张，逐张打开看：文字、数字、图片、每种语言对不对${of('long').length ? `；页面更长，${of('long').map((l) => `${l.startsWith('phone') ? '手机' : '电脑'}宽度共 ${l.split(' ')[1]} 屏`).join('，')}，没有截完` : ''}）：\n${c.pictures.map((f) => `- ${f}`).join('\n')}`] : []),
   ].join('\n\n');
 }
 
@@ -525,7 +528,7 @@ function registerManagerTools(db: Db, agent: Agent, org: Org, tool: ToolFn, hand
       if (owner === undefined || (isDirector && owner === agent.name)) {
         const t = await createTask(db, { projectId: project, ownerAgentId: agent.id, createdBy: agent.id, title, short: shortName(short), brief: told, acceptance, parentTaskId: parent_task_id });
         await updateTask(db, t.id, { status: 'doing' }, agent.id);
-        return ok(`已立项 #${t.id}，由你自己完成：用 spawn_worker 派子 agent（task_id: ${t.id}）。`);
+        return ok(`已立项：任务 #${t.id}，由你自己完成：用 spawn_worker 派子 agent（task_id: ${t.id}）。`);
       }
       const to = await getAgentByName(db, project, owner);
       if (!to || to.role !== 'lead') return fail(`没有名为 ${owner} 的下级。你能派活给：${team.join('、')}`);
@@ -562,10 +565,10 @@ function registerManagerTools(db: Db, agent: Agent, org: Org, tool: ToolFn, hand
         kind: 'assign',
         taskId: t.id,
         body:
-          `新任务 #${t.id}：${title}\n\n## 说明\n${brief}\n\n## 验收标准\n${acceptance}` +
-          (questions.length ? `\n\n## 交回时要回答\n${renderQuestions(questions)}\n（交审时在 update_task 的 answers 里按顺序逐条回答）` : ''),
+          wordsIn(project)(`New task #${t.id}: ${title}\n\n## Brief\n${brief}\n\n## Acceptance criteria\n${acceptance}`, `新任务 #${t.id}：${title}\n\n## 说明\n${brief}\n\n## 验收标准\n${acceptance}`) +
+          (questions.length ? wordsIn(project)(`\n\n## To answer when you hand it in\n${renderQuestions(questions)}\n(one by one, in this order, in the answers of update_task)`, `\n\n## 交回时要回答\n${renderQuestions(questions)}\n（交审时在 update_task 的 answers 里按顺序逐条回答）`) : ''),
       });
-      return ok(`已立项 #${t.id} 并派给 ${owner}。`);
+      return ok(`已立项：任务 #${t.id}，已派给 ${owner}。`);
     },
   );
 
@@ -576,7 +579,7 @@ function registerManagerTools(db: Db, agent: Agent, org: Org, tool: ToolFn, hand
     if (!isOpen(t)) return `任务 #${id} 已经是 ${t.status} 了`;
     const owner = t.owner_agent_id === null ? null : (await getAgent(db, t.owner_agent_id))!.name;
     const boss = owner === null || owner === DIRECTOR ? DIRECTOR : managerOf(org, owner);
-    return boss === agent.name ? t : `#${id} 由 ${boss} 派出，要停或要改请找对方`;
+    return boss === agent.name ? t : `任务 #${id} 由 ${boss} 派出，要停或要改请找对方`;
   };
 
   tool(
@@ -587,7 +590,7 @@ function registerManagerTools(db: Db, agent: Agent, org: Org, tool: ToolFn, hand
       const t = await toChange(task_id);
       if (typeof t === 'string') return fail(t);
       const { tasks, workers } = await stopTask(db, hands, t, agent, reason);
-      return ok(`已停止：${tasks.map((id) => `#${id}`).join('、')}${workers.length ? `；子 agent ${workers.map((id) => `#${id}`).join('、')} 已结束，用不上的分支用 discard_worker 丢掉` : ''}。`);
+      return ok(`已停止：${tasks.map((id) => `任务 #${id}`).join('、')}${workers.length ? `；子 agent ${workers.map((id) => `#${id}`).join('、')} 已结束，用不上的分支用 discard_worker 丢掉` : ''}。`);
     },
   );
 
@@ -607,7 +610,9 @@ function registerManagerTools(db: Db, agent: Agent, org: Org, tool: ToolFn, hand
       if (typeof t === 'string') return fail(t);
       if (!Object.values(change).some(Boolean)) return fail('title、brief、acceptance 至少写一个；只是补充一句话就用 send_message');
       const now = await changeTask(db, hands, t, agent, { ...change, short: shortName(short) }, what);
-      return ok(`任务 #${now.id} 已经改了${now.owner_agent_id === agent.id ? '。正在做它的子 agent 还不知道：需要时用 discard_worker 停掉，重新派' : '，对方马上会看到'}。`);
+      const { rows } = await db.query(`SELECT id FROM workers WHERE task_id = $1 AND lead_id = $2 AND status IN ('queued', 'running') ORDER BY id`, [now.id, agent.id]);
+      const mine = rows.length ? `。子 agent ${rows.map((w) => `#${w.id}`).join('、')} 还在按原来的要求做：影响它的话，用 discard_worker 停掉，重新派` : '';
+      return ok(`任务 #${now.id} 已经改了${now.owner_agent_id === agent.id ? mine : '，对方马上会看到'}。`);
     },
   );
 
@@ -669,7 +674,7 @@ function registerManagerTools(db: Db, agent: Agent, org: Org, tool: ToolFn, hand
       }
       const deadline = default_after_hours ? new Date(Date.now() + default_after_hours * 3600_000) : null;
       const to = await escalate(db, d, agent, note, deadline);
-      return ok(`已上报${to ? `给 ${to.name}` : ' CEO'}（#${decision_id}）。`);
+      return ok(`已上报${to ? `给 ${to.name}` : ' CEO'}：决策卡 #${decision_id}。`);
     },
   );
 }
@@ -684,7 +689,7 @@ function registerTaskFileTools(db: Db, agent: Agent, org: Org, tool: ToolFn): vo
     const t = await getTask(db, id);
     if (!t || t.project_id !== agent.project_id) return `任务 ${id} 不存在`;
     if (mayRead(org, agent.name, await nameOfOwner(t))) return t;
-    return `#${id} 是别的组的任务，要看就问你的上级 ${managerOf(org, agent.name)}`;
+    return `任务 #${id} 是别的组的任务，要看就问你的上级 ${managerOf(org, agent.name)}`;
   };
 
   tool(
@@ -700,7 +705,7 @@ function registerTaskFileTools(db: Db, agent: Agent, org: Org, tool: ToolFn): vo
     async ({ task_id, ...given }) => {
       const t = await getTask(db, task_id);
       if (!t || t.project_id !== agent.project_id) return fail(`任务 ${task_id} 不存在`);
-      if (t.owner_agent_id !== agent.id && !(isDirector && t.owner_agent_id === null)) return fail(`#${task_id} 不是你在做的任务，判断由做它的人写`);
+      if (t.owner_agent_id !== agent.id && !(isDirector && t.owner_agent_id === null)) return fail(`任务 #${task_id} 不是你在做的任务，判断由做它的人写`);
       if (Object.values(given).every((v) => v === undefined)) return fail('三栏至少写一栏');
       const before = await lastJudgement(db, task_id);
       const j = { tried: (given.tried ?? before?.tried ?? '').trim(), decided: (given.decided ?? before?.decided ?? '').trim(), next: (given.next ?? before?.next ?? '').trim() };
@@ -709,7 +714,7 @@ function registerTaskFileTools(db: Db, agent: Agent, org: Org, tool: ToolFn): vo
       if (size > MAX_JUDGEMENT)
         return fail(`三栏合计 ${size} 字，超过 ${MAX_JUDGEMENT} 字（试过没成 ${j.tried.length}，为什么这么定 ${j.decided.length}，下一步 ${j.next.length}，没写的栏按上次的算）。只留接手的人用得上的`);
       await writeJudgement(db, agent, t, await currentRun(db, agent.id), j);
-      return ok(`#${task_id} 的档案已更新（判断共 ${size} 字）。`);
+      return ok(`任务 #${task_id} 的档案已更新（判断共 ${size} 字）。`);
     },
   );
 
@@ -856,7 +861,7 @@ function registerDirectorTools(db: Db, agent: Agent, tool: ToolFn, previews: Pre
       }
       const left = await answer(db, project, await currentRun(db, agent.id), answers, { text, taskId: task_id, files: sent });
       if (at) await logEvent(db, project, agent.id, 'preview.offered', { state: at.state });
-      return ok(left.length ? `CEO 看到了。他还有话你没有回应，处理完再结束这一轮：\n\n${inWords(left)}` : 'CEO 看到了。');
+      return ok(left.length ? `已发给 CEO。他还有话你没有回应，处理完再结束这一轮：\n\n${inWords(left)}` : '已发给 CEO。');
     },
   );
 
@@ -904,7 +909,7 @@ function registerDirectorTools(db: Db, agent: Agent, tool: ToolFn, previews: Pre
       if (!approve) {
         const archivist = await getAgentByName(db, project, 'archivist');
         if (archivist)
-          await sendMessage(db, { projectId: project, from: agent.id, to: archivist.id, kind: 'report', body: `CEO 规则的整理稿 ${draft} 退回，请在 CEO.md 里改好后再发布：\n${note}` });
+          await sendMessage(db, { projectId: project, from: agent.id, to: archivist.id, kind: 'report', body: wordsIn(project)(`The draft ${draft} of the CEO's rules was sent back. Correct it in CEO.md and publish again:\n${note}`, `CEO 规则的整理稿 ${draft} 退回，请在 CEO.md 里改好后再发布：\n${note}`) });
       }
       return ok(approve ? `已生效（共同记忆 ${r.rev}）。` : '已退回给档案员。');
     },
@@ -975,6 +980,15 @@ function registerDirectorTools(db: Db, agent: Agent, tool: ToolFn, previews: Pre
   );
 }
 
+// Where a push has gone: what happens to it there is not the same everywhere.
+async function whereTo(worktree: string): Promise<string> {
+  const url = (await git(worktree, 'remote', 'get-url', 'origin').catch(() => '')).trim();
+  if (!url || /^(file:|[./~\\]|[A-Za-z]:[\\/])/.test(url)) return '这台电脑上的仓库。没有 CI，测试要自己跑。';
+  const host = /(?:@|:\/\/(?:[^/@]*@)?)([^/:]+)/.exec(url)?.[1] ?? '远程仓库';
+  const ci = ['.github/workflows', '.gitlab-ci.yml', '.gitea/workflows'].some((f) => existsSync(join(worktree, f)));
+  return ` ${host}。${ci ? 'CI 会跑测试，等它通过。' : '项目里没有 CI 配置，测试要自己跑。'}`;
+}
+
 // ---- for whoever has a branch: how it gets out of there --------------------------------
 
 function registerBranchTools(db: Db, agent: Agent, org: Org, tool: ToolFn, previews: Previews | null): void {
@@ -996,13 +1010,13 @@ function registerBranchTools(db: Db, agent: Agent, org: Org, tool: ToolFn, previ
 
   tool(
     'push_branch',
-    `把你的分支 ${branch} 推送到 GitHub（会触发 CI 跑测试，不会部署）。推送前先提交。`,
+    `把你的分支 ${branch} 推送到项目的远程仓库，不会上线。推送前先提交。`,
     {},
     async () => {
       const s = await summarizeBranch(p.repo, worktree, branch);
       if (s.dirty.length) return fail(`还有未提交的改动：\n${s.dirty.join('\n')}`);
       const out = await pushBranch(worktree, branch);
-      return ok(`已推送 ${branch}（${s.commits.length} 个提交领先 main）。\n${out}`);
+      return ok(`已推送 ${branch}（${s.commits.length} 个提交领先 main）到${await whereTo(worktree)}\n${out}`);
     },
   );
 
@@ -1049,11 +1063,15 @@ function registerBranchTools(db: Db, agent: Agent, org: Org, tool: ToolFn, previ
       if (!s.fastForward && isDirector) return fail('main 有你分支里没有的提交。先结束本轮：下一轮开始前，协调器会把你的分支接到 main 后面，然后重新跑一遍测试再申请');
       if (!s.fastForward) return fail('main 有你分支里没有的提交：先 git fetch && git rebase origin/main，测试通过后 push_branch 再申请');
       const remote = await git(p.repo, 'rev-parse', `origin/${branch}`).catch(() => '');
-      if (remote !== s.sha) return fail('GitHub 上的分支和本地不一致：先 push_branch，等 CI 通过再申请');
+      if (remote !== s.sha) return fail('远程仓库里的分支和本地不一致：先 push_branch，有 CI 的等它通过，再申请');
       const hits = matching(s.files, org.protected_paths);
       const words = wordsFor(org.language);
+      const base = await git(p.repo, 'rev-parse', 'origin/main');
+      const found = await privateIn(p.repo, base, s.sha);
+      const risky = found.items.some((x) => x.kind === 'key' || x.kind === 'id');
       const context = [
         summary,
+        ...privateLines(found, words),
         `${words('**Tests:** ', '**测试**：')}${test_result}`,
         ...(await lookedAt(s.sha, words)),
         `${words('**Going back:** ', '**回滚**：')}${rollback}`,
@@ -1079,13 +1097,13 @@ function registerBranchTools(db: Db, agent: Agent, org: Org, tool: ToolFn, previ
                 { id: 'go', label: words('Approve', '批准部署'), pros: [words('The next step can start', '按计划推进下一步')], cons: [words('Live at once if the project deploys from main', '上线即生效')], cost: '—', reversible: true },
                 { id: 'hold', label: words('Not yet', '暂不部署'), pros: [words('Time to look at the branch', '可以先看看分支')], cons: [words('The steps after it wait', '后续步骤等待')], cost: '—', reversible: true },
               ],
-              recommendation: 'go',
-              confidence: hits.length ? 'medium' : 'high',
+              recommendation: risky ? 'hold' : 'go',
+              confidence: hits.length || found.items.length ? 'medium' : 'high',
             },
           ],
           protected_hits: hits,
         },
-        action: { type: 'deploy', branch, sha: s.sha, base: await git(p.repo, 'rev-parse', 'origin/main') },
+        action: { type: 'deploy', branch, sha: s.sha, base, ...(found.items.length && { asks: true }) },
       });
       const reviewed = await reviewRelease(db, agent, d.id, s.sha, branch, adr_path);
       if (reviewed.text) await appendDecisionContext(db, d.id, reviewed.text);
@@ -1099,11 +1117,12 @@ function registerBranchTools(db: Db, agent: Agent, org: Org, tool: ToolFn, previ
         to: director.id,
         kind: 'note',
         taskId: task_id,
-        body: `${agent.name} 申请部署（部署卡 #${d.id}，${auto ? '按设置自动上线' : '已直接交给 CEO'}）。有不同意见可以给 CEO 留言。`,
+        body: words(`${agent.name} asks for a release (card #${d.id}, ${auto ? 'automatic by the settings' : 'handed to the CEO directly'}). If you see it differently, tell the CEO.`, `${agent.name} 申请部署（部署卡 #${d.id}，${auto ? '按设置自动上线' : '已直接交给 CEO'}）。有不同意见可以给 CEO 留言。`),
       });
       if (gone) return gone.error ? fail(`推送失败：${gone.error}`) : ok(`已上线：main → ${s.sha.slice(0, 8)}（项目设置为自动上线）。确认上线后再开始下一步。`);
-      if (auto) return ok(reviewed.clear === false ? `部署卡 #${d.id} 还有必须修的问题，已交给 CEO 决定。` : `已生成部署卡 #${d.id}，正在交叉审查：没有必须修的问题就自动上线，结果会通知你。这之前不要再往 ${branch} 提交与本次部署无关的改动。`);
-      return ok(`已生成部署卡 #${d.id}，直接交给 CEO 审批。审批前不要再往 ${branch} 提交与本次部署无关的改动。`);
+      const told = found.items.length ? `\n这次上线会公开：${found.items.slice(0, 8).map((x) => `${x.path}:${x.line}（${x.shown}）`).join('、')}。CEO 没有明确同意公开的，去掉后重新申请${auto ? '；这张卡由 CEO 决定，不会自动上线' : ''}。` : '';
+      if (auto && !told) return ok(reviewed.clear === false ? `部署卡 #${d.id} 还有必须修的问题，已交给 CEO 决定。` : `已生成部署卡 #${d.id}，正在交叉审查：没有必须修的问题就自动上线，结果会通知你。这之前不要再往 ${branch} 提交与本次部署无关的改动。`);
+      return ok(`已生成部署卡 #${d.id}，直接交给 CEO 审批。审批前不要再往 ${branch} 提交与本次部署无关的改动。${told}`);
     },
   );
 }
@@ -1193,7 +1212,10 @@ function registerArchivistTools(db: Db, agent: Agent, tool: ToolFn, ask?: Ask): 
           to: director.id,
           kind: 'system',
           priority: 'info',
-          body: `决策卡 #${review.decision} 批准的全局压缩（T4）已生效：核心记忆现在占预算的 ${percent(size.share)}，${passed}。细节搬进了主题文件，原文在存档里。请在下次汇报里告诉 CEO。`,
+          body: wordsIn(project)(
+            `The full compression (T4) that decision card #${review.decision} approved is in force: the core now takes ${percent(size.share)} of its budget${quiz && 'asked' in quiz ? `, and the questions put to it (${quiz.asked}) can all be answered` : ''}. Details went into topic files, the originals are in the archive. Tell the CEO in your next report.`,
+            `决策卡 #${review.decision} 批准的全局压缩（T4）已生效：核心记忆现在占预算的 ${percent(size.share)}，${passed}。细节搬进了主题文件，原文在存档里。请在下次汇报里告诉 CEO。`,
+          ),
         });
       }
       if (r.rules === 'sent') {
@@ -1203,7 +1225,7 @@ function registerArchivistTools(db: Db, agent: Agent, tool: ToolFn, ask?: Ask): 
           from: agent.id,
           to: director.id,
           kind: 'report',
-          body: '我改了 CEO.md 里的规则，等你核对后才生效：用 read_ceo_rules_draft 看每条改动和它引用的原文，再用 review_ceo_rules 给结论。',
+          body: wordsIn(project)('I changed the rules in CEO.md. They count once you have checked them: read_ceo_rules_draft shows each change and the words it rests on, review_ceo_rules takes your verdict.', '我改了 CEO.md 里的规则，等你核对后才生效：用 read_ceo_rules_draft 看每条改动和它引用的原文，再用 review_ceo_rules 给结论。'),
         });
       }
       const rules = {
