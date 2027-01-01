@@ -223,6 +223,7 @@ $('#feed').addEventListener('click', (e) => {
 
 // ---- what needs a decision: one card at a time, right above the field ----
 let asking = null; // the id of the card that is shown
+let shownAt = 0; // when it came up
 const answers = {}; // decision → { picked: { question: { option, other } }, text, back, files }: what has been put in so far
 let compare = stored.get('desk-compare') === '1';
 const draftFor = (id) => (answers[id] ??= { picked: {}, text: '', back: null, files: [] });
@@ -252,7 +253,6 @@ function askHtml(d) {
   const back = a.back !== null
     ? `<div class="words">${area('back', a.back, t('需要补充什么？'))}</div><div class="acts"><button type="button" class="btn main" data-act="send-back">${t('退回补充')}</button><button type="button" class="btn quiet" data-act="no-back">${t('取消')}</button></div>`
     : `<div class="acts"><button type="button" class="btn main" data-act="send" data-key="send">${t('确认')}</button>
-        ${questions.length > 1 ? `<button type="button" class="btn" data-act="all">${t('全部按推荐')}</button>` : ''}
         ${deploy ? `<button type="button" class="btn" data-act="changes" data-key="changes">${t('查看改动')}</button><button type="button" class="btn" data-act="preview" data-key="preview">${t('预览')}</button>` : `<label class="btn quiet">${t('附件')}<input type="file" multiple accept="image/*,.pdf,.md,.markdown,.txt" data-files aria-label="${t('添加附件')}"></label>`}
         <span></span>${questions.length ? `<button type="button" class="btn quiet" data-act="compare" data-key="compare" aria-expanded="${compare}">${t('对比')}</button>` : ''}
         ${d.kind === 'choice' ? `<button type="button" class="btn quiet" data-act="back">${t('要求补充')}</button>` : ''}</div>`;
@@ -272,6 +272,7 @@ function renderAsk({ typed = false } = {}) {
   const [key, from, to] = [active?.dataset.key, active?.selectionStart, active?.selectionEnd];
   const other = Number(box.dataset.id) !== asking;
   box.dataset.id = asking ?? '';
+  if (other) shownAt = Date.now();
   if (!setHtml(box, d ? askHtml(d) : '')) return;
   box.querySelectorAll('img').forEach((i) => i.complete || (i.onload = toEnd));
   const again = key && $(`[data-key="${CSS.escape(key)}"]`, box);
@@ -314,18 +315,25 @@ async function answer(body) {
   renderAsk({ typed: true });
   await refresh();
 }
+const isOpen = (q, picked) => !picked[q.id]?.option && !picked[q.id]?.other?.trim();
+// what is sent: where nothing was chosen or written, the recommended option
+function answersTo(questions, picked) {
+  return Object.fromEntries(questions.map((q) => [q.id, { option: isOpen(q, picked) ? q.recommendation : picked[q.id].option, other: picked[q.id]?.other?.trim() || undefined }]));
+}
 function confirmCard() {
   const d = card();
-  if (!d) return;
+  if (!d || Date.now() - shownAt < 600) return; // the second click of a double click is not for the card that has just come up
   const a = draftFor(d.id);
   if (d.kind === 'open') return a.text.trim() || a.files.length ? answer({ text: a.text }) : toast(t('请先填写回答'));
-  const body = {};
-  for (const q of d.card.questions) {
-    const { option, other } = a.picked[q.id] ?? {};
-    if (!option && !other?.trim()) return toast(d.card.questions.length > 1 ? t('还没有选择：{question}', { question: q.question }) : t('请先选择一项'));
-    body[q.id] = { option, other: other?.trim() || undefined };
-  }
-  return answer({ answers: body });
+  return answer({ answers: answersTo(d.card.questions, a.picked) });
+}
+// Enter may be meant for something else: it marks the recommended option first, and confirms when pressed again
+function enterCard() {
+  const { picked } = draftFor(asking);
+  const open = (card().card.questions ?? []).filter((q) => isOpen(q, picked));
+  if (!open.length) return confirmCard();
+  for (const q of open) (picked[q.id] ??= {}).option = q.recommendation;
+  renderAsk({ typed: true });
 }
 $('#ask').addEventListener('click', (e) => {
   const b = e.target.closest('button');
@@ -338,9 +346,6 @@ $('#ask').addEventListener('click', (e) => {
     case 'changes': return void Settings.show('changes', `d${asking}`);
     case 'preview': return void Preview.open(`a${card().raised_by}`);
     case 'send-back': return void (a.back.trim() ? answer({ rework: a.back.trim() }) : toast(t('请写明需要补充什么')));
-    case 'all':
-      for (const q of card().card.questions) (a.picked[q.id] ??= {}).option = q.recommendation;
-      break;
     case 'compare':
       compare = !compare;
       stored.set('desk-compare', compare ? '1' : '');
@@ -369,7 +374,9 @@ $('#ask').addEventListener('focusout', () => setTimeout(() => $('#ask').contains
 $('#ask').addEventListener('keydown', (e) => {
   if (e.target.matches('textarea') && e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
-    $('#ask [data-act="send"], #ask [data-act="send-back"]')?.click();
+    if (e.repeat) return;
+    if (draftFor(asking).back === null) enterCard();
+    else $('#ask [data-act="send-back"]').click();
   }
 });
 const optionButton = (q, id) => $(`#ask [data-key="o-${CSS.escape(q)}-${CSS.escape(id)}"]`);
@@ -393,7 +400,7 @@ document.addEventListener('keydown', (e) => {
     const next = q.options[at < 0 ? (step > 0 ? 0 : q.options.length - 1) : (at + step + q.options.length) % q.options.length];
     if (next.id !== picked[q.id]?.option) choose(q.id, next.id);
     optionButton(q.id, next.id)?.focus({ preventScroll: true });
-  } else if (e.key === 'Enter' && (e.target === document.body || e.target === log || (e.target.matches('.opt') && e.target.getAttribute('aria-checked') === 'true'))) confirmCard();
+  } else if (e.key === 'Enter' && (e.target === document.body || e.target === log || (e.target.matches('.opt') && e.target.getAttribute('aria-checked') === 'true'))) e.repeat || enterCard();
   else return;
   e.preventDefault();
 });

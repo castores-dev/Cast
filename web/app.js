@@ -792,7 +792,7 @@ function renderCard(d) {
     ${deploy ? '' : `<div class="chips" data-key="${d.id}"></div>`}
     <div class="card-actions">
       <button type="button" class="btn primary" data-act="submit">${t('提交')}</button>
-      ${deploy ? '' : `<button type="button" class="btn" data-act="all-rec">${t('全部按推荐')}</button>${ATTACH_BTN}<button type="button" class="btn" data-act="rework">${t('打回补充')}</button>`}
+      ${deploy ? '' : `${ATTACH_BTN}<button type="button" class="btn" data-act="rework">${t('打回补充')}</button>`}
     </div>
     <div class="rework" hidden><textarea rows="2" placeholder="${t('还需要补充什么？')}"></textarea>
       <div class="card-actions"><button type="button" class="btn" data-act="send-rework">${t('打回')}</button></div></div>`);
@@ -856,11 +856,6 @@ $('#decisions').addEventListener('click', async (e) => {
   const act = e.target.closest('[data-act]')?.dataset.act;
   if (!act) return;
 
-  if (act === 'all-rec') {
-    for (const q of d.card.questions) (p.answers[q.id] ??= {}).option = q.recommendation;
-    restorePicks(d);
-    return;
-  }
   if (act === 'rework') {
     card.querySelector('.rework').hidden = false;
     return;
@@ -877,8 +872,8 @@ $('#decisions').addEventListener('click', async (e) => {
     const answers = {};
     for (const q of d.card.questions) {
       const a = p.answers[q.id] ?? {};
-      if (!a.option && !a.other?.trim()) return toast(d.card.questions.length > 1 ? t('{id} 还没选', { id: q.id }) : t('还没选'));
-      answers[q.id] = { option: a.option, other: a.other?.trim() || undefined };
+      const other = a.other?.trim() || undefined;
+      answers[q.id] = { option: a.option ?? (other ? undefined : q.recommendation), other }; // nothing chosen or written: the recommended option
     }
     body = { answers };
   }

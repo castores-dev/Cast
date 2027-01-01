@@ -29,7 +29,7 @@ Object.assign(EN, {
   '搜索决策': 'Search decisions', '没有匹配的决策': 'No matching decisions', '暂无决策': 'No decisions yet', '显示更早的决策': 'Show earlier decisions',
   '另有 {n} 项待确认': '{n} more to confirm', '{time} 前未确认，按默认选项执行': 'The default applies if not confirmed by {time}', '把握：高': 'Confidence: high', '把握：中': 'Confidence: medium', '把握：低': 'Confidence: low',
   '不可撤销': 'Cannot be undone', '回答': 'Answer', '其他回答或补充说明': 'Another answer, or a comment', '确认': 'Confirm', '选择': 'Choose', '对比': 'Compare', '要求补充': 'Ask for more', '需要补充什么？': 'What is missing?', '退回补充': 'Send back',
-  '请先填写回答': 'Write an answer first', '请先选择一项': 'Choose an option first', '还没有选择：{question}': 'Not chosen yet: {question}', '请写明需要补充什么': 'Say what is missing', '已确认': 'Confirmed', '已批准发布 {commit}': 'Release of {commit} approved',
+  '请先填写回答': 'Write an answer first', '请写明需要补充什么': 'Say what is missing', '已确认': 'Confirmed', '已批准发布 {commit}': 'Release of {commit} approved',
   '已退回补充': 'Sent back', '超时，按默认执行': 'not answered in time, default applied', '已选择': 'chosen', '要求补充：': 'Asked for: ',
   '查看改动': 'View changes', 
   // settings: what has changed, and the tests

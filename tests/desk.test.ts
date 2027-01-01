@@ -221,3 +221,13 @@ test('code stands in a box with its language and a button, tables can be taken a
   assert.deepEqual(JSON.parse(JSON.stringify(fromCsv(asCsv(rows)))), rows);
   assert.deepEqual(JSON.parse(JSON.stringify(fromCsv('a,b\n1,2\n'))), [['a', 'b'], ['1', '2']]);
 });
+
+test('a card that is confirmed without a choice takes the recommended option', () => {
+  const talk = readFileSync(join(import.meta.dirname, '../web/desk/talk.js'), 'utf8');
+  const part = talk.slice(talk.indexOf('const isOpen ='), talk.indexOf('function confirmCard('));
+  const answersTo = runInNewContext(`${part}\nanswersTo`) as (questions: object[], picked: object) => object;
+  const questions = ['Q1', 'Q2', 'Q3', 'Q4'].map((id) => ({ id, recommendation: 'B', options: [{ id: 'A' }, { id: 'B' }] }));
+  const sent = answersTo(questions, { Q1: { option: 'A' }, Q2: { option: undefined, other: ' ' }, Q3: { other: ' neither ' } });
+  // what was written counts as the answer: the recommended option is not put beside it
+  assert.deepEqual(JSON.parse(JSON.stringify(sent)), { Q1: { option: 'A' }, Q2: { option: 'B' }, Q3: { other: 'neither' }, Q4: { option: 'B' } });
+});

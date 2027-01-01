@@ -84,8 +84,8 @@ const EN = {
   '最近已决定': 'Recently decided', '没有需要你决定的事。': 'Nothing needs your decision.', '暂无': 'Nothing yet', '部署': 'Deploy', '开放问题': 'Open question',
   '{time} 后按默认': 'default applies after {time}', '为什么给不出选项：': 'Why there are no options: ', '你的回答…': 'Your answer…', '提交': 'Submit',
   '把握：': 'Confidence: ', '高': 'high', '中': 'medium', '低': 'low', '推荐': 'Recommended', '不可逆': 'Irreversible',
-  '其他 / 补充说明（可选）': 'Other / anything to add (optional)', '全部按推荐': 'As recommended', '打回补充': 'Ask for more', '还需要补充什么？': 'What is missing?', '打回': 'Send back',
-  '写一句需要补充什么': 'Say what is missing', '先写回答或附上文件': 'Write an answer or attach a file first', '还没选': 'Nothing picked yet', '{id} 还没选': '{id}: nothing picked yet',
+  '其他 / 补充说明（可选）': 'Other / anything to add (optional)', '打回补充': 'Ask for more', '还需要补充什么？': 'What is missing?', '打回': 'Send back',
+  '写一句需要补充什么': 'Say what is missing', '先写回答或附上文件': 'Write an answer or attach a file first',
   '上传中…': 'Uploading…', '已提交': 'Submitted', '已记录，但：{error}': 'Recorded, but: {error}', '已批准部署 {commit}': 'Deploy of {commit} approved',
   '已答复': 'Answered', '超时按默认': 'Default applied', '已打回': 'Sent back', '已撤回': 'Withdrawn',
   // tasks
