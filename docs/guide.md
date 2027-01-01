@@ -121,7 +121,7 @@ Cast is not affiliated with, endorsed by or supported by any of these vendors.
 
 ## Limitations
 
-Cast 0.1 is an early release, used daily on macOS with one production project.
+Cast 0.2 is an early release, used daily on macOS with one production project.
 
 - Releases push to `main`. Pull requests are planned.
 - On Linux, Codex does not write code or commit: team members that do need Claude Code there.

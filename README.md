@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/desk.jpg" width="880" alt="Cast: the team with its progress on the left, the conversation with a decision in the middle, progress and past decisions on the right" />
+  <img src="docs/images/desk.gif" width="880" alt="Cast: a decision is confirmed, the agents go on and their progress grows, a release is approved, and the preview shows what was built" />
 </p>
 
 ## Install
@@ -145,15 +145,15 @@ The same page on your phone, over your own Tailscale network. Send a request, ch
 
 | Agent | Main agent and team | One-off tasks | Release review |
 |---|:---:|:---:|:---:|
-| [Claude Code](https://code.claude.com) (required) | ✓ | ✓ | |
+| [Claude Code](https://code.claude.com) (required) | ✓ | ✓ | ✓ |
 | [Codex](https://developers.openai.com/codex) (optional) | ✓ | ✓ | ✓ |
-| More CLIs | planned | planned | planned |
+| [Any CLI over ACP](docs/guide.md#other-clis), macOS | experimental | experimental | experimental |
 
 ## Before You Start
 
 - Agents run under your user account with a command allowlist, without a sandbox. Use Cast with projects you trust. [Security →](docs/guide.md#security)
 - The dashboard has no login and listens on your computer only, unless you turn on remote access.
-- Cast 0.1 is an early release. [Limitations →](docs/guide.md#limitations)
+- Cast 0.2 is an early release. [Limitations →](docs/guide.md#limitations)
 - Not affiliated with, endorsed by or supported by Anthropic or OpenAI.
 
 ## More

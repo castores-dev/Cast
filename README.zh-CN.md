@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/zh/desk.jpg" width="880" alt="Cast：左侧是团队和进度，中间是对话和待确认的决策，右侧是进展和历史决策" />
+  <img src="docs/images/zh/desk.gif" width="880" alt="Cast：确认一项决策，Agent 继续工作、进度增长，批准一次上线，预览里看到做出的效果" />
 </p>
 
 ## 安装
@@ -145,15 +145,15 @@ npm start
 
 | Agent | 主 Agent 和团队成员 | 临时任务 | 上线审查 |
 |---|:---:|:---:|:---:|
-| [Claude Code](https://code.claude.com)（必需） | ✓ | ✓ | |
+| [Claude Code](https://code.claude.com)（必需） | ✓ | ✓ | ✓ |
 | [Codex](https://developers.openai.com/codex)（可选） | ✓ | ✓ | ✓ |
-| 更多 CLI | 计划中 | 计划中 | 计划中 |
+| [支持 ACP 的其他 CLI](docs/guide.zh-CN.md#其他-cli)，macOS | 实验性 | 实验性 | 实验性 |
 
 ## 使用前须知
 
 - Agent 以你的系统用户身份运行，受命令白名单限制，没有沙箱隔离。请仅用于可信项目。[安全 →](docs/guide.zh-CN.md#安全)
 - 看板没有登录验证，默认仅限本机访问，开启远程访问后除外。
-- Cast 0.1 是早期版本。[当前限制 →](docs/guide.zh-CN.md#当前限制)
+- Cast 0.2 是早期版本。[当前限制 →](docs/guide.zh-CN.md#当前限制)
 - 与 Anthropic、OpenAI 无隶属关系，也未获其认可或支持。
 
 ## 更多
