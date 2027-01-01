@@ -53,7 +53,7 @@ const needed: [string, boolean, string][] = [
   ...(process.platform === 'win32' ? [['Git Bash', gitBash(), say('install Git for Windows from https://git-scm.com', '到 https://git-scm.com 安装 Git for Windows')] satisfies [string, boolean, string]] : []),
   ['Docker', works('docker', 'info') || (await databaseAnswers()), say('install Docker Desktop from https://docker.com and open it', '到 https://docker.com 安装 Docker Desktop，并打开它')],
   ['Claude Code', works(claude, '--version'), 'npm install -g @anthropic-ai/claude-code'],
-  [say('Signed in to Claude Code', 'Claude Code 已登录'), works(claude, 'auth', 'status'), say('run `claude auth login`', '运行 `claude auth login`')],
+  [say('Signed in to Claude Code', 'Claude Code 已登录'), works(claude, 'auth', 'status'), say('run `claude auth login`, or connect the models of another vendor: docs/guide.md, "Models of other vendors"', '运行 `claude auth login`；没有 Claude 账号时，接入其他厂商的模型：docs/guide.zh-CN.md 的“其他厂商的模型”')],
 ];
 console.log();
 for (const [what, ok, fix] of needed) console.log(`${ok ? '✓' : '✗'} ${what}${ok ? '' : `: ${fix}`}`);

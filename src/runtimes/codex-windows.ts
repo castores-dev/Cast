@@ -30,7 +30,7 @@ export function setupIn(codexHome: string): Setup | null {
 // Sign-ins, in case the user's own Codex has let its sandbox into the home directory. Only what is there: for a path
 // that is not, Codex would make a folder.
 export const signIns = (codexHome: string): string[] =>
-  [join(codexHome, 'auth.json'), join(homedir(), '.claude.json'), join(homedir(), '.claude', '.credentials.json'), join(ROOT, '.env')].filter((f) => existsSync(f));
+  [join(codexHome, 'auth.json'), join(homedir(), '.claude.json'), ...['.credentials.json', 'settings.json'].map((f) => join(homedir(), '.claude', f)), join(ROOT, '.env')].filter((f) => existsSync(f));
 
 // The proxies of the user are for Codex itself. Its commands have no network, and a proxy that the setup does not know
 // of would make it ask for an administrator again. Codex takes each name once, whatever its case.

@@ -47,7 +47,7 @@ It checks your computer, installs, starts the dashboard and connects your projec
 
 <br />
 
-Requires macOS, Windows or Linux, [Node](https://nodejs.org) 24+, [Git](https://git-scm.com) (on Windows: Git for Windows), [Docker](https://docker.com), and [Claude Code](https://code.claude.com) signed in with a paid plan.
+Requires macOS, Windows or Linux, [Node](https://nodejs.org) 24+, [Git](https://git-scm.com) (on Windows: Git for Windows), [Docker](https://docker.com), and [Claude Code](https://code.claude.com), signed in with a paid plan or [running on another vendor's model](docs/guide.md#models-of-other-vendors) such as GLM, Kimi or DeepSeek.
 
 ```bash
 git clone https://github.com/castores-dev/castores.git

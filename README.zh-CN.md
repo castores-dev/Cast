@@ -47,7 +47,7 @@
 
 <br />
 
-需要 macOS、Windows 或 Linux、[Node](https://nodejs.org) 24+、[Git](https://git-scm.com)（Windows 上为 Git for Windows）、[Docker](https://docker.com)，以及已登录付费套餐的 [Claude Code](https://code.claude.com)。
+需要 macOS、Windows 或 Linux、[Node](https://nodejs.org) 24+、[Git](https://git-scm.com)（Windows 上为 Git for Windows）、[Docker](https://docker.com)，以及 [Claude Code](https://code.claude.com)。不需要 Claude 账号：Claude Code 可以登录付费套餐，也可以[接入智谱、Kimi、DeepSeek 等模型](docs/guide.zh-CN.md#其他厂商的模型)。
 
 ```bash
 git clone https://github.com/castores-dev/castores.git

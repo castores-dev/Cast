@@ -121,10 +121,12 @@ export function loginCommand(id: string, platform: NodeJS.Platform = process.pla
 
 // ---- what is known of each account: as its adapter last said (scheduler.ts asks), and as work has shown ----
 
-const said = new Map<string, Pick<Account, 'loggedIn' | 'plan' | 'can' | 'standing' | 'sees'>>();
+const said = new Map<string, Pick<Account, 'loggedIn' | 'plan' | 'at' | 'can' | 'standing' | 'sees'>>();
 export const noteAccount = (id: string, a: Account | null): void =>
-  void (a && said.set(id, { loggedIn: a.installed && a.loggedIn, plan: a.plan, can: a.can, standing: a.standing, sees: a.sees }));
+  void (a && said.set(id, { loggedIn: a.installed && a.loggedIn, plan: a.plan, at: a.at, can: a.can, standing: a.standing, sees: a.sees }));
 export const noteSignedOut = (id: string): void => void said.set(id, { plan: null, ...said.get(id), loggedIn: false });
+// Whether the work of both comes from the same models, so that one looking at the other's would see no more than itself.
+export const sameMaker = (a: string, b: string): boolean => vendorOf(a) === vendorOf(b) && said.get(a)?.at === said.get(b)?.at;
 // undefined: not asked yet
 export const isSignedIn = (id: string): boolean | undefined => said.get(id)?.loggedIn;
 // Whether it can carry an agent of the team. Most tools only say so when they are asked.

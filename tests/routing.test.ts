@@ -150,3 +150,12 @@ test('a model counts as known once the tool has offered it, by its short name or
   assert.equal(runSettings('codex', { model: 'gpt-new' }).model, 'gpt-new');
   subs.noteModels('codex', []);
 });
+
+test('two accounts of one tool whose models come from different vendors can review each other', () => {
+  signedIn('claude', {}, { at: 'a.example.cn' });
+  signedIn('claude-2', {}, { at: 'b.example.cn' });
+  assert.equal(subs.sameMaker('claude', 'claude-2'), false);
+  signedIn('claude-2', {}, { at: 'a.example.cn' });
+  assert.equal(subs.sameMaker('claude', 'claude-2'), true);
+  assert.equal(subs.sameMaker('claude', 'codex'), false);
+});

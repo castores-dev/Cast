@@ -6,7 +6,7 @@ import { currentOrg, accountFor, loadOrg, mayStart, paths } from './project.ts';
 import { getQuota } from './quota.ts';
 import { reviewSettings, route, whyNot, type Route } from './routing.ts';
 import { appendDecisionContext, closeDecision, getDecision, getDirector, sendMessage, type Agent, type Decision } from './store.ts';
-import { isSignedIn, nameOf, vendorOf } from './subscriptions.ts';
+import { isSignedIn, nameOf, sameMaker } from './subscriptions.ts';
 import { keepForLater } from './talk.ts';
 import { createWorker, MAX_CONTEXT_CHARS, renderWorkerPrompt, type Finding, type Worker, type WorkerResult, type WorkerSpec } from './workers.ts';
 
@@ -64,7 +64,7 @@ export async function reviewRelease(db: Db, agent: Agent, decisionId: number, sh
     : await route(db, org, 'review', { author: agent.runtime, onlyOthers: true });
   const { runtime } = way;
   if (!runtime || way.waits) {
-    const others = way.skipped.filter((s) => vendorOf(s.id) !== vendorOf(agent.runtime));
+    const others = way.skipped.filter((s) => !sameMaker(s.id, agent.runtime));
     if (!others.length) return words('\n\n**Review by another vendor:** none this time (there is no subscription with another vendor).', '\n\n**交叉审查**：这次没有做（没有另一家的订阅）。');
     return words(`\n\n**Review by another vendor:** none this time (${whyNot(others, 'en')}).`, `\n\n**交叉审查**：这次没有做（${whyNot(others)}）。`);
   }

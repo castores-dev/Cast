@@ -434,10 +434,10 @@ PAGES.subs = {
     const top = topSubs();
     const row = (s, i, all) => {
       const key = `sub-${s.id}`;
-      const plan = accounts?.[s.id]?.plan;
+      const { plan, at } = accounts?.[s.id] ?? {};
       const win = windowsOf(s);
       const rest = restingWhy(s);
-      const facts = [s.name === vendorOf(s).label ? '' : vendorOf(s).label, plan && plan[0].toUpperCase() + plan.slice(1), rest || (s.use === 'review' ? t('仅审查') : ''), win.map((w) => `${w.name} ${pct(w.used)}`.replaceAll(' ', '\u00a0')).join(' · ') || (rest ? '' : t('未提供用量'))].filter(Boolean).join(' · ');
+      const facts = [s.name === vendorOf(s).label ? '' : vendorOf(s).label, at ?? (plan && plan[0].toUpperCase() + plan.slice(1)), rest || (s.use === 'review' ? t('仅审查') : ''), win.map((w) => `${w.name} ${pct(w.used)}`.replaceAll(' ', '\u00a0')).join(' · ') || (rest ? '' : t('未提供用量'))].filter(Boolean).join(' · ');
       const uses = [['full', t('正常使用')], ...(s.agents.length ? [] : [['review', t('仅审查')]]), ['off', t('停用')]]; // what agents run on cannot be kept for reviews
       const limits = s.use === 'off' || (vendorOf(s).command && !win.length) ? [] : limitsOf(s);
       const inside = !opened.has(key) ? '' : `<div class="o-in">

@@ -55,7 +55,7 @@ npm run setup
 
 `npm run setup` writes `.env` with a random password and free ports, then checks the requirements. It is safe to repeat. Exit code 0: go on. Exit code 1: fix every line marked `✗`, then run it again.
 
-**User:** if `Signed in to Claude Code` is marked `✗`, ask them to run `claude auth login` in a terminal and finish the sign-in in the browser. A paid plan is needed.
+**User:** if `Signed in to Claude Code` is marked `✗`, ask which they have. A paid Claude plan: they run `claude auth login` in a terminal and finish the sign-in in the browser. A plan or key of another vendor, such as GLM, Kimi, DeepSeek or MiniMax: follow [Models of other vendors](docs/guide.md#models-of-other-vendors). You may write the address and the model names into `~/.claude/settings.json`, keeping what is there; the key they enter themselves.
 
 Codex is optional. It takes on work and reviews releases as a second vendor. If the user has a plan: `npm install -g @openai/codex`, then **user:** `codex login`.
 

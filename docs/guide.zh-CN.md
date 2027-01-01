@@ -107,6 +107,28 @@ npm install
 - 新项目默认在 5 小时和 7 天额度达到 80% 时停止，可在**设置 → 订阅**中调整。
 - 全天候运行前，请查阅套餐条款。请勿接入禁止自动化使用的套餐。
 
+### 其他厂商的模型
+
+不需要 Claude 账号。多家厂商的模型可以直接在 Claude Code 中使用，用它们的套餐或 API Key 即可，例如[智谱 GLM](https://docs.bigmodel.cn/cn/coding-plan/tool/claude)、[Kimi](https://www.kimi.com/code/docs/third-party-tools/claude-code.html)、[DeepSeek](https://api-docs.deepseek.com/zh-cn/quick_start/agent_integrations/claude_code)、[MiniMax](https://platform.minimax.cn/docs/coding-plan/claude-code)。按厂商页面的说明，把变量写入 `~/.claude/settings.json` 的 `env`，这样 Cast 在后台运行时也能读到：
+
+```json
+{
+  "env": {
+    "ANTHROPIC_BASE_URL": "厂商提供的地址",
+    "ANTHROPIC_AUTH_TOKEN": "你的 Key",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "最强的模型",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "常用的模型",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "最便宜的模型"
+  }
+}
+```
+
+- 接入第二家厂商时，在**设置 → 订阅**中再添加一个 Claude Code 账号，把同样格式的 `settings.json` 放进登录命令中写明的文件夹。每家厂商单独计算：一家写的代码，由另一家审查。
+- 不支持联网搜索，不显示用量和费用。厂商因额度用完而拒绝时，Cast 会等待，或改用下一个订阅。
+- Agent 运行的命令（例如测试）能读到这个 Key，与直接使用 Claude Code 时相同。
+- 部分套餐禁止自动化使用，例如[阿里云百炼 Coding Plan](https://help.aliyun.com/zh/model-studio/coding-plan)，请勿接入。
+- 已用模拟的厂商接口测试，尚未用真实的 Key 验证。
+
 ### 其他 CLI
 
 **试验功能，仅支持 macOS。** 支持 [Agent Client Protocol](https://agentclientprotocol.com) 的 CLI 都可以在**添加账号**中接入：从列表中选择，或填写它启动 ACP 的命令。它执行临时任务和审查；能恢复会话并使用 Agent 工具的，也可以担任主 Agent。它在 macOS 沙箱内运行：你的文件中只能读取工作区，只能写入自己的分支，命令不能联网。这些 CLI 都还没有用真实账号验证过，也不提供用量。

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { bus, emitChange, type Change } from './bus.ts';
 import { config } from './config.ts';
@@ -91,7 +92,8 @@ const GIT_WRITE = ['add', 'commit', 'rebase', 'cherry-pick', 'restore', 'stash',
 // The sign-ins of the further accounts, as the CLIs store them; two slashes begin a path from the root of the disk.
 // On Windows C:\Users is /c/Users there.
 export const ruleFor = (dir: string) => `/${dir.replaceAll('\\', '/').replace(/^([A-Za-z]):/, (_, drive) => `/${drive.toLowerCase()}`).replace(/^(?!\/)/, '/')}`;
-const signIns = () => ['.credentials.json', 'auth.json'].map((f) => `Read(${ruleFor(config.accountsDir)}/**/${f})`);
+// a key for the models of another vendor stands in the settings of Claude Code
+const signIns = () => [...['.credentials.json', 'auth.json', 'settings.json'].map((f) => `Read(${ruleFor(config.accountsDir)}/**/${f})`), ...['.credentials.json', 'settings.json'].map((f) => `Read(${ruleFor(join(homedir(), '.claude'))}/${f})`)];
 // the user's skills are for reading only
 const untouched = () => ['Edit', 'Write'].map((tool) => `${tool}(${ruleFor(skillsHome())}/**)`);
 

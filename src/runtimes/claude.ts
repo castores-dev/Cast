@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { RateLimitInfo } from '../quota.ts';
 import { specOf } from './catalog.ts';
+import { elsewhere, LIMITED_THERE, modelThere, SIGNED_OUT_THERE, TRIES, type Elsewhere } from './claude-elsewhere.ts';
 import { CLAUDE_LIMIT_TEXT, claudeLimitResetAt, parseClaudeRateLimit } from './claude-limits.ts';
 import { agentEnv, runCli } from './env.ts';
 import type { OwnSkill } from './own-skills.ts';
@@ -47,11 +48,19 @@ export class ClaudeCodeRuntime implements Runtime {
     this.signIn = signIn;
   }
 
+  // What a call is started with. Cast's own models are named as Claude Code names them: `model` is what to ask for here.
+  private setup(extra: Record<string, string> = {}): { env: NodeJS.ProcessEnv; there: Elsewhere | null; model: (name: string) => string } {
+    const env = agentEnv({ ...extra, ...this.signIn });
+    const there = elsewhere(env);
+    return { env: there ? { ...env, ...TRIES } : env, there, model: (name) => (there ? modelThere(name, there) : name) };
+  }
+
   run(req: RunRequest): Promise<RunOutcome> {
     if (req.skillsOff?.length) {
       const settings = { ...JSON.parse(readFileSync(req.settingsPath, 'utf8')), skillOverrides: Object.fromEntries(req.skillsOff.map((s) => [s, 'off'])) };
       writeFileSync(req.settingsPath, JSON.stringify(settings, null, 2));
     }
+    const { env, there, model } = this.setup(req.env);
     const args = [
       '-p',
       '--output-format', 'stream-json',
@@ -65,7 +74,7 @@ export class ClaudeCodeRuntime implements Runtime {
       '--max-turns', String(req.maxTurns),
       '--append-system-prompt-file', req.roleFile,
     ];
-    if (req.model) args.push('--model', req.model);
+    if (req.model) args.push('--model', model(req.model));
     if (req.effort) args.push('--effort', req.effort);
     for (const dir of req.addDirs ?? []) args.push('--add-dir', dir);
     if (req.autocompactTokens) args.push('--autocompact', String(req.autocompactTokens));
@@ -73,7 +82,7 @@ export class ClaudeCodeRuntime implements Runtime {
     if (req.kind === 'search') args.push('--tools', 'WebSearch,WebFetch'); // nothing else is there, whatever a page says
 
     const log = createWriteStream(req.logPath, { flags: 'a' });
-    const child = start(this.bin, args, { cwd: req.cwd, env: agentEnv({ ...req.env, ...this.signIn }), stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = start(this.bin, args, { cwd: req.cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
     child.stdin!.end(req.prompt);
 
     const kill = () => stop(child);
@@ -113,7 +122,7 @@ export class ClaudeCodeRuntime implements Runtime {
         out.hitTurnLimit = ev.subtype === 'error_max_turns';
         out.isError = !out.hitTurnLimit && (Boolean(ev.is_error) || ev.subtype !== 'success');
         if (out.isError) out.error = ev.is_error && ev.result ? String(ev.result) : (ev.subtype ?? 'error');
-        out.costUsd = ev.total_cost_usd;
+        if (!there) out.costUsd = ev.total_cost_usd; // it reckons with the prices of Claude
         const u = ev.usage ?? {};
         out.inputTokens =
           (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
@@ -146,7 +155,8 @@ export class ClaudeCodeRuntime implements Runtime {
         if (out.isError) {
           const text = `${out.error ?? ''}
 ${stderr}`;
-          out.limited = CLAUDE_LIMIT_TEXT.test(text) || rateLimit?.status === 'rejected';
+          out.signedOut = Boolean(there) && SIGNED_OUT_THERE.test(out.error ?? '');
+          out.limited = !out.signedOut && (CLAUDE_LIMIT_TEXT.test(text) || rateLimit?.status === 'rejected' || (there !== null && LIMITED_THERE.test(out.error ?? '')));
           const resetAt = claudeLimitResetAt(text) ?? (out.limited ? rateLimit?.resetsAt : undefined);
           if (resetAt) out.quotaResetAt = resetAt;
         }
@@ -164,7 +174,9 @@ ${stderr}`;
     } catch {
       // an older CLI answers in words: its exit code has to do
     }
-    return { installed, loggedIn: status?.loggedIn ?? ok, plan: status?.subscriptionType ?? null, can: { code: true, review: true, research: true, search: true, image: false } };
+    const { there } = this.setup();
+    // the search is done by Anthropic's servers; elsewhere it may come back empty without a word
+    return { installed, loggedIn: status?.loggedIn ?? ok, plan: status?.subscriptionType ?? null, ...(there && { at: there.host }), can: { code: true, review: true, research: true, search: !there, image: false } };
   }
 
   async skills(): Promise<OwnSkill[]> {
@@ -221,15 +233,16 @@ ${stderr}`;
   // A one-word call on the cheapest model with a minimal system prompt and no tools: when the
   // limit is hit it is refused at once and costs nothing; otherwise a few hundred tokens.
   probe(): Promise<ProbeResult> {
+    const { env, model } = this.setup();
     const args = [
       '-p', '--output-format', 'stream-json', '--verbose',
-      '--model', specOf('claude').probeModel, '--max-turns', '1',
+      '--model', model(specOf('claude').probeModel), '--max-turns', '1',
       '--mcp-config', noTools(), '--strict-mcp-config',
       '--system-prompt', 'Reply with the single word ok.',
       '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
     ];
     return new Promise((resolve) => {
-      const child = start(this.bin, args, { cwd: tmpdir(), env: agentEnv(this.signIn), stdio: ['pipe', 'pipe', 'pipe'] });
+      const child = start(this.bin, args, { cwd: tmpdir(), env, stdio: ['pipe', 'pipe', 'pipe'] });
       child.stdin!.end('ok');
       let info: RateLimitInfo | undefined;
       let result: any = null;
@@ -259,13 +272,14 @@ ${stderr}`;
   }
   // Nothing but the question: no tools, no user settings, nothing kept on disk.
   ask(req: AskRequest): Promise<AskOutcome> {
+    const { env, there, model } = this.setup();
     const args = [
-      '-p', '--output-format', 'json', '--model', req.model, '--system-prompt', req.system, '--json-schema', JSON.stringify(req.schema),
+      '-p', '--output-format', 'json', '--model', model(req.model), '--system-prompt', req.system, '--json-schema', JSON.stringify(req.schema),
       '--tools', '', '--strict-mcp-config', '--safe-mode', '--no-session-persistence',
       '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
     ];
     return new Promise((resolve) => {
-      const child = start(this.bin, args, { cwd: tmpdir(), env: agentEnv(this.signIn), stdio: ['pipe', 'pipe', 'pipe'] });
+      const child = start(this.bin, args, { cwd: tmpdir(), env, stdio: ['pipe', 'pipe', 'pipe'] });
       child.stdin!.end(req.prompt);
       let [stdout, stderr] = ['', ''];
       child.stdout!.setEncoding('utf8').on('data', (d) => (stdout += d));
@@ -284,7 +298,7 @@ ${stderr}`;
           // killed, or it never got as far as an answer
         }
         const data = r?.is_error ? null : (r?.structured_output ?? null);
-        resolve({ data, error: data ? undefined : String(r?.result || stderr.slice(-500) || 'no answer'), costUsd: r?.total_cost_usd ?? 0 });
+        resolve({ data, error: data ? undefined : String(r?.result || stderr.slice(-500) || 'no answer'), costUsd: (!there && r?.total_cost_usd) || 0 });
       });
     });
   }

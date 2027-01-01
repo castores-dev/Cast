@@ -197,6 +197,44 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   assert.deepEqual([out.installed, out.loggedIn, out.plan], [true, false, null]);
 });
 
+test('Claude Code with the models of another vendor', async () => {
+  const { ClaudeCodeRuntime } = await import('../src/runtimes/claude.ts');
+  const dir = mkdtempSync(join(tmpdir(), 'there-'));
+  const [bin, seen, role] = ['cli', 'seen', 'role.md'].map((f) => join(dir, f));
+  writeFileSync(role, 'role');
+  // says what it was asked for, and answers with what stands in the file `says`
+  writeFileSync(bin, `#!/usr/bin/env node
+const { readFileSync, writeFileSync } = require('node:fs');
+const args = process.argv.slice(2);
+if (args[0] === 'auth') { console.log('{"loggedIn":true}'); process.exit(0); }
+writeFileSync(${JSON.stringify(seen)}, args[args.indexOf('--model') + 1]);
+const error = readFileSync(${JSON.stringify(join(dir, 'says'))}, 'utf8');
+console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: Boolean(error), result: error || 'ok', total_cost_usd: 1 }));`, { mode: 0o755 });
+  const with_ = (env: Record<string, string>) => (writeFileSync(join(dir, 'settings.json'), JSON.stringify({ env })), new ClaudeCodeRuntime(bin, { CLAUDE_CONFIG_DIR: dir }));
+  const run = async (claude: InstanceType<typeof ClaudeCodeRuntime>, model: string, says = '') => {
+    writeFileSync(join(dir, 'says'), says);
+    const out = await claude.run({ name: 'web', cwd: dir, prompt: 'p', roleFile: role, sessionId: null, mcpConfigPath: role, settingsPath: role, permissionMode: 'dontAsk', model, effort: null, maxTurns: 1, logPath: join(dir, 'log'), signal: new AbortController().signal, env: {} });
+    return { ...out, asked: readFileSync(seen, 'utf8') };
+  };
+  const there = { ANTHROPIC_BASE_URL: 'https://open.example.cn/api/anthropic', ANTHROPIC_AUTH_TOKEN: 'k' };
+
+  const mapped = with_({ ...there, ANTHROPIC_DEFAULT_OPUS_MODEL: 'big-1', ANTHROPIC_MODEL: 'all-1' });
+  assert.equal((await run(mapped, 'claude-opus-5-6')).asked, 'opus', 'stands for the model that the user has put there');
+  assert.equal((await run(mapped, 'claude-sonnet-5-6')).asked, 'all-1', 'the one for everything else');
+  assert.equal((await run(mapped, 'their-own')).asked, 'their-own');
+  assert.equal((await run(with_(there), 'claude-opus-5-6')).asked, 'claude-opus-5-6', 'their servers have to know');
+  assert.equal((await run(mapped, 'opus')).costUsd, undefined, 'the prices of Claude are not theirs');
+  const account = await mapped.account();
+  assert.deepEqual([account.loggedIn, account.plan, account.at, account.can?.search, account.can?.code], [true, null, 'open.example.cn', false, true]);
+
+  for (const says of ['API Error: Request rejected (429) · 已达到 5 小时的使用上限。', 'API Error: 402 Insufficient Balance']) assert.equal((await run(mapped, 'opus', says)).limited, true, says);
+  const refused = await run(mapped, 'opus', 'Failed to authenticate. API Error: 401 invalid api key');
+  assert.deepEqual([refused.limited, refused.signedOut], [false, true]);
+
+  const claude = await run(with_({}), 'claude-opus-5-6', 'API Error: 402 x');
+  assert.deepEqual([claude.asked, claude.costUsd, claude.limited, (await with_({}).account()).can?.search], ['claude-opus-5-6', 1, false, true], 'at Anthropic nothing changes');
+});
+
 test('a further account: every call of the CLI is pointed at its own directory', async () => {
   const { ClaudeCodeRuntime } = await import('../src/runtimes/claude.ts');
   const dir = mkdtempSync(join(tmpdir(), 'cli-'));

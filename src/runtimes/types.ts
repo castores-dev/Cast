@@ -66,6 +66,7 @@ export type Account = {
   installed: boolean;
   loggedIn: boolean;
   plan: string | null; // as the vendor names it, e.g. 'max'
+  at?: string; // the address of the models, where they are not the vendor's own (claude-elsewhere.ts)
   info?: RateLimitInfo; // usage numbers, where the vendor gives them without calling a model
   can?: Can; // what it can do on its plan, as far as it says so
   standing?: boolean; // whether it can carry an agent of the team: it takes the coordinator's tools (toolsUrl)

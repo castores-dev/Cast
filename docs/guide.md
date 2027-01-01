@@ -107,6 +107,28 @@ Report vulnerabilities through [SECURITY.md](../SECURITY.md).
 - New projects stop at 80% of the 5-hour and 7-day limits. Change this under **Settings → Subscriptions**.
 - Check the terms of your plan before you run agents around the clock. Do not connect plans that prohibit automated use.
 
+### Models of other vendors
+
+No account at Anthropic is needed. Several vendors serve their models to Claude Code, with a plan or a key of theirs: [GLM](https://docs.bigmodel.cn/cn/coding-plan/tool/claude), [Kimi](https://www.kimi.com/code/docs/third-party-tools/claude-code.html), [DeepSeek](https://api-docs.deepseek.com/zh-cn/quick_start/agent_integrations/claude_code), [MiniMax](https://platform.minimax.cn/docs/coding-plan/claude-code) and others. Follow the vendor's page and put its variables under `env` in `~/.claude/settings.json`, where Cast finds them also when it runs in the background:
+
+```json
+{
+  "env": {
+    "ANTHROPIC_BASE_URL": "the vendor's address",
+    "ANTHROPIC_AUTH_TOKEN": "your key",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "the strongest model",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "the usual model",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "the cheapest model"
+  }
+}
+```
+
+- For a second vendor, add a Claude Code account under **Settings → Subscriptions** and put a `settings.json` like this into the folder that its sign-in command names. Each vendor then counts as one of its own: what one writes, another reviews.
+- There is no web search, and no usage or cost is shown. When the vendor refuses work because the plan is used up, Cast waits or goes on with the next subscription.
+- Commands that agents run, such as tests, can see the key, as in Claude Code itself.
+- Some plans prohibit automated use, such as the [Coding Plan of Alibaba Cloud](https://help.aliyun.com/zh/model-studio/coding-plan). Do not connect those.
+- Tested against a stand-in for such a vendor, not with a real key yet.
+
 ### Other CLIs
 
 **Experimental, macOS only.** Any CLI that speaks the [Agent Client Protocol](https://agentclientprotocol.com) can be added under **Add an account**: choose it from the list, or enter the command that starts it as an ACP agent. It takes one-off tasks and reviews, and can be the main agent if it can resume sessions and reach the agent tools. It runs inside a macOS sandbox: of your files it can read only the worktree and write only its own branch, and its commands have no network. None of these CLIs has been tried with a real account yet, and they report no usage.
