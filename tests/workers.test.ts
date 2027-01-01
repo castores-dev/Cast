@@ -229,7 +229,7 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: Boole
 
   for (const says of ['API Error: Request rejected (429) · 已达到 5 小时的使用上限。', 'API Error: 402 Insufficient Balance']) assert.equal((await run(mapped, 'opus', says)).limited, true, says);
   const refused = await run(mapped, 'opus', 'Failed to authenticate. API Error: 401 invalid api key');
-  assert.deepEqual([refused.limited, refused.signedOut], [false, true]);
+  assert.deepEqual([refused.limited, refused.signedOut, refused.unstarted], [false, true, false]);
 
   const claude = await run(with_({}), 'claude-opus-5-6', 'API Error: 402 x');
   assert.deepEqual([claude.asked, claude.costUsd, claude.limited, (await with_({}).account()).can?.search], ['claude-opus-5-6', 1, false, true], 'at Anthropic nothing changes');
@@ -246,12 +246,12 @@ test('a further account: every call of the CLI is pointed at its own directory',
   const req: any = { name: 'web', cwd: dir, prompt: 'p', roleFile: role, sessionId: null, mcpConfigPath: role, settingsPath: role, permissionMode: 'dontAsk', model: null, effort: null, maxTurns: 1, logPath: join(dir, 'log'), signal: new AbortController().signal, env: { CLAUDE_CONFIG_DIR: 'project', CODEX_HOME: 'project' } };
   const used = (at: 0 | 1) => { const l = readFileSync(seen, 'utf8').trim().split('\n').map((x) => x.split(' ')[at]); writeFileSync(seen, ''); return [...new Set(l)]; };
   const claude = new ClaudeCodeRuntime(bin, { CLAUDE_CONFIG_DIR: '/a' });
-  await claude.run(req);
+  assert.equal((await claude.run(req)).unstarted, true, 'it ended without a word');
   assert.deepEqual(used(0), ['/a'], 'a project cannot move it');
   await Promise.all([claude.account(), claude.probe(), claude.ask({ model: 'm', system: 's', prompt: 'p', schema: {} })]);
   assert.deepEqual(used(0), ['/a']);
   const codex = new CodexRuntime(bin, { CODEX_HOME: '/b' });
-  await codex.run(req);
+  assert.equal((await codex.run(req)).unstarted, true);
   assert.deepEqual(used(1), ['/b']);
   await Promise.all([codex.account(), codex.probe()]);
   assert.deepEqual(used(1), ['/b']);

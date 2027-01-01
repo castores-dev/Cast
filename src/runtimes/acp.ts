@@ -11,7 +11,7 @@ import { agentEnv } from './env.ts';
 import { historyOf } from './history.ts';
 import { NoProgram, programOf, which } from './program.ts';
 import { homeEnv, makeHome } from './home.ts';
-import { cacheEnv, toolsInHome } from './room.ts';
+import { cacheEnv, settingsAround, toolsInHome } from './room.ts';
 import { KEYCHAINS, SANDBOX_EXEC, seatbelt } from './seatbelt.ts';
 import { skillsOfHome, type OwnSkill } from './own-skills.ts';
 import { onWindows, start, stop } from './start.ts';
@@ -370,7 +370,7 @@ export class AcpRuntime implements Runtime {
     const fence = seatbelt({
       bin: program.bin, pack: program.pack, cwd, write: job.may.write, online: job.may.inside, cache: job.room?.cache, git: job.cwd ? await historyOf(cwd) : null, scratch,
       own: { read: [this.home, ...KEYCHAINS], write: [this.home] },
-      readable: [...program.readable, ...(job.addDirs ?? []), ...(job.room ? [...job.room.read, ...toolsInHome()] : [])], denied: job.denied ?? DENIED, port: job.team ? Number(new URL(job.team.url).port) : null,
+      readable: [...program.readable, ...(job.cwd ? settingsAround(cwd) : []), ...(job.addDirs ?? []), ...(job.room ? [...job.room.read, ...toolsInHome()] : [])], denied: job.denied ?? DENIED, port: job.team ? Number(new URL(job.team.url).port) : null,
     });
     return [SANDBOX_EXEC, '-p', fence, program.bin, ...program.args];
   }

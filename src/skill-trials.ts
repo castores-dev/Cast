@@ -1,11 +1,11 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { emitChange } from './bus.ts';
 import type { Db } from './db/pool.ts';
 import { clear } from './files.ts';
 import { git } from './git.ts';
 import { Trouble } from './language.ts';
-import { currentOrg, limitsFor, pauseLimits, paths, runtimeUse, type Org } from './project.ts';
+import { currentOrg, keepApart, limitsFor, pauseLimits, paths, runtimeUse, type Org } from './project.ts';
 import { renderWorkerRole } from './prompts.ts';
 import { canStart, getQuota, markLimited, recordRateLimit, sinceReset, type QuotaRow } from './quota.ts';
 import { reviewSettings, route, runSettings } from './routing.ts';
@@ -221,7 +221,7 @@ export async function trialStep(db: Db, means: Means, begins: (trial: number) =>
       emitChange({ projectId: '*', type: 'skill' });
       if (trial.tasks.every((x) => x.verdict)) await finish(db, trial.id);
     } finally {
-      await removeWorktree(paths(t.project).repo, join(dir, 'tree'));
+      await removeWorktree(paths(t.project).repo, treeIn(dir));
       clear(dir);
     }
     return true;
@@ -289,15 +289,16 @@ export const files = (dir: string, role: string, permissions: object, schema: ob
   };
 };
 
+const treeIn = (dir: string) => join(dir, 'work', 'tree');
 async function again(db: Db, means: Means, org: Org, trial: Row, about: Subject, t: TrialTask, side: Side, dir: string): Promise<Ended> {
   const task = (await getTask(db, t.task))!;
   const { repo } = paths(t.project);
-  const tree = join(dir, 'tree');
+  const tree = treeIn(dir);
   if (existsSync(dir)) {
     await removeWorktree(repo, tree); // cut off in the middle of it
     clear(dir);
   }
-  mkdirSync(dir, { recursive: true });
+  keepApart(dirname(tree));
   await addDetachedWorktree(repo, tree, t.from);
   const [mine, own] = 'own' in about ? [null, about.own] : [about.mine, null];
   const others = (await liveSkills(db)).filter((x) => x.enabled && x.id !== mine?.id && (x.project_id === null || x.project_id === t.project));
@@ -305,7 +306,7 @@ async function again(db: Db, means: Means, org: Org, trial: Row, about: Subject,
   const permissions = means.permissions(org);
   const { model, effort } = runSettings(trial.runtime, { ...(trial.model && { model: trial.model, asked: true }) });
   const out = await means.run(trial.runtime, {
-    name: 'trial', kind: 'code', access: org.permissions.access, room: { cache: paths(t.project).cache, read: [] }, cwd: tree, env: projectEnv(org), sessionId: null, model, effort,
+    name: 'trial', kind: 'code', access: org.permissions.access, room: { cache: paths(t.project).cache, read: [dirname(tree)] }, cwd: tree, env: projectEnv(org), sessionId: null, model, effort,
     prompt: [kit.note, `# 任务：${task.title}`, `## 说明\n${task.brief}`, `## 验收标准\n${task.acceptance}`,
       '## 工作区\n当前目录就是仓库，停在这个任务开始之前。直接在这里改，不用提交，也不要去翻仓库里别的分支和之后的提交。',
       '## 做完以后\n最后一条消息用两三句话写清做了什么、跑了哪些测试、结果如何。'].filter(Boolean).join('\n\n'),

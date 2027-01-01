@@ -151,6 +151,12 @@ test('from scratch: an ordinary folder with a first commit, and the rules of the
   assert.match(readFileSync(join(at, 'README.md'), 'utf8'), /# 我的网店\n\n卖东西/);
   assert.equal(sh(at, 'log', '--format=%s', 'main'), '项目开始');
   assert.match((await look('new', '我的网店')).error, /已经有东西/);
+  // what has no package.json of its own does not go by that of Cast, above it
+  const theirs = paths('project-1').worktree(org.leads[0].name);
+  writeFileSync(join(config.workspacesDir, 'package.json'), '{ "type": "module" }');
+  writeFileSync(join(theirs, 'old.js'), 'console.log(typeof require("node:fs").readFileSync)');
+  assert.equal(execFileSync(process.execPath, ['old.js'], { cwd: theirs, encoding: 'utf8' }).trim(), 'function');
+  rmSync(join(theirs, 'old.js'));
 
   // the same in a folder that was made while choosing where
   mkdirSync(join(dir, 'home'), { recursive: true });

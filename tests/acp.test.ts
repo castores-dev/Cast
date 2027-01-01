@@ -232,6 +232,7 @@ test('how it ends: limit, no sign-in, too many turns, a crash, being stopped', {
   assert.equal(long.hitTurnLimit, true);
   assert.match(crash.error!, /ended \(3\): out of cheese/);
   assert.match(newer.error!, /version 2 of the protocol/);
+  assert.deepEqual([limit, out, crash, newer].map((r) => r.unstarted), [false, false, false, true], 'only the last one did not get as far as the work');
   const stop = new AbortController();
   setTimeout(() => stop.abort(), 1500);
   const killed = await run('hang', { signal: stop.signal });

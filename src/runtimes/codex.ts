@@ -10,7 +10,7 @@ import { elevatedEnv, ownTemp, PROXIES, setupIn, showParents, signIns, type Fenc
 import { agentEnv, runCli, TOOL_CALL_MS } from './env.ts';
 import { commitPaths, historyOf } from './history.ts';
 import { skillsIn, type OwnSkill } from './own-skills.ts';
-import { cacheEnv, toolsInHome } from './room.ts';
+import { cacheEnv, settingsAround, toolsInHome } from './room.ts';
 import { onWindows, start, stop } from './start.ts';
 import type { Account, Model, ProbeResult, RunOutcome, RunRequest, Runtime } from './types.ts';
 
@@ -212,7 +212,7 @@ export class CodexRuntime implements Runtime {
     if (temp) for (const d of [req.cwd, temp]) showParents(d);
     const write = req.permissionMode === 'acceptEdits';
     const history = await historyOf(req.cwd);
-    const readable = [...TOOLS.filter((d) => existsSync(d)), ...(history ? [history.common] : []), ...(req.addDirs ?? [])];
+    const readable = [...TOOLS.filter((d) => existsSync(d)), ...(history ? [history.common] : []), ...settingsAround(req.cwd), ...(req.addDirs ?? [])];
     // what is in its list of skills has to be readable, too
     if (req.kind !== 'search') readable.push(...[this.home('skills'), this.home('plugins', 'cache')].filter((d) => existsSync(d)));
     if (req.token && !write) readable.push(':slash_tmp'); // ':minimal' lets a run write there

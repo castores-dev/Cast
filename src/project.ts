@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse, parseDocument, type Document } from 'yaml';
 import { z } from 'zod';
@@ -355,10 +355,20 @@ export function paths(projectId: string) {
   };
 }
 
+// The workspaces lie in Cast's own folder, and Node, npm and the TypeScript tools look for their settings further and
+// further up. Without this, a project that has none of its own would be taken for an ES module, as Cast is, and a package
+// that it installs would land in Cast. It has to be in a folder that a run may read: Node gives up at a file it may not.
+export function keepApart(around: string): void {
+  mkdirSync(around, { recursive: true });
+  const files = { 'package.json': { private: true }, 'tsconfig.json': { files: [] } };
+  for (const [name, content] of Object.entries(files)) if (!existsSync(join(around, name))) writeFileSync(join(around, name), JSON.stringify(content) + '\n');
+}
+
 // Creates or refreshes everything a project needs: the DB rows, the clone and one worktree per lead.
 export async function initProject(db: Db, org: Org): Promise<void> {
   const p = paths(org.id);
   for (const dir of [p.base, p.runs, p.mcpConfigs, join(p.base, 'memory'), join(p.base, 'attachments')]) mkdirSync(dir, { recursive: true });
+  keepApart(p.worktree(''));
 
   await upsertProject(db, { id: org.id, name: org.name, repoUrl: org.repo, goal: org.goal });
   await ensureClone(org.repo, p.repo);
