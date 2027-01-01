@@ -1,6 +1,7 @@
 import { accessSync, closeSync, constants, copyFileSync, existsSync, mkdirSync, openSync, readSync, realpathSync, statSync, symlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, delimiter, dirname, isAbsolute, join, sep } from 'node:path';
+import { basename, delimiter, dirname, extname, isAbsolute, join, sep } from 'node:path';
+import { ENDINGS, onWindows } from './start.ts';
 
 // Which program a command really starts. The sandbox (seatbelt.ts) tells a CLI from the commands it runs by the
 // program, so it has to be one that nothing else uses: a script that runs on Node gets a copy of Node to itself.
@@ -28,7 +29,8 @@ const runs = (p: string): boolean => {
   }
 };
 export const which = (bin: string, path = process.env.PATH ?? ''): string | null =>
-  (isAbsolute(bin) ? [bin] : path.split(delimiter).filter(Boolean).map((d) => join(d, bin))).find(runs) ?? null;
+  (isAbsolute(bin) ? [bin] : path.split(delimiter).filter(Boolean).map((d) => join(d.replace(/^"|"$/g, ''), bin)))
+    .flatMap((f) => (onWindows && !extname(f) ? ENDINGS.map((e) => f + e) : [f])).find(runs) ?? null;
 
 // What the first line of a script says it runs on.
 function interpreterOf(file: string): string[] | null {

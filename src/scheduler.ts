@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { bus, emitChange, type Change } from './bus.ts';
 import { config } from './config.ts';
 import type { Db } from './db/pool.ts';
 import { answerDecision, defaultAnswer } from './decisions.ts';
-import { git } from './git.ts';
+import { git, noPushTo } from './git.ts';
 import { reviewUnderWay, wordsFor } from './language.ts';
 import { mainNow, mainSettings, whyHandedOver } from './main-agent.ts';
 import { settleBranch, syncBranch } from './org-code.ts';
@@ -97,11 +97,24 @@ const signIns = () => [...['.credentials.json', 'auth.json', 'settings.json'].ma
 // the user's skills are for reading only
 const untouched = () => ['Edit', 'Write'].map((tool) => `${tool}(${ruleFor(skillsHome())}/**)`);
 
-// Claude Code permission rules for one agent. Anything not allowed is denied in headless mode.
+// A project without limits: nothing is refused. The list is for where Claude Code still goes by one (claude.ts).
+const EVERYTHING = { allow: ['mcp__coord', 'Read', 'Glob', 'Grep', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Bash', 'WebFetch', 'WebSearch', 'Task', 'Agent', 'Skill', 'TodoWrite'], deny: [] };
+
+// Where the tools for files reach besides the worktree, which needs no rule, and the folders that go along with a run:
+// the worktrees of the others to read, and the folders for temporary files.
+const TEMP = [...new Set([tmpdir(), realpathSync.native(tmpdir()), ...(process.platform === 'win32' ? [] : ['/tmp', '/private/tmp'])])].map(ruleFor);
+const worktreesOf = (org: Org) => ruleFor(paths(org.id).worktree(''));
+// a rule without a folder in front counts in the worktree alone
+const deniedIn = (org: Org) => ['', ...[worktreesOf(org), ...TEMP].map((d) => `${d}/`)].flatMap((d) => org.denied_paths.flatMap((p) => ['Read', 'Edit', 'Write'].map((tool) => `${tool}(${d}${p})`)));
+const filesOf = (org: Org, write: boolean) => [`Read(${worktreesOf(org)}/**)`, ...TEMP.flatMap((d) => [`Read(${d}/**)`, ...(write ? [`Edit(${d}/**)`, `Write(${d}/**)`] : [])])];
+
+// Claude Code permission rules for one agent of a project that holds its agents in. Anything not allowed is denied in
+// headless mode.
 export function permissionsFor(agent: Agent, org: Org): { allow: string[]; deny: string[] } {
-  const deniedFiles = org.denied_paths.flatMap((p) => [`Read(${p})`, `Edit(${p})`, `Write(${p})`]);
+  if (org.permissions.access === 'full') return EVERYTHING;
+  const deniedFiles = deniedIn(org);
   const gitRules = (cmds: string[]) => cmds.map((c) => `Bash(git ${c}:*)`);
-  const common = ['mcp__coord', 'Read', 'Glob', 'Grep', 'TodoWrite', ...gitRules(GIT_READ)];
+  const common = ['mcp__coord', ...filesOf(org, agent.role !== 'director'), 'TodoWrite', ...gitRules(GIT_READ)];
   const deny = [...deniedFiles, ...signIns(), ...untouched(), 'Bash(git push:*)', 'Bash(git checkout:*)', 'Bash(git switch:*)', 'Bash(git reset:*)'];
 
   if (agent.role === 'director') {
@@ -112,14 +125,11 @@ export function permissionsFor(agent: Agent, org: Org): { allow: string[]; deny:
   }
   if (agent.role === 'archivist') {
     // works in the memory repo only; publish_memory commits, so no git writes and no shell
-    return { allow: [...common, 'Edit', 'Write', 'MultiEdit'], deny: [...deny, 'Bash(git commit:*)', 'WebFetch', 'WebSearch', 'Task', 'Agent'] };
+    return { allow: common, deny: [...deny, 'Bash(git commit:*)', 'WebFetch', 'WebSearch', 'Task', 'Agent'] };
   }
   const lead = org.leads.find((l) => l.name === agent.name);
   const allow = [
     ...common,
-    'Edit',
-    'Write',
-    'MultiEdit',
     'Task',
     'Agent',
     ...gitRules(GIT_WRITE),
@@ -134,19 +144,28 @@ export function permissionsFor(agent: Agent, org: Org): { allow: string[]; deny:
 // Permissions for a one-shot worker: like its lead's when it writes (minus subagents and
 // coordinator tools), read-only tools otherwise. Reviewers read only.
 export function workerPermissions(w: Worker, lead: Agent | null, org: Org): { allow: string[]; deny: string[] } {
+  if (org.permissions.access === 'full') return EVERYTHING;
   // reads pages that anybody may have written: nothing else is within its reach
   if (kindOf(w) === 'search') return { allow: ['WebSearch', 'WebFetch'], deny: ['Read', 'Glob', 'Grep', 'Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Task', 'Agent'] };
   const leadCfg = lead ? org.leads.find((l) => l.name === lead.name) : undefined;
-  const deniedFiles = org.denied_paths.flatMap((p) => [`Read(${p})`, `Edit(${p})`, `Write(${p})`]);
+  const deniedFiles = deniedIn(org);
   const gitRules = (cmds: string[]) => cmds.map((c) => `Bash(git ${c}:*)`);
   const bash = [...org.allowed_bash, ...(leadCfg?.allowed_bash ?? [])].map((c) => `Bash(${c})`);
-  const allow = ['Read', 'Glob', 'Grep', 'TodoWrite', ...gitRules(GIT_READ), ...bash];
-  if (w.spec.write && w.purpose === 'task') allow.push('Edit', 'Write', 'MultiEdit', ...gitRules(['add', 'commit', 'restore', 'mv', 'rm']));
+  const writes = Boolean(w.spec.write) && w.purpose === 'task';
+  const allow = [...filesOf(org, writes), 'TodoWrite', ...gitRules(GIT_READ), ...bash];
+  if (writes) allow.push(...gitRules(['add', 'commit', 'restore', 'mv', 'rm']));
   const deny = [...deniedFiles, ...signIns(), ...untouched(), 'Bash(git push:*)', 'Bash(git checkout:*)', 'Bash(git switch:*)', 'Bash(git reset:*)', 'Task', 'Agent'];
   if (leadCfg?.allow_network) allow.push('WebFetch', 'WebSearch');
   else deny.push('WebFetch', 'WebSearch');
   return { allow, deny };
 }
+
+// What an agent is told of its limits: only where the settings are what holds it. The others have a sandbox, which says
+// itself what it lets through.
+export const limitsFor = <P>(org: Org, runtime: string, permissions: P): P | null => (org.permissions.access === 'project' && specOf(vendorOf(runtime)).bySettings ? permissions : null);
+
+// As long as the CEO approves the releases, nothing that an agent starts can push to the project's repository.
+const releasesOnlyHere = async (org: Org): Promise<Record<string, string>> => (org.permissions.release === 'ask' ? noPushTo(paths(org.id).repo) : {});
 
 type Options = { tickMs?: number; checkMs?: number; mcpUrl: string; notifier?: Notifier | null };
 
@@ -331,7 +350,7 @@ export class Scheduler {
   private async lookRound(): Promise<void> {
     try {
       for (const d of await overdueDefaultDecisions(this.db)) {
-        await answerDecision(this.db, d, defaultAnswer(d), 'ceo', true);
+        await answerDecision(this.db, d, defaultAnswer(d), 'ceo', 'late');
       }
       for (const runtime of await dueProbes(this.db)) if (await this.switchedOn(runtime)) void this.probe(runtime);
       if (Date.now() - this.lastReminderCheck > (this.opts.checkMs ?? REMINDER_CHECK_MS)) {
@@ -682,7 +701,8 @@ export class Scheduler {
         toolsUrl: this.toolsUrl,
         images: said.flatMap((s) => s.files).filter((f) => f.mime.startsWith('image/')).map((f) => f.path),
         cwd,
-        env: projectEnv(org),
+        env: { ...projectEnv(org), ...(await releasesOnlyHere(org)) },
+        access: org.permissions.access,
         prompt: renderWake(agent, reasons.filter((r) => r !== TALK), { freshSession: !sessionId, handoff, memory, tasks, skills: kit && newsOf(kit, sessionId ? agent.skills_rev : null), talk: { before, now: inWords(said) } }, org),
         roleFile,
         sessionId,
@@ -865,8 +885,7 @@ export class Scheduler {
       const settingsPath = join(dir, 'settings.json');
       const mcpConfigPath = join(dir, 'mcp.json');
       const permissions = workerPermissions(w, lead, org);
-      // the others have a sandbox, which says itself what it lets through
-      writeFileSync(roleFile, kind === 'search' ? renderSearcherRole(org) : renderWorkerRole(org, specOf(vendorOf(w.runtime)).bySettings ? permissions : null));
+      writeFileSync(roleFile, kind === 'search' ? renderSearcherRole(org) : renderWorkerRole(org, limitsFor(org, w.runtime, permissions)));
       writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers: {} }));
       const outputSchemaPath = join(dir, 'result.schema.json');
       writeFileSync(outputSchemaPath, JSON.stringify(kind === 'review' ? REVIEW_RESULT_JSON_SCHEMA : WORKER_RESULT_JSON_SCHEMA));
@@ -880,7 +899,8 @@ export class Scheduler {
         name,
         kind,
         cwd,
-        env: kind === 'search' ? {} : projectEnv(org),
+        env: kind === 'search' ? {} : { ...projectEnv(org), ...(await releasesOnlyHere(org)) },
+        access: org.permissions.access,
         prompt,
         outputSchemaPath,
         roleFile,

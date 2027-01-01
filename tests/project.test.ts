@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { setupEnv, writeOrg } from './helpers.ts';
 
 setupEnv();
-const { agentSettings, loadOrg, mayStart, pauseLimits, roles, runtimeUse, saveAgentSettings, saveSubscription } = await import('../src/project.ts');
+const { agentSettings, loadOrg, mayStart, pauseLimits, roles, runtimeUse, saveAgentSettings, savePermissions, saveSubscription } = await import('../src/project.ts');
 const file = join(process.env.PROJECTS_DIR!, 'demo.yaml');
 
 test('settings from the dashboard are written back without losing comments', () => {
@@ -53,6 +53,18 @@ test('titles and role texts can have an English version, which only the dashboar
   }
   org.leads[0].en!.duties = ['Home page'];
   assert.deepEqual(roleWords(org), { en: { 看板主任: 'Dashboard Lead' } }, 'a list that does not match the duties is not used');
+});
+
+test('what the agents may do is written back; what makes no sense is refused', () => {
+  writeOrg('demo', 'unused');
+  assert.deepEqual(loadOrg('demo').permissions, { access: 'project', release: 'ask' }, 'a project from before there was a choice');
+  savePermissions('demo', { access: 'full', commands: ['npm test', ' go build:* ', ''] });
+  assert.deepEqual([loadOrg('demo').permissions, loadOrg('demo').allowed_bash], [{ access: 'full', release: 'ask' }, ['npm test:*', 'go build:*']]);
+  savePermissions('demo', { release: 'auto' });
+  assert.deepEqual([loadOrg('demo').permissions, loadOrg('demo').allowed_bash.length], [{ access: 'full', release: 'auto' }, 2]);
+  const before = readFileSync(join(process.env.PROJECTS_DIR!, 'demo.yaml'), 'utf8');
+  for (const bad of [{ access: 'none' }, { release: 'never' }, { commands: ['a)b'] }] as any[]) assert.throws(() => savePermissions('demo', bad));
+  assert.equal(readFileSync(join(process.env.PROJECTS_DIR!, 'demo.yaml'), 'utf8'), before);
 });
 
 test('invalid settings are refused and the file is left alone', () => {
@@ -120,7 +132,7 @@ test('accounts: agents name a vendor, the settings decide which account does the
   assert.deepEqual(listSubscriptions().map((s) => s.name), ['Claude Code', '公司', 'Codex CLI', 'Codex CLI 2']);
   assert.deepEqual(accountEnv(second), { CODEX_HOME: join(config.accountsDir, second) });
   assert.equal(loginCommand(claude2, 'linux').replaceAll("'", ''), `CLAUDE_CONFIG_DIR=${join(config.accountsDir, claude2)} claude auth login`);
-  assert.match(loginCommand(claude2, 'win32'), /^\$env:CLAUDE_CONFIG_DIR='.*claude-2'; claude auth login$/);
+  assert.match(loginCommand(claude2, 'win32'), /^cmd \/c "set CLAUDE_CONFIG_DIR=.*claude-2&& claude auth login"$/, 'the same in both shells of Windows');
   assert.throws(() => renameSubscription('codex', '公司'), /已经有一个/);
   assert.throws(() => renameSubscription('codex', 'x'.repeat(25)), /最多 24/);
   assert.throws(() => renameSubscription('claude-9', 'x'), /没有这个/);

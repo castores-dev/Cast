@@ -29,7 +29,7 @@ import { condenseLog } from './runlog.ts';
 import { getQuota } from './quota.ts';
 import { fileIn, PICTURE, pictureIn, shownType } from './pictures.ts';
 import { MAX_COMMAND } from './preview/how.ts';
-import { nextRound, replaceCards, reviewRelease } from './reviews.ts';
+import { nextRound, releaseByItself, replaceCards, reviewRelease } from './reviews.ts';
 import { KIND, route, runSettings, whyNot, type Route } from './routing.ts';
 import type { Ask } from './runtimes/types.ts';
 import {
@@ -939,7 +939,7 @@ function registerBranchTools(db: Db, agent: Agent, org: Org, tool: ToolFn): void
 
   tool(
     'request_deploy',
-    `申请把你的分支部署到 main（= 生产部署）。会生成部署卡交给${isDirector ? '' : '总监，最终由 '}CEO 批准。分支必须已提交、已推送、能快进 main。`,
+    `申请把你的分支部署到 main（= 生产部署）。${loadOrg(project).permissions.release === 'auto' ? '交叉审查没有必须修的问题就自动上线。' : `会生成部署卡交给${isDirector ? '' : '总监，最终由 '}CEO 批准。`}分支必须已提交、已推送、能快进 main。`,
     {
       summary: z.string().min(1).max(1500).describe('这次部署包含什么、为什么现在部署'),
       test_result: z.string().min(1).max(800).describe('你本地跑的测试/检查及结果'),
@@ -995,8 +995,10 @@ function registerBranchTools(db: Db, agent: Agent, org: Org, tool: ToolFn): void
         action: { type: 'deploy', branch, sha: s.sha, base: await git(p.repo, 'rev-parse', 'origin/main') },
       });
       const reviewed = await reviewRelease(db, agent, d.id, s.sha, branch, adr_path);
-      if (reviewed) await appendDecisionContext(db, d.id, reviewed);
+      if (reviewed.text) await appendDecisionContext(db, d.id, reviewed.text);
       await replaceCards(db, d, branch);
+      const auto = org.permissions.release === 'auto';
+      const gone = reviewed.clear ? await releaseByItself(db, d.id) : null;
       const director = await getDirector(db, project);
       if (!isDirector) await sendMessage(db, {
         projectId: project,
@@ -1004,8 +1006,10 @@ function registerBranchTools(db: Db, agent: Agent, org: Org, tool: ToolFn): void
         to: director.id,
         kind: 'note',
         taskId: task_id,
-        body: `${agent.name} 申请部署（部署卡 #${d.id}，已直接交给 CEO）。有不同意见可以给 CEO 留言。`,
+        body: `${agent.name} 申请部署（部署卡 #${d.id}，${auto ? '按设置自动上线' : '已直接交给 CEO'}）。有不同意见可以给 CEO 留言。`,
       });
+      if (gone) return gone.error ? fail(`推送失败：${gone.error}`) : ok(`已上线：main → ${s.sha.slice(0, 8)}（项目设置为自动上线）。确认上线后再开始下一步。`);
+      if (auto) return ok(reviewed.clear === false ? `部署卡 #${d.id} 还有必须修的问题，已交给 CEO 决定。` : `已生成部署卡 #${d.id}，正在交叉审查：没有必须修的问题就自动上线，结果会通知你。这之前不要再往 ${branch} 提交与本次部署无关的改动。`);
       return ok(`已生成部署卡 #${d.id}，直接交给 CEO 审批。审批前不要再往 ${branch} 提交与本次部署无关的改动。`);
     },
   );
@@ -1176,10 +1180,10 @@ function registerWorkerTools(db: Db, agent: Agent, tool: ToolFn, hands: Hands | 
         const vendors = [...new Set(listSubscriptions().map((s) => s.vendor))];
         if (!vendors.includes(args.runtime)) return fail(`没有 ${args.runtime} 这种运行环境，可选：${vendors.join('、')}`);
         const runtime = accountFor(org, args.runtime, 'work', agent.runtime);
-        const why = { off: 'off', review: 'reviews-only', full: null }[runtimeUse(org, runtime)] ?? (canDo(runtime, kind) === false ? 'cannot' : null);
+        const why = { off: 'off', review: 'reviews-only', full: null }[runtimeUse(org, runtime)] ?? (canDo(runtime, kind, org.permissions.access) === false ? 'cannot' : null);
         if (why === 'cannot') return fail(`${args.runtime} 做不了「${KIND[kind]}」。去掉 runtime，由协调器来选`);
         if (why) return fail(`${args.runtime} ${why === 'off' ? '目前停用了' : '只留给部署前的交叉审查'}（CEO 的设置）。去掉 runtime，由协调器来选`);
-        way = { kind, runtime, skipped: [], asked: true, ...(canDo(runtime, kind) === undefined && { trial: true }) };
+        way = { kind, runtime, skipped: [], asked: true, ...(canDo(runtime, kind, org.permissions.access) === undefined && { trial: true }) };
       } else {
         way = await route(db, org, kind, { ...(kind === 'review' && { author: agent.runtime }), sees: pictures.length > 0 });
       }

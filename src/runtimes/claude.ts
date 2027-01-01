@@ -14,6 +14,10 @@ import type { Account, AskOutcome, AskRequest, Model, ProbeResult, RunOutcome, R
 const ASK_TIMEOUT_MS = 5 * 60_000;
 const TALK_TIMEOUT_MS = 30_000;
 
+// Without limits nothing is asked and nothing refused. As root Claude Code does not offer that: there the settings name
+// every tool (scheduler.ts).
+const UNLIMITED = process.getuid?.() === 0 ? 'dontAsk' : 'bypassPermissions';
+
 const noTools = (): string => {
   const mcp = join(tmpdir(), 'coord-probe-mcp.json');
   writeFileSync(mcp, '{"mcpServers":{}}');
@@ -68,7 +72,7 @@ export class ClaudeCodeRuntime implements Runtime {
       '--mcp-config', req.mcpConfigPath,
       '--strict-mcp-config',
       '--settings', req.settingsPath,
-      '--permission-mode', req.permissionMode,
+      '--permission-mode', req.access === 'full' ? UNLIMITED : req.permissionMode,
       // Nobody is there to answer prompts: anything the settings do not pre-approve is denied.
       '--permission-prompts', 'none',
       '--max-turns', String(req.maxTurns),
@@ -79,7 +83,7 @@ export class ClaudeCodeRuntime implements Runtime {
     for (const dir of req.addDirs ?? []) args.push('--add-dir', dir);
     if (req.autocompactTokens) args.push('--autocompact', String(req.autocompactTokens));
     if (req.sessionId) args.push('--resume', req.sessionId);
-    if (req.kind === 'search') args.push('--tools', 'WebSearch,WebFetch'); // nothing else is there, whatever a page says
+    if (req.kind === 'search' && req.access !== 'full') args.push('--tools', 'WebSearch,WebFetch'); // nothing else is there, whatever a page says
 
     const log = createWriteStream(req.logPath, { flags: 'a' });
     const child = start(this.bin, args, { cwd: req.cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });

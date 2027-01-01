@@ -70,6 +70,16 @@ test('an agent of the team has a session that goes on, with the tools of the tea
   assert.deepEqual([out.inputTokens, out.outputTokens, out.contextTokens], [8000, 30, 5010], 'the numbers of this run, not of the whole session');
 });
 
+test('a project without limits has it in no sandbox, online, and free to write', async () => {
+  for (const o of [{}, { kind: 'review', permissionMode: 'dontAsk' }, { kind: 'search', permissionMode: 'dontAsk' }] as Partial<RunRequest>[]) {
+    const { args } = await run({ access: 'full', ...o }).catch((e) => assert.fail(e));
+    assert.equal(args[args.indexOf('--sandbox') + 1], 'danger-full-access');
+    assert.equal(args[args.indexOf('--web-search') + 1], 'live');
+    assert.ok(!args.some((a) => /^(default_permissions|windows\.sandbox)=/.test(a)) && !args.includes('shell_tool'));
+    assert.ok(args.includes('approval_policy="never"'), 'nobody is there to be asked');
+  }
+});
+
 test('the token goes by the environment, never by the command line or into the log', async () => {
   const { args, token } = await standing();
   assert.equal(token, TOKEN);
@@ -142,14 +152,15 @@ test('on Windows it is left alone until something keeps it to the project, and s
   process.env.NO_SANDBOX = 'mxc';
   try {
     const bin = join(dir, 'codex.mjs');
-    const { installed, loggedIn, trouble, fix } = await new CodexRuntime(bin).account();
-    assert.deepEqual([installed, loggedIn], [true, false]);
-    assert.ok(trouble);
-    assert.match(fix!, /run codex:sandbox$/);
+    const { installed, loggedIn, held } = await new CodexRuntime(bin).account();
+    assert.deepEqual([installed, loggedIn], [true, true], 'a project without limits can use it');
+    assert.ok(held?.trouble);
+    assert.match(held.fix!, /run codex:sandbox$/);
     await assert.rejects(run({}, new CodexRuntime(bin)), /ENOENT/, 'it is not even started');
+    assert.equal((await run({ access: 'full' }, new CodexRuntime(bin))).out.resultText, 'done');
 
     const second = await new CodexRuntime(bin, { CODEX_HOME: join(dir, 'second') }).account();
-    assert.deepEqual([second.loggedIn, second.fix], [false, undefined], 'a second setup would take the first one away');
+    assert.deepEqual([Boolean(second.held?.trouble), second.held?.fix], [true, undefined], 'a second setup would take the first one away');
   } finally {
     delete process.env.NO_SANDBOX;
     if (was === undefined) delete process.env.CODEX_HOME;
@@ -161,8 +172,8 @@ test('before Windows 11 24H2 its own sandbox is used once it has been set up, wi
   const home = join(dir, 'windows-10');
   setUp(home);
   const old = new CodexRuntime(join(dir, 'codex.mjs'), { CODEX_HOME: home, NO_SANDBOX: 'mxc' });
-  const { loggedIn, trouble } = await old.account();
-  assert.deepEqual([loggedIn, trouble], [true, undefined]);
+  const { loggedIn, held } = await old.account();
+  assert.deepEqual([loggedIn, held], [true, { can: { code: false } }], 'held in it writes no code');
   const seen = await run({}, old);
   assert.match(seen.rights, /\{":root"="read".*":workspace_roots"=\{"\."="write","\*\*\/\.env"="deny"/);
   assert.ok(seen.args.includes('windows.sandbox="elevated"'));

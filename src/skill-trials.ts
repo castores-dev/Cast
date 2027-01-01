@@ -172,7 +172,7 @@ const VERDICT = {
 
 // Whether this subscription may do something for a comparison now.
 export async function mayRun(db: Db, org: Org, by: string, asked = false): Promise<boolean> {
-  if (runtimeUse(org, by) === 'off' || isSignedIn(by) === false) return false;
+  if (runtimeUse(org, by) === 'off' || isSignedIn(by, org.permissions.access) === false) return false;
   const quota = await getQuota(db, by);
   const spare = leftOver(quota);
   return canStart(quota, pauseLimits(org, by)) && spare !== false && (spare !== null || asked);
@@ -305,11 +305,11 @@ async function again(db: Db, means: Means, org: Org, trial: Row, about: Subject,
   const permissions = means.permissions(org);
   const { model, effort } = runSettings(trial.runtime, { ...(trial.model && { model: trial.model, asked: true }) });
   const out = await means.run(trial.runtime, {
-    name: 'trial', kind: 'code', cwd: tree, env: projectEnv(org), sessionId: null, model, effort,
+    name: 'trial', kind: 'code', access: org.permissions.access, cwd: tree, env: projectEnv(org), sessionId: null, model, effort,
     prompt: [kit.note, `# 任务：${task.title}`, `## 说明\n${task.brief}`, `## 验收标准\n${task.acceptance}`,
       '## 工作区\n当前目录就是仓库，停在这个任务开始之前。直接在这里改，不用提交，也不要去翻仓库里别的分支和之后的提交。',
       '## 做完以后\n最后一条消息用两三句话写清做了什么、跑了哪些测试、结果如何。'].filter(Boolean).join('\n\n'),
-    ...files(dir, renderWorkerRole(org, specOf(vendorOf(trial.runtime)).bySettings ? permissions : null), permissions, WORKER_RESULT_JSON_SCHEMA),
+    ...files(dir, renderWorkerRole(org, org.permissions.access === 'project' && specOf(vendorOf(trial.runtime)).bySettings ? permissions : null), permissions, WORKER_RESULT_JSON_SCHEMA),
     // a copy of the user's that the tool has itself would be with both
     skillsOff: [...(await withoutFor(db, t.project, trial.runtime)), ...(own && side === 'without' ? [own.name] : [])],
     deniedPaths: org.denied_paths, ...(kit.dirs.length && { addDirs: kit.dirs }), permissionMode: 'acceptEdits', maxTurns: org.limits.max_turns_per_run,
@@ -336,7 +336,7 @@ async function justAsk(db: Db, means: Means, org: Org, by: string, dir: string, 
   mkdirSync(cwd, { recursive: true });
   const permissions = { allow: [], deny: ['Read', 'Glob', 'Grep', 'Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'WebFetch', 'WebSearch', 'Task', 'Agent'] };
   const out = await means.run(by, {
-    name: 'judge', kind: 'review', cwd, sessionId: null, ...reviewSettings(org, by), prompt: prompt.join('\n\n'), ...files(dir, role, permissions, schema),
+    name: 'judge', kind: 'review', access: org.permissions.access, cwd, sessionId: null, ...reviewSettings(org, by), prompt: prompt.join('\n\n'), ...files(dir, role, permissions, schema),
     deniedPaths: org.denied_paths, permissionMode: 'dontAsk', maxTurns: 4, signal: AbortSignal.any([means.signal, AbortSignal.timeout(org.limits.run_timeout_minutes * 60_000)]),
     onRateLimit: (info) => void recordRateLimit(db, by, info).catch(() => undefined),
   });

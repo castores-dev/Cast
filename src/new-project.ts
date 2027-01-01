@@ -12,7 +12,7 @@ import { clear, move } from './files.ts';
 import { CLONE_FLAGS, ensureName, git } from './git.ts';
 import { Trouble, wordsFor, type Language } from './language.ts';
 import { entryOf, firstTeam, orgTemplates } from './org-edit.ts';
-import { accountFor, initProject, listOrgIds, loadOrg, parseOrg, paths, type LeadConfig, type Org } from './project.ts';
+import { accountFor, initProject, listOrgIds, loadOrg, parseOrg, paths, type LeadConfig, type Org, type Access } from './project.ts';
 import { onWindows } from './runtimes/start.ts';
 import { commandsOf, KITS, scan, type Scan } from './scan.ts';
 import { getDirector, listProjects, requestWake } from './store.ts';
@@ -184,7 +184,7 @@ async function needsMain(repo: string, folder?: string): Promise<void> {
 // ---- the project's file -------------------------------------------------------------------
 
 type Rules = Pick<Org, 'disabled_runtimes' | 'review_only_runtimes'> & { limits: Pick<Org['limits'], 'pause_at_utilization' | 'pause_at_weekly_utilization' | 'by_runtime'>; runtime: string };
-const FIRST_RULES: Rules = { limits: { pause_at_utilization: 0.8, pause_at_weekly_utilization: 0.8, by_runtime: {} }, disabled_runtimes: [], review_only_runtimes: [], runtime: 'claude' };
+const FIRST_RULES: Rules = { limits: { pause_at_utilization: 1, pause_at_weekly_utilization: 1, by_runtime: {} }, disabled_runtimes: [], review_only_runtimes: [], runtime: 'claude' };
 // How much of which subscription may be used: as in the project the CEO is coming from.
 function rulesLike(project: string | undefined): Rules {
   if (!project || !listOrgIds().includes(project)) return FIRST_RULES;
@@ -192,8 +192,11 @@ function rulesLike(project: string | undefined): Rules {
   return { limits, disabled_runtimes, review_only_runtimes, runtime: accountFor(loadOrg(project), 'claude', 'work', director.runtime) };
 }
 
+// Agents start without limits; the user sets them, here or later.
+const NO_LIMITS: Org['permissions'] = { access: 'full', release: 'ask' };
+
 type Content = {
-  id: string; name: string; repo: string; language: Language; goal: string; careful: string; atOnce: number; protect: string[]; commands: string[]; rules: Rules;
+  id: string; name: string; repo: string; language: Language; goal: string; careful: string; atOnce: number; protect: string[]; commands: string[]; rules: Rules; permissions: Org['permissions'];
   people: { director: object; archivist?: object; leads: object[] };
 };
 const yaml = (o: object) => stringify(o, { lineWidth: 0 }).trimEnd();
@@ -218,13 +221,17 @@ ${yaml({ rules })}
 
 limits:
   max_concurrent_runs: ${c.atOnce} ${note('agents at work at the same time', '同时最多几个人在干活')}
-  pause_at_utilization: ${limits.pause_at_utilization} ${note('of the 5-hour window; the rest is left to you', '5 小时额度用到这里就停，剩下的留给你')}
+  pause_at_utilization: ${limits.pause_at_utilization} ${note('of the 5-hour window; with less than 1 the rest is left to you', '5 小时额度用到这里就停；小于 1 时，剩下的留给你')}
   pause_at_weekly_utilization: ${limits.pause_at_weekly_utilization} ${note('the same for the 7-day window', '7 天额度也一样')}
 ${Object.keys(by_runtime).length ? `${yaml({ by_runtime }).replace(/^/gm, '  ')}\n` : ''}${Object.keys(own).length ? `${yaml(own)}\n` : ''}
+${note('What the agents may do. access: full = all that you can do on this computer, project = this project only, with the', 'Agent 能做什么。access：full = 你在这台电脑上能做的都能做；project = 只限这个项目，只能运行下面的命令。')}
+${note('commands below. release: ask = every release waits for your yes, auto = it goes out after the review.', 'release：ask = 每次上线等你批准；auto = 审查通过后自动上线。')}
+${yaml({ permissions: c.permissions })}
+
 ${note('Changes to these files are marked on the card that asks you to approve a release.', '改动了这些文件，会在请你批准上线的卡片上标出来。')}
 protected_paths: ${JSON.stringify([...new Set(['.github/**', ...c.protect])])}
 
-${note('Commands the agents may run without asking, besides reading files and git. They run as you, on this computer.', 'Agent 不用问就能运行的命令（看文件和 git 之外）。它们用你的身份在这台电脑上运行。')}
+${note('With access: project, the commands the agents may run besides reading files and git. They run as you.', 'access 为 project 时，看文件和 git 之外能运行的命令。它们用你的身份运行。')}
 ${yaml({ allowed_bash: c.commands })}
 
 ${yaml(c.people)}
@@ -243,7 +250,7 @@ export function projectFile({ id, repo, team, language }: NewProject, commands: 
   }
   const english = language === 'en';
   const leads = template.leads.map(({ en, ...l }) => entryOf({ ...l, ...(english ? en : { en }), runtime: undefined, model: undefined, effort: undefined, worker: { runtime: 'claude', model: 'sonnet' } } as unknown as LeadConfig));
-  return fileOf({ id, name: id, repo, language, goal: '', careful: '', atOnce: 2, protect: [], commands, rules: FIRST_RULES, people: { ...heads(language), leads } });
+  return fileOf({ id, name: id, repo, language, goal: '', careful: '', atOnce: 2, protect: [], commands, rules: FIRST_RULES, permissions: NO_LIMITS, people: { ...heads(language), leads } });
 }
 
 // ---- setting it up ------------------------------------------------------------------------
@@ -356,7 +363,7 @@ export const draftForPage = (d: Draft) => ({
 });
 
 export type Agreed = {
-  name: string; language: Language; goal: string; careful: string; pace: Pace; protect: string[]; kits: string[];
+  name: string; language: Language; goal: string; careful: string; pace: Pace; protect: string[]; kits: string[]; access: Access;
   team: { director: object; archivist: object; leads: object[] };
 };
 
@@ -374,6 +381,7 @@ function agreedFile(id: string, repo: string, like: string | undefined, a: Parti
     protect: (Array.isArray(a.protect) ? a.protect : []).map((p) => text(p, 300)).filter(Boolean).slice(0, 60),
     commands: commandsOf((Array.isArray(a.kits) ? a.kits : []).filter((k) => known.includes(k))),
     rules: rulesLike(like),
+    permissions: { ...NO_LIMITS, ...(a.access === 'project' && { access: a.access }) },
     people: { ...heads(language), leads: [{ name: 'builder', title: 'x' }] },
   };
   const team = firstTeam(parseOrg(fileOf(base)), a.team ?? {});

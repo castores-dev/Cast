@@ -49,6 +49,8 @@ test('answers are checked against the card', () => {
 
 test('the director cannot edit files; a lead without network cannot browse', () => {
   const org: any = {
+    id: 'demo',
+    permissions: { access: 'project' },
     denied_paths: ['**/.env'],
     allowed_bash: ['uv run pytest:*'],
     leads: [{ name: 'web', allow_network: false, allowed_bash: [] }],
@@ -56,6 +58,14 @@ test('the director cannot edit files; a lead without network cannot browse', () 
   const director = permissionsFor({ role: 'director', name: 'director' } as any, org);
   assert.ok(director.deny.includes('Edit') && !director.allow.includes('Edit'));
   const lead = permissionsFor({ role: 'lead', name: 'web' } as any, org);
-  assert.ok(lead.allow.includes('Edit') && lead.allow.includes('Bash(uv run pytest:*)'));
+  assert.ok(lead.allow.includes('Bash(uv run pytest:*)') && lead.allow.some((r) => /^Edit\(\/\/.+\/\*\*\)$/.test(r)));
+  const everywhere = ['Read', 'Edit', 'Write', 'Glob', 'Grep'];
+  for (const { allow } of [director, lead]) assert.ok(!allow.some((r) => everywhere.includes(r)), 'the tools for files stay within the project');
+  assert.ok(lead.allow.some((r) => /^Read\(.*\/demo\/worktrees\/\*\*\)$/.test(r)) && lead.deny.some((r) => /^Read\(.*\/demo\/worktrees\/\*\*\/\.env\)$/.test(r)));
+  assert.ok(!director.allow.some((r) => r.startsWith('Edit')));
   assert.ok(lead.deny.includes('WebFetch') && lead.deny.includes('Read(**/.env)') && lead.deny.includes('Bash(git push:*)'));
+  for (const agent of [{ role: 'director', name: 'director' }, { role: 'lead', name: 'web' }, { role: 'archivist', name: 'archivist' }] as any[]) {
+    const { allow, deny } = permissionsFor(agent, { ...org, permissions: { access: 'full' } });
+    assert.ok(['Edit', 'Bash', 'WebSearch', 'mcp__coord'].every((t) => allow.includes(t)) && !deny.length, `${agent.name} without limits`);
+  }
 });

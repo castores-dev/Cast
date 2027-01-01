@@ -84,13 +84,16 @@ function askCodex(bin: string, signIn: Record<string, string>, methods: string[]
 export const readCodexLimits = async (bin: string, signIn: Record<string, string> = {}): Promise<RateLimitInfo | null> =>
   parseCodexRateLimits((await askCodex(bin, signIn, [LIMITS]))[0]);
 
-// What a run may touch. Codex's own read-only sandbox stops writing but lets a run read the whole
-// disk, our .env and its own login included (tried 2026-12-29). So: nothing but the system's files,
-// the installed tools, the worktree and the git data behind it; no network.
+// For a project without limits: no sandbox, on any system.
+const UNLIMITED = ['--sandbox', 'danger-full-access'];
+
+// What a run may touch where a project holds its agents in. Codex's own read-only sandbox stops writing but lets a run
+// read the whole disk, our .env and its own login included (tried 2026-12-29). So: nothing but the system's files, the
+// installed tools, the worktree and the git data behind it; no network.
 const DENIED = ['**/.env', '**/.env.*'];
 // Single files of the clone can be opened for a commit in the macOS sandbox. On Windows git then cannot move the branch,
-// on Linux it is untried, and work that cannot be committed is lost: there codex reviews and answers, and leaves the
-// code to others.
+// on Linux it is untried, and work that cannot be committed is lost: held in, codex reviews and answers there, and leaves
+// the code to others.
 const COMMITS = process.platform === 'darwin';
 const TOOLS = onWindows ? [dirname(realpathSync.native(process.execPath))] : ['/opt/homebrew', '/usr/local', '/home/linuxbrew/.linuxbrew', '/Library/Developer/CommandLineTools'];
 
@@ -146,7 +149,8 @@ export class CodexRuntime implements Runtime {
   // gets a saved session and the coordinator's tools.
   private args(req: Pick<RunRequest, 'cwd' | 'model' | 'effort'> & Partial<RunRequest>, permissions: string[]): string[] {
     const { model, effort, sessionId } = req;
-    const online = req.kind === 'search';
+    const free = permissions === UNLIMITED;
+    const online = free || req.kind === 'search';
     const args = ['exec'];
     if (req.images?.length) args.push('-i', ...req.images); // takes all that follows up to the next flag, so never last
     args.push('--json');
@@ -156,7 +160,7 @@ export class CodexRuntime implements Runtime {
     args.push('--skip-git-repo-check', '-C', req.cwd);
     for (const f of ['apps', 'browser_use', 'computer_use']) args.push('--disable', f);
     args.push('--web-search', online ? 'live' : 'disabled'); // done by the vendor: the commands of a run stay without a network
-    if (online) args.push('--disable', 'shell_tool'); // whoever reads web pages runs nothing
+    if (online && !free) args.push('--disable', 'shell_tool'); // whoever reads web pages runs nothing
     if (req.skillsOff?.length && req.kind !== 'image') args.push('-c', `skills.config=[${req.skillsOff.map((s) => `{name=${JSON.stringify(s)},enabled=false}`).join(',')}]`); // how to draw is in one of them
     args.push('-c', 'project_doc_fallback_filenames=["CLAUDE.md"]'); // the project's rules, which Claude Code loads by itself
     args.push(...permissions); // not together with --sandbox, which would win over them
@@ -185,8 +189,9 @@ export class CodexRuntime implements Runtime {
     // That is why contextTokens is the largest context of the run, not the last: one that was compacted counts as
     // full, and the scheduler starts a new session after it.
     const prompt = req.sessionId ? req.prompt : `${readFileSync(req.roleFile, 'utf8')}\n\n---\n\n${req.prompt}`;
-    const fence = await this.fence();
-    if (onWindows && !fence) return { sessionId: req.sessionId, resultText: null, isError: true, error: NO_FENCE };
+    const free = req.access === 'full';
+    const fence = free ? null : await this.fence();
+    if (onWindows && !free && !fence) return { sessionId: req.sessionId, resultText: null, isError: true, error: NO_FENCE };
     const temp = fence === 'elevated' ? ownTemp() : undefined;
     if (temp) for (const d of [req.cwd, temp]) showParents(d);
     const write = req.permissionMode === 'acceptEdits';
@@ -197,12 +202,12 @@ export class CodexRuntime implements Runtime {
     if (req.token && !write) readable.push(':slash_tmp'); // ':minimal' lets a run write there
     const commits = write && COMMITS && history ? commitPaths(history) : { write: [], keep: [] };
     if (temp) commits.write.push(temp);
-    const permissions = this.permissions(fence, write, req.deniedPaths ?? DENIED, readable, commits);
+    const permissions = free ? UNLIMITED : this.permissions(fence, write, req.deniedPaths ?? DENIED, readable, commits);
     const log = createWriteStream(req.logPath, { flags: 'a' });
     const child = start(this.bin, this.args(req, permissions), {
       cwd: req.cwd,
       // git gives up on a config it may not read
-      env: { ...agentEnv({ ...req.env, ...this.signIn, ...(req.token && { [TOKEN_VAR]: req.token }), ...this.env(fence, temp) }), GIT_CONFIG_GLOBAL: '/dev/null' },
+      env: { ...agentEnv({ ...req.env, ...this.signIn, ...(req.token && { [TOKEN_VAR]: req.token }), ...this.env(fence, temp) }), ...(!free && { GIT_CONFIG_GLOBAL: '/dev/null' }) },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     child.stdin!.end(prompt);
@@ -324,12 +329,11 @@ export class CodexRuntime implements Runtime {
 
   async account(): Promise<Account> {
     const [login, [limits, offers], fence] = await Promise.all([runCli(this.bin, ['login', 'status'], this.signIn), askCodex(this.bin, this.signIn, [LIMITS, CAPABILITIES]), this.fence(true)]);
-    const fenced = !onWindows || fence !== null;
     const info = parseCodexRateLimits(limits);
-    const can = { code: COMMITS, review: true, research: true, search: offers?.webSearch, image: offers?.imageGeneration };
+    const can = { code: true, review: true, research: true, search: offers?.webSearch, image: offers?.imageGeneration };
     // a second setup would take the first one's away
-    const trouble = !login.installed || fenced ? {} : this.home() === codexHome() ? { trouble: NO_FENCE, fix: SETUP } : { trouble: ONE_ACCOUNT };
-    return { installed: login.installed, loggedIn: login.ok && fenced, plan: (info?.raw as any)?.plan ?? null, info: info ?? undefined, can, standing: true, sees: true, ...trouble };
+    const held = !onWindows || fence ? { can: { code: COMMITS } } : this.home() === codexHome() ? { trouble: NO_FENCE, fix: SETUP } : { trouble: ONE_ACCOUNT };
+    return { installed: login.installed, loggedIn: login.ok, plan: (info?.raw as any)?.plan ?? null, info: info ?? undefined, can, standing: true, sees: true, held };
   }
 
   async models(): Promise<Model[]> {
@@ -357,9 +361,10 @@ export class CodexRuntime implements Runtime {
     if (info?.status === 'rejected') return { ok: false, error: 'usage limit reached', info, resetAt: info.resetsAt ?? null };
     const model = specOf('codex').probeModel || null;
     const fence = await this.fence();
-    if (onWindows && !fence) return { ok: false, error: NO_FENCE };
+    // with nothing to hold it, it gets nothing that could do anything
+    const permissions = onWindows && !fence ? ['--disable', 'shell_tool', ...UNLIMITED] : this.permissions(fence, false, DENIED, []);
     return new Promise((resolve) => {
-      const child = start(this.bin, this.args({ cwd: tmpdir(), model, effort: null }, this.permissions(fence, false, DENIED, [])), { env: agentEnv({ ...this.signIn, ...this.env(fence) }), stdio: ['pipe', 'pipe', 'pipe'] });
+      const child = start(this.bin, this.args({ cwd: tmpdir(), model, effort: null }, permissions), { env: agentEnv({ ...this.signIn, ...this.env(fence) }), stdio: ['pipe', 'pipe', 'pipe'] });
       child.stdin!.end('Reply with the single word ok.');
       let message = '';
       let error = '';

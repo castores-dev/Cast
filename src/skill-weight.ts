@@ -34,7 +34,7 @@ export async function weighStep(db: Db, means: Means): Promise<boolean> {
       mkdirSync(cwd, { recursive: true });
       const permissions = means.permissions(org);
       const out = await means.run(by!, {
-        name: 'weigh', kind: 'code', cwd, sessionId: null, model: null, effort: 'low', prompt: '只回答 ok', ...files(at, '只回答 ok。', permissions, {}), outputSchemaPath: undefined,
+        name: 'weigh', kind: 'code', access: org.permissions.access, cwd, sessionId: null, model: null, effort: 'low', prompt: '只回答 ok', ...files(at, '只回答 ok。', permissions, {}), outputSchemaPath: undefined,
         skillsOff: off.map((s) => s.name), deniedPaths: org.denied_paths, permissionMode: 'dontAsk', maxTurns: 1, signal: AbortSignal.any([means.signal, AbortSignal.timeout(180_000)]),
         onRateLimit: (info) => void recordRateLimit(db, by!, info).catch(() => undefined),
       });

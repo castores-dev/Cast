@@ -80,6 +80,7 @@ goal: ${JSON.stringify(w('Notes that work offline and sync between phone and com
 limits: { max_concurrent_runs: 4, pause_at_utilization: 0.8, pause_at_weekly_utilization: 0.9 }
 protected_paths: [".github/**", "src/server/accounts.ts"]
 allowed_bash: ["npm test:*"]
+permissions: { access: full, release: ask }
 director: { title: ${w('Director', '总监')} }
 archivist: { title: ${w('Archivist', '档案员')} }
 leads:

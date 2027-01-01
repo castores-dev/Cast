@@ -1,4 +1,5 @@
 import type { Can, Kind } from '../kinds.ts';
+import type { Access } from '../project.ts';
 import type { RateLimitInfo } from '../quota.ts';
 import type { OwnSkill } from './own-skills.ts';
 
@@ -26,6 +27,8 @@ export type RunRequest = {
   mcpConfigPath: string;
   settingsPath: string;
   permissionMode: 'dontAsk' | 'acceptEdits';
+  // 'full': nothing holds the run back, whatever permissionMode, settingsPath and deniedPaths say. Without it, those do.
+  access?: Access;
   model: string | null;
   effort: string | null;
   maxTurns: number;
@@ -72,7 +75,9 @@ export type Account = {
   standing?: boolean; // whether it can carry an agent of the team: it takes the coordinator's tools (toolsUrl)
   sees?: boolean; // whether it can look at pictures
   trouble?: string; // why it cannot be used although it is installed
-  fix?: string; // the command that the user runs once to change that
+  // What is different for a project that holds its agents in: what it cannot do there, or why it cannot be used there at
+  // all, and the command that the user runs once to change that
+  held?: { can?: Can; trouble?: string; fix?: string };
 };
 
 // One question to a model without tools, with the answer in the shape of a JSON schema.

@@ -98,6 +98,14 @@ export async function pushBranch(worktreeDir: string, branch: string): Promise<s
   return (stdout + stderr).trim();
 }
 
+// For the environment of a process: git there cannot push to the repository that `repoDir` was cloned from, and names the
+// reason. It can do all else, pushing to other places included.
+export async function noPushTo(repoDir: string): Promise<Record<string, string>> {
+  const url = await git(repoDir, 'config', '--get', 'remote.origin.url').catch(() => '');
+  const quoted = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
+  return url ? { GIT_CONFIG_PARAMETERS: quoted(`url.needs-the-approval-of-the-user://.pushinsteadof=${url}`) } : {};
+}
+
 // Moves origin/main to exactly the commit the CEO approved. A plain (non-force) push
 // only succeeds as a fast-forward, so nothing on main can be overwritten.
 export async function deployCommit(repoDir: string, sha: string): Promise<string> {

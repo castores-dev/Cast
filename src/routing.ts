@@ -30,17 +30,18 @@ type Options = {
 
 export async function route(db: Db, org: Org, kind: Kind, opts: Options = {}): Promise<Route> {
   const quota = new Map((await listQuota(db)).map((q) => [q.runtime, q]));
+  const { access } = org.permissions;
   const passed = (id: string): Why | null => {
     const tried = opts.not?.find((s) => s.id === id);
     if (tried) return tried.why;
     const use = runtimeUse(org, id);
     if (use === 'off') return 'off';
     if (use === 'review' && kind !== 'review') return 'reviews-only';
-    if (isSignedIn(id) === false) return 'signed-out';
-    if (canDo(id, kind) === false || (opts.sees && canSee(id) === false)) return 'cannot';
+    if (isSignedIn(id, access) === false) return 'signed-out';
+    if (canDo(id, kind, access) === false || (opts.sees && canSee(id) === false)) return 'cannot';
     return canStart(quota.get(id), pauseLimits(org, id)) ? null : 'limit';
   };
-  const all = listSubscriptions().map((s) => ({ id: s.id, why: passed(s.id), known: canDo(s.id, kind) === true }));
+  const all = listSubscriptions().map((s) => ({ id: s.id, why: passed(s.id), known: canDo(s.id, kind, access) === true }));
   const same = (id: string) => opts.author !== undefined && sameMaker(id, opts.author);
   const free = all.filter((s) => !s.why && !(opts.onlyOthers && same(s.id)));
   // of those that are free: another vendor before the author's own, one that surely can before one that may

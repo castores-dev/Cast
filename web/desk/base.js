@@ -207,11 +207,17 @@ function windowsOf(s) {
     q.seven_day_util != null && { kind: 'seven_day', name: t('{n} 天', { n: q.long_days ?? 7 }), used: q.seven_day_util, reset: q.seven_day_resets_at },
   ].filter(Boolean).map((w) => ({ ...w, at: s.pauseAt[w.kind] }));
 }
+// What keeps it from starting: for everybody, or only where a project holds its agents in.
+const troubleOf = (s) => {
+  const a = accounts?.[s.id];
+  return a?.trouble ? { trouble: a.trouble } : (state.permissions.access === 'project' && a?.installed && a.held) || {};
+};
 // why nothing starts on it right now, in a word or two; '' = it is in use
 function restingWhy(s) {
   const q = state.quota.find((x) => x.runtime === s.id);
   if (accounts?.[s.id] && !accounts[s.id].installed) return t('未安装');
-  if (accounts?.[s.id]?.trouble) return accounts[s.id].fix ? t('未设置') : t('无法启动');
+  const { trouble, fix } = troubleOf(s);
+  if (trouble) return fix ? t('未设置') : t('无法启动');
   if (accounts?.[s.id] && !accounts[s.id].loggedIn) return t('未登录');
   if (s.use === 'off') return t('已停用');
   return q?.limited || q?.held ? t('已到上限') : '';

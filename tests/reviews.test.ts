@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -181,4 +182,45 @@ test('a task: one review, one more look at the fixes, and no third', async () =>
   const bodies = (await db.query(`SELECT body FROM messages WHERE kind = 'report' AND task_id = $1 ORDER BY id`, [id])).rows.map((r) => r.body);
   assert.match(bodies[0], /必须修（1）：\n- order\.js:12 重复下单\n  触发：断网后再点一次提交[\s\S]*派一次复查/);
   assert.match(bodies[1], /这已经是复查，不再审查/);
+});
+
+test('without limits: an agent can neither push nor approve, and releases go out by themselves if the CEO wants that', async () => {
+  const { savePermissions } = await import('../src/project.ts');
+  const { noPushTo, pushBranch } = await import('../src/git.ts');
+  const post = (path: string, body: object, headers = {}) => fetch(`${base}/api/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  assert.deepEqual(loadOrg('demo').permissions, { access: 'project', release: 'ask' }, 'a project from before stays as it was');
+  savePermissions('demo', { access: 'full' });
+  let id = 0;
+  try {
+    fake.script('reviewer', async () => ({ resultText: json({}) }));
+    id = await release('free.js', 'free\n');
+    await reviewed(id);
+    const go = { answers: { deploy: { option: 'go' } } };
+    assert.equal((await post(`decisions/${id}/answer`, go)).status, 403, 'a command says not which page it comes from');
+    assert.equal((await post('projects/demo/permissions', { release: 'auto' })).status, 400);
+    assert.equal((await cardOf(id)).status, 'open');
+
+    // what an agent starts cannot push to the repository of the project, and reads why; the coordinator can
+    const env = { ...process.env, ...(await noPushTo(paths('demo').repo)) };
+    const push = spawnSync('git', ['push', 'origin', 'HEAD:main'], { cwd: tree(), env, encoding: 'utf8' });
+    assert.notEqual(push.status, 0);
+    assert.match(push.stderr, /needs-the-approval-of-the-user/);
+    assert.equal(spawnSync('git', ['fetch', 'origin'], { cwd: tree(), env }).status, 0);
+    assert.match(await pushBranch(tree(), 'coord/web'), /up-to-date/);
+
+    const set = await post('projects/demo/permissions', { release: 'auto' }, { Origin: base });
+    assert.deepEqual([set.status, loadOrg('demo').permissions], [200, { access: 'full', release: 'auto' }]);
+    fake.script('reviewer', async () => ({ resultText: json({ must_fix: [bug] }) }), async () => ({ resultText: json({}) }));
+    const bad = await release('auto.js', 'one\n');
+    await reviewed(bad);
+    assert.equal((await cardOf(bad)).status, 'open', 'with something to fix it waits for the CEO');
+    const good = await release('auto.js', 'two\n');
+    const gone = await waitFor(async () => { const d = await cardOf(good); return d.status === 'answered' && d; }, 'the release');
+    assert.equal(gone.answer?.answers?.deploy?.option, 'go');
+    await waitFor(async () => sh(paths('demo').repo, 'rev-parse', 'origin/main') === (gone.action as any).sha, 'it is live');
+    const said = (await db.query(`SELECT body FROM messages WHERE body ~ $1`, [`#${good}[^0-9]`])).rows.map((r) => r.body).join('\n');
+    assert.match(said, /项目设置（自动上线）/, 'nobody is told that the CEO has said so');
+  } finally {
+    savePermissions('demo', { access: 'project', release: 'ask' });
+  }
 });

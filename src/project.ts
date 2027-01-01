@@ -20,6 +20,10 @@ import { disableAgentsExcept, getAgentByName, requestWake, upsertAgent, upsertPr
 // One that is no longer on this machine counts as switched off; it must not keep the file from loading.
 const subscriptionId = z.string().refine(looksLikeId, 'not a runtime: the id of a command line tool, or a further account like claude-2');
 
+// How far an agent's hands reach: see `permissions` below.
+export const ACCESS = ['full', 'project'] as const;
+export type Access = (typeof ACCESS)[number];
+
 // Which subscription runs an agent, on which model and with how much thinking.
 const runSettings = {
   runtime: subscriptionId.default('claude'),
@@ -112,6 +116,17 @@ const orgSchema = z.object({
   // How the agents' context is looked after. task_files: every task has a file that Cast keeps (task-file.ts).
   // tidy_logs: old logs are compressed and, once the CEO has said yes to it, deleted (old-logs.ts).
   context: z.object({ task_files: z.boolean().default(true), tidy_logs: z.boolean().default(true) }).default({ task_files: true, tidy_logs: true }),
+  // What the agents may do, for the user to say (the dashboard's page "Permissions"). A new project starts without limits
+  // (new-project.ts); one from before there was a choice stays as it was until its user changes it.
+  permissions: z
+    .object({
+      // full: all that the user can do on this computer. project: the files of the project, the commands in
+      // `allowed_bash`, and the network for members with `allow_network`
+      access: z.enum(ACCESS).default('project'),
+      // ask: every release waits for the CEO's yes. auto: it goes out once the review finds nothing that must be fixed
+      release: z.enum(['ask', 'auto']).default('ask'),
+    })
+    .default({ access: 'project', release: 'ask' }),
   protected_paths: z.array(z.string()).default([]),
   denied_paths: z.array(z.string()).default(['**/.env', '**/.env.*']),
   allowed_bash: z.array(z.string()).default([]),
@@ -174,7 +189,7 @@ export function accountFor(org: Org, runtime: string, what: 'work' | 'review' = 
   const all = listSubscriptions().map((s) => s.id).filter((id) => vendorOf(id) === vendor);
   const on = (id: string) => [what, 'full'].includes(runtimeUse(org, id));
   const these = [...asked, ...(own && vendorOf(own) === vendor ? [own] : []), ...all].filter(on);
-  return these.find((id) => isSignedIn(id) !== false) ?? these[0] ?? runtime;
+  return these.find((id) => isSignedIn(id, org.permissions.access) !== false) ?? these[0] ?? runtime;
 }
 
 export function pauseLimits(org: Org, runtime: string): PauseLimits {
@@ -213,6 +228,21 @@ export function saveSubscription(projectId: string, runtime: string, s: Subscrip
       if (typeof value !== 'number' || !(value >= 0.1 && value <= 1)) throw new Error('额度上限要在 10% 到 100% 之间');
       doc.setIn(['limits', 'by_runtime', runtime, key], value);
     }
+  });
+}
+
+export type PermissionSettings = { access?: Access; release?: Org['permissions']['release']; commands?: string[] };
+
+export function savePermissions(projectId: string, { access, release, commands }: PermissionSettings): void {
+  const org = loadOrg(projectId);
+  if (access !== undefined && !ACCESS.includes(access)) throw new Error('权限只能是 full 或 project');
+  if (release !== undefined && !['ask', 'auto'].includes(release)) throw new Error('上线只能是 ask 或 auto');
+  // a command as it is typed: the rule for it lets through whatever follows
+  const rules = commands?.map((c) => String(c).trim()).filter(Boolean).map((c) => (/[:*]/.test(c) ? c : `${c}:*`));
+  if (rules?.some((c) => c.length > 200 || /[()\n]/.test(c))) throw new Error('命令不合法');
+  editOrgFile(projectId, (doc) => {
+    for (const [key, value] of Object.entries({ access, release })) if (value !== undefined) doc.setIn(['permissions', key], value);
+    if (rules && rules.join('\n') !== org.allowed_bash.join('\n')) doc.setIn(['allowed_bash'], doc.createNode([...new Set(rules)]));
   });
 }
 

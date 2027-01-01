@@ -19,7 +19,7 @@ export function behind(cmdFile: string, text = readFileSync(cmdFile, 'utf8')): s
   return /\.exe$/i.test(file) ? [file] : null;
 }
 
-const ENDINGS = ['.exe', '.cmd']; // in the order Windows goes by
+export const ENDINGS = ['.exe', '.cmd']; // in the order Windows goes by
 export function programOf(bin: string, path = process.env.PATH ?? ''): string[] {
   const names = extname(bin) ? [bin] : ENDINGS.map((e) => bin + e);
   const dirs = isAbsolute(bin) || /[\\/]/.test(bin) ? [''] : path.split(delimiter).filter(Boolean).map((d) => d.replace(/^"|"$/g, ''));

@@ -64,7 +64,7 @@ On the command line, with a ready-made team (`solo`, `standard` or `layered`):
 npm run new-project -- my-app https://github.com/you/my-app.git standard
 ```
 
-Team, rules, limits and allowed commands are in `projects/<name>.yaml`. Most of it can be changed under **Settings**.
+Team, rules, limits and permissions are in `projects/<name>.yaml`. Most of it can be changed under **Settings**.
 
 ## Running
 
@@ -116,14 +116,34 @@ For push notifications, set `NOTIFY` to `bark`, `ntfy` or `telegram`. See [.env.
 ## Security
 
 > [!WARNING]
-> Agents run under your user account with a command allowlist, without a sandbox. An allowed test command can execute any code in the project. Use Cast only with projects you trust.
+> Agents have no limits by default. They run under your user account: they can read and change every file that you can open on this computer, keys and signed-in accounts included, run any command and go online. Agents make mistakes, and a web page or a file in the repository can mislead them. Use Cast only with projects you trust, and limit the agents where you need to.
 
-- **Isolation:** Agents work in separate clones under `workspaces/`. Your checkout changes only if you connect a local folder and approve a release.
-- **Releases:** `git push` is denied for agents. The coordinator pushes `main` after your approval.
-- **Secrets:** Reading `.env` files is denied, and the coordinator's own variables are not passed to agents. Keep secrets out of the repository and `projects/*.yaml`.
-- **Commands:** The allowlist is `allowed_bash` in `projects/<name>.yaml`.
+**Settings → Permissions** has two settings for each project. They count from the next run on:
+
+| Setting | Options |
+|---|---|
+| Files, commands, network | **No limits** (default for new projects) or **This project only** |
+| Release | **After my approval** (default) or **Automatic** |
+
+With **This project only**, each CLI is held in its own way:
+
+- **Claude Code:** Reads and writes its own worktree and temporary files, reads the worktrees of the other members, uses Git and runs the commands you list. It cannot read `.env` or sign-in files. There is no sandbox: an allowed test command can execute any code in the project.
+- **Codex:** Runs in its own sandbox, and its commands have no network. On Linux and Windows it does not write code or commit, only reviews and research.
+- **Other CLIs:** Run in a macOS sandbox. Not available on Linux and Windows.
+- **Network access:** Turned on for each member under **Settings → Members**.
+
+**Releases:**
+
+- **After my approval:** Cast pushes `main` once you have approved. A `git push` of an agent fails, and decisions and permissions are only accepted from the dashboard page. This stops mistakes, not an agent that sets out to get around it. For more certainty, choose **This project only**.
+- **Automatic:** A release goes out as soon as the cross review finds nothing that must be fixed. If it finds something or breaks off, the decision is yours. With no other vendor available there is no review, and the release goes out at once.
+
+**Also:**
+
+- **Isolation:** Agents work in separate clones under `workspaces/`. Cast updates your checkout only if you connect a local folder, and only with a release.
+- **Secrets:** The variables of Cast itself are not passed to agents. Keep secrets out of the repository and `projects/*.yaml`.
 - **Preview:** The start command runs the project's code under your user account, as it would in a terminal. The page is served on a port of its own, where the dashboard is reachable, and cannot send requests to the dashboard.
 - **Suggested teams:** The proposal uses file and folder names, sizes and commit counts. File contents are not read.
+- **Earlier projects:** Projects created with 0.2 or before stay at **This project only** until you change it.
 
 Report vulnerabilities through [SECURITY.md](../SECURITY.md).
 
@@ -134,8 +154,8 @@ Report vulnerabilities through [SECURITY.md](../SECURITY.md).
 - Drag the subscriptions into order under **Settings → Subscriptions**. A one-off task goes to the first one that can do it and has quota left. When it runs out half-way, the next one goes on in the same branch. The task lists the subscriptions that were passed over, and why.
 - The main agent runs on the first subscription that can carry it, or on the one chosen under **Settings → Members**. When that one reaches its limit or is switched off, the next takes over with a handoff note and the recent conversation, while the other agents keep working.
 - What a subscription can do (code, reviews, research, web search, pictures) is read from its CLI, or found out on first use.
-- Web pages are read by a separate one-off agent that sees only its instructions: no files, no commands. The agent that asked gets the result.
-- New projects stop at 80% of the 5-hour and 7-day limits. Change this under **Settings → Subscriptions**.
+- A web search can go to a separate one-off agent, and the agent that asked gets the result. With **This project only**, that one sees nothing but its instructions: no files, no commands.
+- New projects use your plan up to its limit. To keep a part for yourself, set a limit for the 5-hour and the 7-day window under **Settings → Subscriptions**.
 - Check the terms of your plan before you run agents around the clock. Do not connect plans that prohibit automated use.
 
 ### Models of other vendors
@@ -162,7 +182,7 @@ No account at Anthropic is needed. Several vendors serve their models to Claude 
 
 ### Other CLIs
 
-**Experimental, macOS only.** Any CLI that speaks the [Agent Client Protocol](https://agentclientprotocol.com) can be added under **Add an account**: choose it from the list, or enter the command that starts it as an ACP agent. It takes one-off tasks and reviews, and can be the main agent if it can resume sessions and reach the agent tools. It runs inside a macOS sandbox: of your files it can read only the worktree and write only its own branch, and its commands have no network. None of these CLIs has been tried with a real account yet, and they report no usage.
+**Experimental.** Any CLI that speaks the [Agent Client Protocol](https://agentclientprotocol.com) can be added under **Add an account**: choose it from the list, or enter the command that starts it as an ACP agent. It takes one-off tasks and reviews, and can be the main agent if it can resume sessions and reach the agent tools. Each account has a home folder of its own; the dashboard shows the command to sign in. With **This project only** it runs inside a macOS sandbox: of your files it can read only the worktree and write only its own branch, and its commands have no network. It is not available there on Linux and Windows. None of these CLIs has been tried with a real account yet, and they report no usage.
 
 Cast is not affiliated with, endorsed by or supported by any of these vendors.
 
@@ -185,17 +205,17 @@ Cast is not affiliated with, endorsed by or supported by any of these vendors.
 | `web/desk/` | Dashboard |
 | `web/` | Previous dashboard |
 | `templates/` | Role prompts and ready-made teams |
-| `projects/<name>.yaml` | Team, rules, limits and allowed commands of a project |
+| `projects/<name>.yaml` | Team, rules, limits and permissions of a project |
 | `workspaces/<name>/` | Clones, worktrees, shared memory and logs |
 
 ## Limitations
 
-Cast 0.2 is an early release, used daily on macOS with one production project.
+Cast 0.3 is an early release, used daily on macOS with one production project.
 
 - Releases push to `main`. Pull requests are planned.
-- On Linux and Windows, Codex does not write code or commit: team members that do need Claude Code there.
-- On Windows 11 24H2 or later with current updates, Codex can read the project and nothing else of yours, as on macOS. On earlier versions, Windows 10 included, its sandbox has to be set up once with `npm run codex:sandbox`, which asks for an administrator. It then keeps Codex out of your user folder, but not out of files that every user of the computer can read, such as those on a second drive. Codex used outside Cast with the same sandbox opens your user folder to it, except for sign-ins. Only one Codex account can be used there.
-- Other CLIs are experimental and work on macOS only.
+- In a project with **This project only**, Codex does not write code or commit on Linux and Windows: members that do need Claude Code there, or **No limits**.
+- In such a project on Windows 11 24H2 or later with current updates, Codex can read the project and nothing else of yours, as on macOS. On earlier versions, Windows 10 included, its sandbox has to be set up once with `npm run codex:sandbox`, which asks for an administrator. It then keeps Codex out of your user folder, but not out of files that every user of the computer can read, such as those on a second drive. Codex used outside Cast with the same sandbox opens your user folder to it, except for sign-ins. Only one Codex account can be used there.
+- Other CLIs are experimental.
 - Preview is for web pages. Pictures need macOS, or an installed Chrome, Edge or Chromium.
 - Role prompts and tool responses are in Chinese. Agents write in the project language.
 - Linux and Windows are covered by automated tests, not by daily use. The tests run on Windows 11 and Windows Server; Windows 10 has not been tried yet.

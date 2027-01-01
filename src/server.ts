@@ -13,7 +13,7 @@ import { answerSchema, checkAnswer, formatIssues, type Answer } from './decision
 import { applyOrg, orgDraft, orgTemplates, OrgChanged, planOrg, type Plan } from './org-edit.ts';
 import { DIRECTOR, MAX_LEVELS } from './org-tree.ts';
 import { mainNow, mainOrder } from './main-agent.ts';
-import { agentSettings, agentsOn, currentOrg, initProject, listOrgIds, loadOrg, mayStart, pauseLimits, roles, roleWords, runtimeUse, saveAgentSettings, saveSubscription, type Org } from './project.ts';
+import { agentSettings, agentsOn, currentOrg, initProject, listOrgIds, loadOrg, mayStart, pauseLimits, roles, roleWords, runtimeUse, saveAgentSettings, savePermissions, saveSubscription, type Org } from './project.ts';
 import { notifierFromEnv, push } from './notify.ts';
 import { onlyOwnPages } from './origin.ts';
 import { occupancy } from './memory-budget.ts';
@@ -38,7 +38,7 @@ import { MAX_ANSWER, readyMade, suggest, type Pace } from './suggest.ts';
 import { KINDS } from './kinds.ts';
 import { underReview } from './reviews.ts';
 import { usualFor, usualReview } from './routing.ts';
-import { addRuntime, FENCED, runtimes } from './runtimes/catalog.ts';
+import { addRuntime, runtimes } from './runtimes/catalog.ts';
 import { which } from './runtimes/program.ts';
 import { abilitiesOf, addSubscription, canLead, listSubscriptions, loginCommand, modelsOf, nameOf, orderSubscriptions, removeSubscription, renameSubscription } from './subscriptions.ts';
 import type { Scheduler } from './scheduler.ts';
@@ -84,13 +84,18 @@ const LOOK_FOR_MS = 20_000;
 
 // Every command line tool that can be connected, and whether it is on this machine. The two with an adapter of
 // their own can be moved by a setting, so for them this is not looked up here: /accounts knows.
-const toolsHere = () => Object.fromEntries(Object.entries(runtimes()).map(([id, { acp, ...r }]) => [id, { ...r, ...(acp && { command: acp.join(' '), here: which(acp[0]) !== null, offered: FENCED }) }]));
+const toolsHere = () => Object.fromEntries(Object.entries(runtimes()).map(([id, { acp, ...r }]) => [id, { ...r, ...(acp && { command: acp.join(' '), here: which(acp[0]) !== null, offered: true }) }]));
+
+// Agents without limits reach this server, too. What is the CEO's alone is taken from the dashboard only: a browser says
+// which page sent a request, a command does not. That stops an agent that tries what is at hand, not one set on lying.
+const fromPage = (req: Request, org: Org): boolean => org.permissions.access !== 'full' || req.headers.origin !== undefined;
+const ONLY_THERE = '只有用户能在看板上做这件事';
 
 // The subscriptions of this machine, and what this project may use of each.
 const subscriptionsFor = (org: Org) =>
   listSubscriptions().map(({ id, vendor, name, named, home }) => {
     const limits = pauseLimits(org, id);
-    return { id, vendor, name, named, extra: home !== null, login: loginCommand(id), can: abilitiesOf(id, KINDS), models: modelsOf(id), leads: canLead(id), use: runtimeUse(org, id), agents: agentsOn(org, id), pauseAt: { five_hour: limits.pause_at_utilization, seven_day: limits.pause_at_weekly_utilization } };
+    return { id, vendor, name, named, extra: home !== null, login: loginCommand(id), can: abilitiesOf(id, KINDS, org.permissions.access), models: modelsOf(id), leads: canLead(id), use: runtimeUse(org, id), agents: agentsOn(org, id), pauseAt: { five_hour: limits.pause_at_utilization, seven_day: limits.pause_at_weekly_utilization } };
   });
 
 // The agents' tools (stateless: one server per request, identity from the bearer token).
@@ -218,6 +223,7 @@ export function createApp(
       workers: await listWorkers(db, id, 30),
       runtimes: toolsHere(),
       subscriptions: subscriptionsFor(org),
+      permissions: { ...org.permissions, commands: org.allowed_bash },
       roles: roles(org),
       bosses: Object.fromEntries(org.leads.map((l) => [l.name, l.reports_to])),
       words: roleWords(org),
@@ -432,7 +438,7 @@ export function createApp(
   // Whether each vendor's CLI is there and signed in, and on which plan.
   api.get('/accounts', async (_req, res) => {
     const accounts = (await scheduler?.accounts()) ?? {};
-    res.json(Object.fromEntries(Object.entries(accounts).map(([id, a]) => [id, a && { installed: a.installed, loggedIn: a.loggedIn, plan: a.plan, at: a.at, trouble: a.trouble, fix: a.fix }])));
+    res.json(Object.fromEntries(Object.entries(accounts).map(([id, a]) => [id, a && { installed: a.installed, loggedIn: a.loggedIn, plan: a.plan, at: a.at, trouble: a.trouble, held: a.held && { trouble: a.held.trouble, fix: a.held.fix } }])));
   });
 
   // The subscriptions of this machine: a further account at a vendor, a name of the CEO's own, one that goes.
@@ -472,6 +478,23 @@ export function createApp(
     }
     await logEvent(db, req.params.id, null, 'subscription.changed', { runtime: req.params.runtime, use, five_hour, seven_day });
     emitChange({ projectId: req.params.id, type: 'settings' });
+    void scheduler?.tick();
+    res.json({ ok: true });
+  });
+
+  // What the agents may do, and whether a release waits for the CEO.
+  api.post('/projects/:id/permissions', async (req, res) => {
+    const id = String(req.params.id);
+    const { access, release, commands } = req.body ?? {};
+    try {
+      if (!fromPage(req, loadOrg(id))) throw new Error(ONLY_THERE);
+      savePermissions(id, { access, release, ...(Array.isArray(commands) && { commands }) });
+    } catch (e: any) {
+      res.status(400).json({ error: String(e?.message ?? e) });
+      return;
+    }
+    await logEvent(db, id, null, 'permissions.changed', { access, release, commands });
+    emitChange({ projectId: id, type: 'settings' });
     void scheduler?.tick();
     res.json({ ok: true });
   });
@@ -579,6 +602,10 @@ export function createApp(
     const d = await getDecision(db, Number(req.params.id));
     if (!d || d.level !== 'ceo' || d.status !== 'open') {
       res.status(404).json({ error: '没有这张待你决定的卡' });
+      return;
+    }
+    if (!fromPage(req, currentOrg(d.project_id))) {
+      res.status(403).json({ error: ONLY_THERE });
       return;
     }
     const parsed = answerSchema.safeParse(req.body);

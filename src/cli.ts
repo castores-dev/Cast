@@ -47,13 +47,14 @@ async function main(): Promise<void> {
     if (command === 'new') {
       const language = languages.find((l) => rest.slice(1).includes(l)) ?? TERMINAL;
       const team = rest.slice(1).find((x) => x !== language) ?? 'solo';
-      const { org, commands } = await createProject({ id: project, repo: rest[0], team, language }, db);
+      const { org } = await createProject({ id: project, repo: rest[0], team, language }, db);
       await report(db, org);
       await kickoff(db, org.id);
       console.log(
-        commands.length
-          ? say(`The agents may run: ${commands.join(', ')}`, `Agent 可以运行：${commands.join('、')}`)
-          : say('No test command was recognised. Add it under allowed_bash.', '没有认出测试命令，请自己写到 allowed_bash 里。'),
+        say(
+          'The agents have no limits: they may use all files of this computer, run commands and go online. Releases wait for your yes. Change it under Settings → Permissions.',
+          'Agent 没有限制：可以使用这台电脑上的所有文件、运行命令、联网。上线要你批准。可在“设置 → 权限”里修改。',
+        ),
       );
       console.log(say(`Look through projects/${org.id}.yaml, then run: npm start`, `看一眼 projects/${org.id}.yaml，然后运行：npm start`));
     }

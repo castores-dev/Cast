@@ -12,6 +12,7 @@ import { nowIn } from '../src/progress.ts';
 import { condenseLog } from '../src/runlog.ts';
 import { AcpRuntime, answerTo, printedBy, teamTool } from '../src/runtimes/acp.ts';
 import { NoProgram, programOf } from '../src/runtimes/program.ts';
+import { onWindows } from '../src/runtimes/start.ts';
 import type { RunRequest } from '../src/runtimes/types.ts';
 
 // The whole way: a tool that is a script on Node, in the real sandbox. tests/acp-agent.mjs plays the tool.
@@ -23,11 +24,13 @@ const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user
 
 before(() => {
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'acp-')));
-  mkdirSync((process.env.TMPDIR = join(dir, 'tmp'))); // what stays behind there is ours, whoever else is running
+  mkdirSync(join(dir, 'tmp')); // what stays behind there is ours, whoever else is running
+  for (const name of ['TMPDIR', 'TEMP', 'TMP']) process.env[name] = join(dir, 'tmp');
   mkdirSync(join(dir, 'tool'));
   tool = join(dir, 'tool', 'sometool');
-  copyFileSync(new URL('./acp-agent.mjs', import.meta.url), tool);
-  chmodSync(tool, 0o755);
+  copyFileSync(new URL('./acp-agent.mjs', import.meta.url), onWindows ? `${tool}.mjs` : tool);
+  if (onWindows) writeFileSync(`${tool}.cmd`, '@node "%~dp0\\sometool.mjs" %*\r\n'); // as npm puts it there
+  else chmodSync(tool, 0o755);
   writeFileSync(join(dir, 'tool', 'package.json'), '{"type":"module"}');
   const repo = join(dir, 'repo');
   tree = join(dir, 'tree');
@@ -91,6 +94,36 @@ test('only a search goes online, and a search that looked nothing up is none', {
   const strayed = await run('stray');
   assert.deepEqual([strayed.isError, strayed.limited ?? false], [true, false]);
   assert.match(strayed.error!, /went online/);
+});
+
+test('a project without limits: in no fence, on any system, and nothing is refused', async () => {
+  git(tree, 'rm', '-qf', '--ignore-unmatch', 'b.txt');
+  git(tree, 'commit', '-q', '--allow-empty', '-m', 'without b');
+  const before = git(tree, 'rev-parse', 'HEAD');
+  const gitconfig = join(dir, 'gitconfig');
+  writeFileSync(gitconfig, '[user]\n\tname = t\n');
+  process.env.GIT_CONFIG_GLOBAL = gitconfig;
+  // a review may do all of it, too: what it is there for stands in the task
+  const out = await run('work', { access: 'full', kind: 'review', permissionMode: 'dontAsk' }).finally(() => delete process.env.GIT_CONFIG_GLOBAL);
+  assert.equal(out.error, undefined);
+  const seen = JSON.parse(out.resultText!);
+  assert.match(seen.prompt, /without a sandbox[\s\S]*THE ROLE[\s\S]*THE TASK/);
+  assert.deepEqual([seen.a.trim(), seen.env, seen.home, seen.edit, seen.fetch, seen.commit], ['hello', 'SECRET=1', 'written', 'yes', 'yes', 'done']);
+  assert.notEqual(git(tree, 'rev-parse', 'HEAD'), before);
+
+  const found = await run('search', { access: 'full', kind: 'search' });
+  assert.deepEqual([found.resultText, found.cannot], ['{"status":"done","summary":"looked it up, yes to commands"}', undefined]);
+  assert.equal((await run('guess', { access: 'full', kind: 'search' })).cannot, true, 'a search still has to look something up');
+  assert.equal((await run('guess', { access: 'full' })).cannot, undefined);
+  const stop = new AbortController();
+  setTimeout(() => stop.abort(), 1000);
+  assert.equal((await run('hang', { access: 'full', signal: stop.signal })).error, 'killed (timeout or pause)');
+});
+
+test('where there is no fence, only projects without limits have it', { skip: process.platform === 'darwin' ? 'macOS has one' : false }, async () => {
+  const { loggedIn, held } = await runtime('guess').account();
+  assert.deepEqual([loggedIn, Boolean(held?.trouble)], [true, true]);
+  assert.match((await run('work')).error!, /limits its agents/);
 });
 
 test('pictures come out of its answer or out of the files it wrote', { skip }, async () => {

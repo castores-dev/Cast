@@ -18,7 +18,7 @@ export function mainOrder(org: Org): string[] {
 // Why it cannot go on with this one; null: it can.
 export function whyNotOn(org: Org, runtime: string, quota: Map<string, QuotaRow>): 'off' | 'signed-out' | 'limit' | null {
   if (runtimeUse(org, runtime) !== 'full' || !canLead(runtime)) return 'off';
-  if (isSignedIn(runtime) === false) return 'signed-out';
+  if (isSignedIn(runtime, org.permissions.access) === false) return 'signed-out';
   return mayStart(org, runtime, quota.get(runtime)) ? null : 'limit';
 }
 

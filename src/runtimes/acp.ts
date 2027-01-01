@@ -1,17 +1,19 @@
 import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { copyFileSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { spawn } from 'cross-spawn';
+import { FENCED } from './catalog.ts';
 import { agentEnv } from './env.ts';
 import { historyOf } from './history.ts';
 import { NoProgram, programOf, which } from './program.ts';
+import { homeEnv, makeHome } from './home.ts';
 import { KEYCHAINS, SANDBOX_EXEC, seatbelt } from './seatbelt.ts';
 import { skillsOfHome, type OwnSkill } from './own-skills.ts';
+import { onWindows, start, stop } from './start.ts';
 import type { Account, Model, ProbeResult, RunOutcome, RunRequest, Runtime } from './types.ts';
 
 // Drives any command line tool that speaks the Agent Client Protocol (https://agentclientprotocol.com, version 1):
@@ -19,12 +21,12 @@ import type { Account, Model, ProbeResult, RunOutcome, RunRequest, Runtime } fro
 // one run of a standing one, whose session the tool keeps in its home directory until the next run.
 //
 // The protocol lets an agent ask before it does something, but does not make it: what a run may touch is up to
-// the tool. So the whole tool runs inside a fence of ours (seatbelt.ts), which only macOS has. Elsewhere none is
-// started. Each account has a home directory of its own, and the user signs in there: the tool never sees the
-// user's real one, and nothing a run does can change the settings the user has for the same tool.
+// the tool. So where a project holds its agents in, the whole tool runs inside a fence of ours (seatbelt.ts), which only
+// macOS has; elsewhere such a project does without these tools. A project without limits needs no fence. Each account
+// has a home directory of its own, and the user signs in there: the settings the user has for the same tool stay apart.
 
 const DENIED = ['**/.env', '**/.env.*'];
-const ONLY_MAC = 'only on macOS for now: elsewhere nothing would keep this tool from reading your files';
+const ONLY_MAC = 'This project limits its agents, and that works with this tool on macOS only';
 const SIGNED_OUT = -32000; // the protocol's code for "sign in first"
 const LIMITED = /usage.?limit|rate.?limit|too many requests|quota|out of credits|(no|insufficient|not enough).{0,20}credits|premium requests|\b(429|402)\b/i;
 // What the user's shell may hold for other programs. An API key would also win over the subscription and be billed by use.
@@ -37,14 +39,16 @@ const NO_SESSION_TEXT = /(session|conversation)\b.{0,80}(not found|not exist|unk
 const IMAGES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif' };
 const TEAM = 'team'; // next to the protocol's kinds of calls: one of the coordinator's tools
 
-type May = { write: boolean; online: boolean; commands: boolean; standing?: boolean };
+// free: nothing is refused; search: it is there to look something up
+type May = { write: boolean; online: boolean; commands: boolean; standing?: boolean; free?: boolean; search?: boolean };
+const NOTHING: May = { write: false, online: false, commands: false };
 type Update = { sessionUpdate: string; [k: string]: any };
 
 // The answer to "may I?". The fence holds whatever is said here; this keeps a run from wasting steps on what it
 // cannot do, and is what keeps it off the web, where the tool itself has to be let through to its vendor. A call that
 // says nothing about itself may go there, too: a standing agent, which reads the whole project, is refused those.
 export function answerTo(kind: string, options: { optionId: string; kind: string }[], may: May): object {
-  const no = (['edit', 'delete', 'move'].includes(kind) && !may.write) || (kind === 'fetch' && !may.online) || (kind === 'execute' && !may.commands) || (kind === 'other' && may.standing);
+  const no = !may.free && ((['edit', 'delete', 'move'].includes(kind) && !may.write) || (kind === 'fetch' && !may.online) || (kind === 'execute' && !may.commands) || (kind === 'other' && may.standing));
   const pick = (no ? ['reject_once', 'reject_always'] : ['allow_once', 'allow_always']).map((k) => options.find((o) => o.kind === k)).find(Boolean);
   return { outcome: pick ? { outcome: 'selected', optionId: pick.optionId } : { outcome: 'cancelled' } };
 }
@@ -141,12 +145,16 @@ class Line {
 }
 
 // What the fence means for the work, so that no step is wasted on finding out.
-const ABOUT = ({ write, online, commands, standing }: May) =>
+const ABOUT = ({ write, online, commands, standing, free }: May) =>
   [
-    'You work in a sandbox. Nothing outside the workspace can be read; temporary files go to $TMPDIR.',
-    write ? 'You can commit to the branch that is checked out, and to no other.' : 'The workspace is read-only.',
-    online ? 'You may search and read the web, and do nothing else.' : 'You have no network, local servers included, and must not use web tools.',
-    commands ? '' : 'You cannot run commands.',
+    ...(free
+      ? ['You work without a sandbox, with the rights of the user: you can read and change files, run commands and go online.', 'What you change in the workspace you commit to the branch that is checked out, and to no other.']
+      : [
+          'You work in a sandbox. Nothing outside the workspace can be read; temporary files go to $TMPDIR.',
+          write ? 'You can commit to the branch that is checked out, and to no other.' : 'The workspace is read-only.',
+          online ? 'You may search and read the web, and do nothing else.' : 'You have no network, local servers included, and must not use web tools.',
+          commands ? '' : 'You cannot run commands.',
+        ]),
     standing
       ? 'What you do reach are the tools of the MCP server "coord". Nobody can answer you in here: ask and report through them.'
       : 'Nobody can answer questions: decide yourself and say so in the result.',
@@ -279,11 +287,13 @@ export class AcpRuntime implements Runtime {
 
   // Starts the tool in its fence, and leaves nothing behind but the account's home directory.
   private async open<T>(job: Job, what: (t: Talk) => Promise<T>): Promise<T> {
-    if (process.platform !== 'darwin') throw new Error(ONLY_MAC);
+    const fenced = !job.may.free && (FENCED || job.cwd !== null);
+    if (fenced && !FENCED) throw new Error(ONLY_MAC);
     // two directories: what a run may write to, and the program it runs on, which it may not
     const [scratch, own] = ['castores-run-', 'castores-cli-'].map((n) => realpathSync(mkdtempSync(join(tmpdir(), n))));
     let child: ChildProcess | undefined;
     const kill = () => {
+      if (onWindows) return void (child && stop(child));
       try {
         process.kill(-child!.pid!, 'SIGTERM'); // with everything it has started
       } catch {
@@ -291,21 +301,19 @@ export class AcpRuntime implements Runtime {
       }
     };
     try {
-      const program = programOf(this.command[0], own);
       const cwd = realpathSync(job.cwd ?? scratch);
-      if (program.pack && `${program.pack}/`.startsWith(`${cwd}/`)) throw new NoProgram(`${this.command[0]} lies in the project itself, where a run could change it`, true);
-      mkdirSync(this.home, { recursive: true, mode: 0o700 });
-      const fence = seatbelt({
-        bin: program.bin, pack: program.pack, cwd, write: job.may.write, git: job.cwd ? await historyOf(cwd) : null, scratch,
-        own: { read: [this.home, ...KEYCHAINS], write: [this.home] },
-        readable: [...program.readable, ...(job.addDirs ?? [])], denied: job.denied ?? DENIED, port: job.team ? Number(new URL(job.team.url).port) : null,
-      });
+      makeHome(this.home);
+      const program = fenced ? await this.held(job, cwd, scratch, own) : [this.command[0]];
       const clean = Object.fromEntries(Object.entries(agentEnv()).filter(([k]) => !NOT_FOR_IT.test(k)));
-      // git and npm give up on a config they may not read
-      const env: NodeJS.ProcessEnv = { ...clean, ...job.env, HOME: this.home, TMPDIR: scratch, GIT_CONFIG_GLOBAL: '/dev/null', NPM_CONFIG_USERCONFIG: '/dev/null', npm_config_cache: join(scratch, 'npm') };
+      const ofGit = [process.env.GIT_CONFIG_GLOBAL, join(homedir(), '.gitconfig')].find((f) => f && existsSync(f)); // the home directory is another one
+      const env: NodeJS.ProcessEnv = {
+        ...clean, ...job.env, ...homeEnv(this.home), TMPDIR: scratch, ...(onWindows && { TEMP: scratch, TMP: scratch }),
+        // git and npm give up on a config they may not read
+        ...(fenced ? { GIT_CONFIG_GLOBAL: '/dev/null', NPM_CONFIG_USERCONFIG: '/dev/null', npm_config_cache: join(scratch, 'npm') } : ofGit && { GIT_CONFIG_GLOBAL: ofGit }),
+      };
       // the coordinator's tools, and the token for them, are not for a proxy
       if (job.team) env.NO_PROXY = env.no_proxy = [env.NO_PROXY ?? env.no_proxy, new URL(job.team.url).hostname].filter(Boolean).join(',');
-      child = spawn(SANDBOX_EXEC, ['-p', fence, program.bin, ...program.args, ...this.command.slice(1)], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+      child = start(program[0], [...program.slice(1), ...this.command.slice(1)], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: !onWindows });
       const heard = new Heard(job);
       const line: Line = new Line(child, {
         update: (u) => {
@@ -346,6 +354,18 @@ export class AcpRuntime implements Runtime {
         }
       }
     }
+  }
+
+  // What starts the tool inside its fence.
+  private async held(job: Job, cwd: string, scratch: string, own: string): Promise<string[]> {
+    const program = programOf(this.command[0], own);
+    if (program.pack && `${program.pack}/`.startsWith(`${cwd}/`)) throw new NoProgram(`${this.command[0]} lies in the project itself, where a run could change it`, true);
+    const fence = seatbelt({
+      bin: program.bin, pack: program.pack, cwd, write: job.may.write, git: job.cwd ? await historyOf(cwd) : null, scratch,
+      own: { read: [this.home, ...KEYCHAINS], write: [this.home] },
+      readable: [...program.readable, ...(job.addDirs ?? [])], denied: job.denied ?? DENIED, port: job.team ? Number(new URL(job.team.url).port) : null,
+    });
+    return [SANDBOX_EXEC, '-p', fence, program.bin, ...program.args];
   }
 
   private async enter(talk: Talk, { team, resume }: Job): Promise<void> {
@@ -391,7 +411,7 @@ export class AcpRuntime implements Runtime {
         if (heard.strayed) Object.assign(out, { isError: true, error: 'stopped: it went online in a task that may not' });
         else if (stopReason === 'max_turn_requests' || stopReason === 'max_tokens') out.hitTurnLimit = true;
         else if (stopReason !== 'end_turn') Object.assign(out, { isError: true, error: `it ended with "${stopReason}"` });
-        else if (job.may.online && !heard.online) out.cannot = true;
+        else if (job.may.search && !heard.online) out.cannot = true;
       });
     } catch (e: any) {
       Object.assign(out, { isError: true, error: String(e?.message ?? e), signedOut: e instanceof AcpError && e.code === SIGNED_OUT });
@@ -404,10 +424,11 @@ export class AcpRuntime implements Runtime {
 
   async run(req: RunRequest): Promise<RunOutcome> {
     const log = createWriteStream(req.logPath, { flags: 'a' });
-    const online = req.kind === 'search';
+    const free = req.access === 'full';
+    const search = req.kind === 'search';
     const team = req.token && req.toolsUrl ? { url: req.toolsUrl, token: req.token } : undefined;
     const resume = team && req.sessionId;
-    const may = { write: req.permissionMode === 'acceptEdits' && !online, online, commands: !online, standing: Boolean(team) };
+    const may = { write: free || (req.permissionMode === 'acceptEdits' && !search), online: free || search, commands: free || !search, standing: Boolean(team), free, search };
     // no "append to system prompt": the project's rules and the role instructions lead the first prompt of a session
     const rules = ['AGENTS.md', 'CLAUDE.md'].map((f) => join(req.cwd, f)).find(existsSync);
     const lead = resume ? [] : [rules && readFileSync(rules, 'utf8').trim(), ABOUT(may), readFileSync(req.roleFile, 'utf8')];
@@ -429,7 +450,7 @@ export class AcpRuntime implements Runtime {
 
   // What a new session has to choose from, and what stands there when nobody chooses.
   async models(): Promise<Model[]> {
-    const job = { cwd: null, may: { write: false, online: false, commands: false }, signal: AbortSignal.timeout(2 * START_MS) };
+    const job = { cwd: null, may: NOTHING, signal: AbortSignal.timeout(2 * START_MS) };
     return this.open(job, async (talk) => {
       await this.enter(talk, job);
       const select = (category: string) => talk.session.configOptions?.find((o: any) => o.category === category && o.type === 'select');
@@ -439,12 +460,21 @@ export class AcpRuntime implements Runtime {
     });
   }
 
-  // Opening a session calls no model: a tool that nobody is signed in to refuses it.
+  // Some tools do not start inside the fence; a project without limits can use them all the same.
   async account(): Promise<Account> {
+    if (!FENCED) return { ...(await this.look(NOTHING)), held: { trouble: ONLY_MAC } };
+    const held = await this.look(NOTHING);
+    if (!held.trouble) return held;
+    const free = await this.look({ ...NOTHING, free: true });
+    return free.trouble ? held : { ...free, held: { trouble: held.trouble } };
+  }
+
+  // Opening a session calls no model: a tool that nobody is signed in to refuses it.
+  private async look(may: May): Promise<Account> {
     if (!which(this.command[0])) return { installed: false, loggedIn: false, plan: null };
     let said: Pick<Account, 'standing' | 'sees'> = {}; // it says so before it looks who is signed in
     try {
-      const job = { cwd: null, may: { write: false, online: false, commands: false }, signal: AbortSignal.timeout(2 * START_MS) };
+      const job = { cwd: null, may, signal: AbortSignal.timeout(2 * START_MS) };
       await this.open(job, async (talk) => {
         said = { standing: talk.can.http && talk.can.again !== null, sees: talk.can.sees };
         await this.enter(talk, job);
@@ -458,7 +488,7 @@ export class AcpRuntime implements Runtime {
   }
 
   async probe(): Promise<ProbeResult> {
-    const out = await this.turn({ cwd: null, may: { write: false, online: false, commands: false }, signal: AbortSignal.timeout(120_000) }, 'Reply with the single word ok.');
+    const out = await this.turn({ cwd: null, may: NOTHING, signal: AbortSignal.timeout(120_000) }, 'Reply with the single word ok.');
     const ok = Boolean(out.resultText) && !out.isError;
     return { ok, error: ok ? undefined : (out.error ?? 'no reply') };
   }

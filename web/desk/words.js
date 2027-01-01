@@ -93,7 +93,11 @@ Object.assign(EN, {
   '速度': 'Pace', '节省用量': 'Save usage', '标准': 'Standard', '更快': 'Faster', '团队使用的语言': 'Language of the team',
   '正在分析…': 'Analysing…', '推荐团队': 'Suggest a team', '用量已到上限，未生成推荐': 'The usage limit is reached, so no suggestion was made', '无法生成推荐，请检查 CLI 登录和网络': 'No suggestion could be made. Check the CLI sign-in and the network',
   '主 agent 使用的订阅': 'Subscription of the main agent', '推荐的团队': 'Suggested team', '未识别到具体文件，已写入团队规则': 'No files recognised. It is in the rules of the team',
-  '允许在本机运行的命令': 'Commands that may run on this computer', '未识别到测试命令': 'No test commands recognised', '添加命令': 'Add commands', '发布': 'Release', '每次确认后写入': 'After each confirmation, to',
+  '权限': 'Permissions', '文件、命令和网络': 'Files, commands, network', '不限制': 'No limits', '只限本项目': 'This project only',
+  '不限制时，agent 可以使用这台电脑上你能使用的一切，包括密钥和已登录的账号。只限本项目时，只能读写项目文件和运行指定的命令。': 'With no limits, agents can use everything you can use on this computer, keys and signed-in accounts included. With this project only, they read and write the files of the project and run the commands you list.',
+  '上线': 'Release', '需要我批准': 'After my approval', '自动上线': 'Automatic', '自动上线时，交叉审查没有必须修的问题就直接上线，否则仍由你决定。': 'When automatic, a release goes out once the cross review finds nothing that must be fixed. Otherwise it is still yours to decide.',
+  '只能读取文件和使用 Git': 'Only reading files and Git', '例如：npm test': 'For example: npm test', '访问网络在“成员”中逐个设置。': 'Network access is set for each member under Members.', '已保存，从下次运行起生效': 'Saved. Counts from the next run on', '请输入命令': 'Enter a command',
+  '允许在本机运行的命令': 'Commands that may run on this computer', '未识别到测试命令': 'No test commands recognised', '添加命令': 'Add commands', '每次确认后写入': 'After each confirmation, to',
   '正在创建…': 'Creating…', '创建项目': 'Create the project', '项目 {name} 已创建，正在读取项目结构': '{name} is created. Reading its structure',
 });
 if (LANG !== 'zh') translatePage(document.body);

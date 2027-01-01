@@ -80,7 +80,7 @@ export async function portraitAfter(db: Db, org: Org, runOn: (runtime: string, r
     if (!way.runtime) return { error: tried.some((s) => s.why === 'limit') ? '能生成图片的订阅已到上限，请稍后再试' : '没有可用来生成图片的订阅' };
     if (way.waits) return { error: '能生成图片的订阅已到上限，请稍后再试' };
     const id = way.runtime;
-    const out = await paint((req) => runOn(id, { ...req, onRateLimit: (info) => void recordRateLimit(db, id, info).catch(() => undefined) }), photo, runSettings(id, { effort: 'low' }), signal);
+    const out = await paint((req) => runOn(id, { ...req, access: org.permissions.access, onRateLimit: (info) => void recordRateLimit(db, id, info).catch(() => undefined) }), photo, runSettings(id, { effort: 'low' }), signal);
     if (signal.aborted) return { error: '生成失败，请重试', detail: 'stopped' };
     if (out.picture && pictureType(out.picture)) {
       if (way.trial) learn(id, 'image', true);

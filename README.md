@@ -31,6 +31,9 @@
 
 ## Install
 
+> [!WARNING]
+> Agents have no limits by default: they can read and change every file that you can open on this computer, keys and signed-in accounts included, run any command and go online. Use Cast only with projects you trust. After installing, **Settings → Permissions** limits them to the project.
+
 No programming and no commands to know. Three steps:
 
 **1. Open a coding agent.** That is an AI that can work on your computer, such as Claude Code or Codex. If you have none yet, [start from zero](docs/guide.md#starting-from-zero). An account at Anthropic is not required.
@@ -102,7 +105,7 @@ Agents of different vendors work on one project from the same curated memory. Ea
 
 ### Decisions, Not Diffs
 
-Options, trade-offs, effort and a recommendation in one place. Nothing reaches `main` without your approval. Every past decision stays searchable.
+Options, trade-offs, effort and a recommendation in one place. By default, every release waits for your approval. Every past decision stays searchable.
 
 </td>
 <td width="50%">
@@ -143,7 +146,8 @@ The same page on your phone, over your own Tailscale network. Send a request, ch
 
 - **Team proposal:** A team that fits the project, based on its folders, sizes and commit history.
 - **Shared memory:** Project knowledge in a Git repository, reviewed by an archivist and kept within a token budget.
-- **Per-agent settings:** Subscription, model, effort and web access.
+- **Per-agent settings:** Subscription, model and effort.
+- **Permissions:** No limits by default, or this project only. Releases after your approval, or automatic.
 - **Usage report:** Turns, cost at API prices and context size per agent.
 - **English and Chinese:** For the dashboard and for the team.
 
@@ -153,13 +157,13 @@ The same page on your phone, over your own Tailscale network. Send a request, ch
 |---|:---:|:---:|:---:|
 | [Claude Code](https://code.claude.com) (required) | ✓ | ✓ | ✓ |
 | [Codex](https://developers.openai.com/codex) (optional) | ✓ | ✓ | ✓ |
-| [Any CLI over ACP](docs/guide.md#other-clis), macOS | experimental | experimental | experimental |
+| [Any CLI over ACP](docs/guide.md#other-clis) | experimental | experimental | experimental |
 
 ## Before You Start
 
-- Agents run under your user account with a command allowlist, without a sandbox. Use Cast with projects you trust. [Security →](docs/guide.md#security)
+- Agents run under your user account, without limits unless you set them under **Settings → Permissions**. Use Cast with projects you trust. [Security →](docs/guide.md#security)
 - The dashboard has no login and listens on your computer only, unless you turn on remote access.
-- Cast 0.2 is an early release. [Limitations →](docs/guide.md#limitations)
+- Cast 0.3 is an early release. [Limitations →](docs/guide.md#limitations)
 - Not affiliated with, endorsed by or supported by Anthropic or OpenAI.
 
 ## More

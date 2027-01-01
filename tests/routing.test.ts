@@ -9,6 +9,7 @@ const { loadOrg, saveSubscription } = await import('../src/project.ts');
 const { reviewSettings, route, runSettings, usualFor, usualReview, whyNot } = await import('../src/routing.ts');
 const subs = await import('../src/subscriptions.ts');
 const { addRuntime, isRuntime, runtimes, specOf, wordsOf } = await import('../src/runtimes/catalog.ts');
+const { homeEnv } = await import('../src/runtimes/home.ts');
 const { config } = await import('../src/config.ts');
 
 let limited: string[] = [];
@@ -72,8 +73,9 @@ test('a tool that nobody knows yet: added by its command, tried after the ones t
   assert.deepEqual(subs.listSubscriptions().map((s) => [s.id, s.name]).at(-1), [id, 'Some Agent']);
   assert.equal(subs.addSubscription(id, 'Work'), `${id}-2`);
   // each of its accounts has a home directory, the first one, too
-  assert.deepEqual([subs.accountEnv(id), subs.accountEnv(`${id}-2`)], [{ HOME: join(config.accountsDir, id) }, { HOME: join(config.accountsDir, `${id}-2`) }]);
+  assert.deepEqual([subs.accountEnv(id), subs.accountEnv(`${id}-2`)], [homeEnv(join(config.accountsDir, id)), homeEnv(join(config.accountsDir, `${id}-2`))]);
   assert.match(subs.loginCommand('copilot', 'darwin'), /^HOME=\S+copilot'? copilot login$/);
+  assert.match(subs.loginCommand('copilot', 'win32'), /^cmd \/c "set HOME=.*&& set USERPROFILE=.*&& set APPDATA=.*&& set LOCALAPPDATA=.*&& copilot login"$/);
 
   subs.orderSubscriptions([id, 'claude', 'codex', `${id}-2`]);
   signedIn(id);
@@ -83,13 +85,13 @@ test('a tool that nobody knows yet: added by its command, tried after the ones t
   assert.deepEqual(await go('image'), [id, '', 'trial']);
   subs.learn(id, 'image', false);
   assert.deepEqual(await go('image', { not: [{ id: `${id}-2`, why: 'cannot' }] }), [null, `${id}: cannot, claude: cannot, codex: signed-out, ${id}-2: cannot`]);
-  assert.deepEqual(subs.abilitiesOf(id, ['code', 'search', 'image']), { code: true, image: false });
+  assert.deepEqual(subs.abilitiesOf(id, ['code', 'search', 'image'], 'full'), { code: true, image: false });
   signedIn(id, {}, { plan: 'max' });
-  assert.equal(subs.canDo(id, 'image'), undefined, 'another plan, another try');
+  assert.equal(subs.canDo(id, 'image', 'full'), undefined, 'another plan, another try');
   const all = JSON.parse(readFileSync(file(), 'utf8'));
   all.learned[id].image = { yes: false, plan: 'max', at: new Date(Date.now() - 8 * 86400_000).toISOString() };
   writeFileSync(file(), JSON.stringify(all));
-  assert.equal(subs.canDo(id, 'image'), undefined, 'and after a week');
+  assert.equal(subs.canDo(id, 'image', 'full'), undefined, 'and after a week');
 
   subs.removeSubscription(`${id}-2`);
   assert.ok(isRuntime(id));

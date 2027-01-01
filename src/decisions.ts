@@ -226,13 +226,14 @@ export async function answerDecision(
   d: Decision,
   a: Answer,
   by: 'ceo' | Agent,
-  defaulted = false,
+  unasked?: 'late' | 'settings', // the CEO has not said it: no answer in time, or the project's settings answer for them
 ): Promise<Decision | undefined> {
+  const defaulted = unasked === 'late';
   const status = a.rework !== undefined ? 'rework' : defaulted ? 'defaulted' : 'answered';
   const closed = await closeDecision(db, d.id, status, a, by === 'ceo' ? by : by.name);
   if (!closed) return undefined;
 
-  const who = by === 'ceo' ? (defaulted ? '超时未答，按默认选项执行' : 'CEO') : by.title;
+  const who = by === 'ceo' ? (defaulted ? '超时未答，按默认选项执行' : unasked ? '项目设置（自动上线）' : 'CEO') : by.title;
   const files = a.files?.length ? `\n附件（用 Read 打开）：\n${a.files.map((f) => `- ${f.path}`).join('\n')}` : '';
   const body = `决策卡 #${d.id}「${d.title}」已由${who}答复：\n${describeAnswer(d, a)}${files}`;
   const raiser = await getAgent(db, d.raised_by);

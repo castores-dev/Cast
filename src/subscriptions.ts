@@ -1,10 +1,12 @@
-import { existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readAccounts, writeAccounts } from './accounts-file.ts';
 import { config } from './config.ts';
 import { EVERYBODY, type Can, type Kind } from './kinds.ts';
 import { isRuntime, removeRuntime, runtimes, specOf } from './runtimes/catalog.ts';
+import { homeEnv, makeHome } from './runtimes/home.ts';
+import type { Access } from './project.ts';
 import type { Account, Model } from './runtimes/types.ts';
 
 // A subscription is one account at one vendor. A vendor's first one has the vendor's own id ('claude')
@@ -81,7 +83,7 @@ export function addSubscription(vendor: string, name: unknown): string {
   const taken = [...added(), ...(existsSync(config.accountsDir) ? readdirSync(config.accountsDir) : [])];
   const n = first ? 1 : Math.max(1, ...taken.filter((id) => looksLikeId(id) && vendorOf(id) === vendor).map(numberOf)) + 1;
   const id = idOf(vendor, n);
-  mkdirSync(homeOf(id)!, { recursive: true, mode: 0o700 });
+  makeHome(homeOf(id)!);
   writeAccounts({ ...readAccounts(), [id]: text ? { name: text } : {} });
   return id;
 }
@@ -106,29 +108,31 @@ export function removeSubscription(id: string): void {
 // The variable that points the vendor's CLI at this account; nothing for one that is where the CLI looks anyway.
 export function accountEnv(id: string): Record<string, string> {
   const home = homeOf(id);
-  return home ? { [specOf(vendorOf(id)).homeVar]: home } : {};
+  const { acp, homeVar } = specOf(vendorOf(id));
+  return !home ? {} : acp ? homeEnv(home) : { [homeVar]: home };
 }
 
 // What the user types in a terminal to sign this account in.
 export function loginCommand(id: string, platform: NodeJS.Platform = process.platform): string {
-  const { login, homeVar } = specOf(vendorOf(id));
+  const { login, homeVar, acp } = specOf(vendorOf(id));
   const home = homeOf(id);
   if (!home) return login;
-  if (platform === 'win32') return `$env:${homeVar}='${home.replaceAll("'", "''")}'; ${login}`;
+  // the same in the Command Prompt and in PowerShell, and nothing of it stays behind in the window
+  if (platform === 'win32') return `cmd /c "${Object.entries(acp ? homeEnv(home, platform) : { [homeVar]: home }).map(([k, v]) => `set ${k}=${v}&& `).join('')}${login}"`;
   const short = home.startsWith(`${homedir()}/`) ? `~/${home.slice(homedir().length + 1)}` : home;
   return `${homeVar}=${/^[\w~./-]+$/.test(short) ? short : `'${home.replaceAll("'", `'\\''`)}'`} ${login}`;
 }
 
 // ---- what is known of each account: as its adapter last said (scheduler.ts asks), and as work has shown ----
 
-const said = new Map<string, Pick<Account, 'loggedIn' | 'plan' | 'at' | 'can' | 'standing' | 'sees'>>();
+const said = new Map<string, Pick<Account, 'loggedIn' | 'plan' | 'at' | 'can' | 'standing' | 'sees' | 'held'>>();
 export const noteAccount = (id: string, a: Account | null): void =>
-  void (a && said.set(id, { loggedIn: a.installed && a.loggedIn, plan: a.plan, at: a.at, can: a.can, standing: a.standing, sees: a.sees }));
+  void (a && said.set(id, { loggedIn: a.installed && a.loggedIn, plan: a.plan, at: a.at, can: a.can, standing: a.standing, sees: a.sees, held: a.held }));
 export const noteSignedOut = (id: string): void => void said.set(id, { plan: null, ...said.get(id), loggedIn: false });
 // Whether the work of both comes from the same models, so that one looking at the other's would see no more than itself.
 export const sameMaker = (a: string, b: string): boolean => vendorOf(a) === vendorOf(b) && said.get(a)?.at === said.get(b)?.at;
-// undefined: not asked yet
-export const isSignedIn = (id: string): boolean | undefined => said.get(id)?.loggedIn;
+// Whether work can go to it, in a project with this access; undefined: not asked yet
+export const isSignedIn = (id: string, access: Access): boolean | undefined => (access === 'project' && said.get(id)?.held?.trouble ? false : said.get(id)?.loggedIn);
 // Whether it can carry an agent of the team. Most tools only say so when they are asked.
 export const canLead = (id: string): boolean => specOf(vendorOf(id)).standing || said.get(id)?.standing === true;
 // undefined: it has not said
@@ -151,13 +155,14 @@ export function learn(id: string, kind: Kind, yes: boolean): void {
   writeAccounts({ ...all, learned: { ...all.learned, [id]: { ...all.learned?.[id], [kind]: now } } });
 }
 
-// Whether an account can do this kind of work; undefined: nobody knows until it is tried.
-export function canDo(id: string, kind: Kind, file = readAccounts()): boolean | undefined {
+// Whether an account can do this kind of work in a project with this access; undefined: nobody knows until it is tried.
+export function canDo(id: string, kind: Kind, access: Access, file = readAccounts()): boolean | undefined {
+  if (access === 'project' && said.get(id)?.held?.can?.[kind] === false) return false;
   const seen = file.learned?.[id]?.[kind];
   const fresh = seen && Date.now() - Date.parse(seen.at) < LEARNED_FOR_MS && seen.plan === (said.get(id)?.plan ?? seen.plan);
   return fresh ? seen.yes : said.get(id)?.can?.[kind] ?? (EVERYBODY.includes(kind) || undefined);
 }
-export function abilitiesOf(id: string, kinds: readonly Kind[]): Can {
+export function abilitiesOf(id: string, kinds: readonly Kind[], access: Access): Can {
   const file = readAccounts();
-  return Object.fromEntries(kinds.map((k) => [k, canDo(id, k, file)]).filter(([, yes]) => yes !== undefined));
+  return Object.fromEntries(kinds.map((k) => [k, canDo(id, k, access, file)]).filter(([, yes]) => yes !== undefined));
 }

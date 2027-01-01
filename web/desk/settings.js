@@ -6,7 +6,7 @@
 const PAGES = {};
 const DO = {};
 const BIND = {};
-const PAGE_GROUPS = [['tasks', 'changes', 'ctx', 'members', 'stats'], ['subs', 'skills', 'projects', 'general']]; // of the open project, of all
+const PAGE_GROUPS = [['tasks', 'changes', 'ctx', 'members', 'rights', 'stats'], ['subs', 'skills', 'projects', 'general']]; // of the open project, of all
 const UNDER = { tests: 'stats', reports: 'stats' }; // pages that are reached from another one
 const ALONE = ['projects', 'general']; // what there is before the first project
 
@@ -332,6 +332,41 @@ DO.instruct = async () => {
   toast(t('已发送'));
 };
 
+// ---- what the agents may do, for the user to limit ----
+let newCommand = '';
+const accessHtml = (act, now) => setting(t('文件、命令和网络'), pickOne(act, [['full', t('不限制')], ['project', t('只限本项目')]], now, t('文件、命令和网络')),
+  t('不限制时，agent 可以使用这台电脑上你能使用的一切，包括密钥和已登录的账号。只限本项目时，只能读写项目文件和运行指定的命令。'));
+const plainCommand = (c) => c.replace(/:\*$/, '');
+PAGES.rights = {
+  title: () => t('权限'),
+  html() {
+    const { access, release, commands } = state.permissions;
+    const list = commands.map((c) => setting(`<code>${esc(plainCommand(c))}</code>`, btn('drop-command', t('移除'), c, 'quiet'))).join('');
+    return heading(t('权限')) + accessHtml('access', access)
+      + setting(t('上线'), pickOne('release', [['ask', t('需要我批准')], ['auto', t('自动上线')]], release, t('上线')), t('自动上线时，交叉审查没有必须修的问题就直接上线，否则仍由你决定。'))
+      + (access === 'full' ? '' : `<h2>${t('允许在本机运行的命令')}</h2>${list || none(t('只能读取文件和使用 Git'))}<div class="s-mix" style="padding-top:12px">${input('command-new', newCommand, t('例如：npm test'), t('添加命令'), 'maxlength="200" data-enter="add-command" spellcheck="false"')}${btn('add-command', t('添加'))}</div><p class="s-note" style="padding-top:12px">${t('访问网络在“成员”中逐个设置。')}</p>`);
+  },
+};
+async function saveRights(changes) {
+  Object.assign(state.permissions, changes);
+  try {
+    await api(inProject('/permissions'), changes);
+    toast(t('已保存，从下次运行起生效'));
+  } finally {
+    await refresh();
+  }
+}
+DO.access = (access) => saveRights({ access });
+DO.release = (release) => saveRights({ release });
+DO['drop-command'] = (c) => saveRights({ commands: state.permissions.commands.filter((x) => x !== c) });
+BIND['command-new'] = (v) => (newCommand = v);
+DO['add-command'] = async () => {
+  if (!newCommand.trim()) return toast(t('请输入命令'));
+  const commands = [...state.permissions.commands, newCommand.trim()];
+  newCommand = '';
+  await saveRights({ commands });
+};
+
 // ---- what it cost, and how accurate it was ----
 let usage = null;
 const money = (usd) => (usd ? `$${usd.toFixed(2)}` : '–'); // not every tool says what a run would have cost
@@ -370,12 +405,13 @@ const namesOf = (s) => usersOf(s).map(titleOf).join(COMMA);
 // How to sign in, for an account that is not; nothing while all is well.
 function connection(s) {
   const a = accounts?.[s.id];
-  if (!a?.installed || a.loggedIn) return '';
-  if (a.trouble && !a.fix) return setting(t('无法启动'), '', `<code>${esc(a.trouble)}</code>`);
-  return setting(a.fix ? t('在终端设置隔离，需要管理员确认') : t('在终端登录'), btn('copy-login', t('复制'), s.id), `<code>${esc(a.fix ?? s.login)}</code>`);
+  const { trouble, fix } = troubleOf(s);
+  if (!a?.installed || (a.loggedIn && !trouble)) return '';
+  if (trouble && !fix) return setting(t('无法启动'), '', `<code>${esc(trouble)}</code>`);
+  return setting(fix ? t('在终端设置隔离，需要管理员确认') : t('在终端登录'), btn('copy-login', t('复制'), s.id), `<code>${esc(fix ?? s.login)}</code>`);
 }
 DO['copy-login'] = async (id) => {
-  await navigator.clipboard.writeText(accounts?.[id]?.fix ?? subscription(id).login);
+  await navigator.clipboard.writeText(troubleOf(subscription(id)).fix ?? subscription(id).login);
   toast(t('已复制'));
 };
 const limitText = (at) => t('上限 {at}', { at: pct(at) });

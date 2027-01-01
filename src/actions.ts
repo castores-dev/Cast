@@ -8,8 +8,9 @@ import { answeredAboutSkill } from './skill-care.ts';
 import { getDirector, logEvent, sendMessage, type Decision } from './store.ts';
 
 // Applies a CEO answer from the dashboard. Cards with an action run it only on an explicit yes.
-export async function applyCeoAnswer(db: Db, d: Decision, a: Answer): Promise<{ deployed?: string; error?: string }> {
-  const closed = await answerDecision(db, d, a, 'ceo');
+// `byItself`: nobody was asked, by the project's settings.
+export async function applyCeoAnswer(db: Db, d: Decision, a: Answer, byItself = false): Promise<{ deployed?: string; error?: string }> {
+  const closed = await answerDecision(db, d, a, 'ceo', byItself ? 'settings' : undefined);
   if (!closed) return { error: '这张卡已经被处理过了' };
   await answeredCompression(db, d, a);
   await answeredAboutSkill(db, d, a);
@@ -32,7 +33,7 @@ export async function applyCeoAnswer(db: Db, d: Decision, a: Answer): Promise<{ 
   } catch (e: any) {
     const error = String(e?.message ?? e);
     await logEvent(db, d.project_id, null, 'deploy.failed', { decision: d.id, sha, error });
-    await notify(`部署卡 #${d.id} 已批准但推送失败：${error}`);
+    await notify(`部署卡 #${d.id} ${byItself ? '按设置自动上线' : '已批准'}，但推送失败：${error}`);
     return { error };
   }
 }

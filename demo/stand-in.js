@@ -423,6 +423,11 @@
       emit('settings', id);
       return { ok: true };
     }],
+    [/^\/projects\/([^/]+)\/permissions$/, (body, id) => {
+      Object.assign(stateOf(id).permissions, body);
+      emit('settings', id);
+      return { ok: true };
+    }],
     [/^\/projects\/([^/]+)\/agents\/([^/]+)\/settings$/, ({ runtime, model, effort }, id, name) => {
       Object.assign(stateOf(id).settings[name], { runtime, model, effort });
       emit('settings', id);

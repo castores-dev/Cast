@@ -1,7 +1,7 @@
 'use strict';
 
 // ---- the projects, and a new one in three steps: where it is, what for, the team ----
-// `setup` is { step, kind, where: { repo, folder, new }, folders, error, look, wishes, busy, s, team, name, kits, protect, basics };
+// `setup` is { step, kind, where: { repo, folder, new }, folders, error, look, wishes, access, busy, s, team, name, kits, protect, basics };
 // null = none being set up. It stays while other pages are looked at. The team itself is edited with team.js.
 let setup = null;
 const SOURCES = () => [['repo', t('Git 仓库')], ['folder', t('本机文件夹')], ['new', t('新建')]];
@@ -24,7 +24,7 @@ DO['open-project'] = (id) => {
 };
 async function newProject(kind = 'repo') {
   const basics = await api('/new-project');
-  setup = { step: 1, kind, naming: null, where: { repo: '', folder: '', new: '' }, wishes: { goal: '', careful: '', pace: 'normal', language: LANG }, basics };
+  setup = { step: 1, kind, naming: null, where: { repo: '', folder: '', new: '' }, wishes: { goal: '', careful: '', pace: 'normal', language: LANG }, access: 'full', basics };
   if (kind === 'folder') await readFolders('');
   Settings.top();
   setTimeout(() => $('[data-bind="where"]')?.focus());
@@ -169,20 +169,20 @@ DO.suggest = async () => {
 
 // ---- step 3: the team, and what comes with it ----
 function teamHtmlNew() {
-  const { s, look: d, name, wishes, kits, basics, protect, team: all, busy } = setup;
+  const { s, look: d, name, wishes, access, kits, basics, protect, team: all, busy } = setup;
   const why = s.by === 'model' ? s.why : s.because === 'quota' ? t('用量已到上限，未生成推荐') : t('无法生成推荐，请检查 CLI 登录和网络');
   const kit = (id) => basics.kits.find((k) => k.id === id);
-  const plain = (commands) => commands.map((c) => c.replace(/:\*$/, '')).join(COMMA);
+  const plain = (commands) => commands.map(plainCommand).join(COMMA);
   const free = basics.kits.filter((k) => !kits.includes(k.id));
   const target = `<code>${esc(d.to)}${d.folder ? '' : ' main'}</code>`;
   return `<div class="s-form"><label>${t('项目名称')}${input('project-name', name, '', t('项目名称'), 'maxlength="60"')}</label></div>
     ${setting(t('主 agent 使用的订阅'), menu('main-runtime', mainChoices(all.director.runtime), all.director.runtime ?? '', t('主 agent 使用的订阅')))}
     <h2>${s.by === 'model' ? t('推荐的团队') : t('团队')}</h2><p class="s-note">${esc(why)}</p>${rowsHtml()}${templatesHtml()}
     ${wishes.careful.trim() ? `<h2>${t('不能出错的部分')}</h2>${protect.map((p) => setting(`<code>${esc(p)}</code>`, btn('unprotect', t('移除'), p, 'quiet'))).join('')}${protect.length ? '' : none(t('未识别到具体文件，已写入团队规则'))}` : ''}
-    <h2>${t('允许在本机运行的命令')}</h2>
+    <h2>${t('权限')}</h2>${accessHtml('new-access', access)}${setting(t('上线'), target, t('每次确认后写入'))}
+    ${access === 'full' ? '' : `<h2>${t('允许在本机运行的命令')}</h2>
     ${kits.map((id) => setting(esc(kit(id).label), btn('kit-out', t('移除'), id, 'quiet'), `<code>${esc(plain(kit(id).commands))}</code>`)).join('') || none(t('未识别到测试命令'))}
-    ${free.length ? setting(t('添加命令'), menu('kit-in', free.map((k) => [k.id, k.label]), t('选择'), t('添加命令'))) : ''}
-    <h2>${t('发布')}</h2>${setting(t('每次确认后写入'), target)}
+    ${free.length ? setting(t('添加命令'), menu('kit-in', free.map((k) => [k.id, k.label]), t('选择'), t('添加命令'))) : ''}`}
     <div class="s-end"><button type="button" class="btn main" data-do="create" data-v=""${busy ? ' disabled' : ''}>${busy ? t('正在创建…') : t('创建项目')}</button></div>`;
 }
 BIND['project-name'] = (v) => (setup.name = v);
@@ -196,6 +196,7 @@ DO['main-runtime'] = (id) => {
   }
 };
 DO.unprotect = (p) => void (setup.protect = setup.protect.filter((x) => x !== p));
+DO['new-access'] = (access) => void (setup.access = access);
 DO['kit-in'] = (id) => void (setup.kits = [...setup.kits, id]);
 DO['kit-out'] = (id) => void (setup.kits = setup.kits.filter((k) => k !== id));
 DO.create = async () => {
@@ -207,7 +208,7 @@ DO.create = async () => {
   Settings.draw(true);
   try {
     const { director: main, archivist, leads } = mine.team;
-    const made = await api(`/new-project/${mine.look.id}/create`, { ...mine.wishes, name: mine.name.trim(), protect: mine.protect, kits: mine.kits, team: { director: main, archivist, leads }, like: project ?? undefined });
+    const made = await api(`/new-project/${mine.look.id}/create`, { ...mine.wishes, access: mine.access, name: mine.name.trim(), protect: mine.protect, kits: mine.kits, team: { director: main, archivist, leads }, like: project ?? undefined });
     setup = null;
     projects = await api('/overview');
     Settings.close();

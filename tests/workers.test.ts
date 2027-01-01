@@ -41,7 +41,7 @@ test('a topic of the shared memory goes into the pack by name', async () => {
 test('a worker is told which commands it may run, from its actual permissions', async () => {
   const { workerPermissions } = await import('../src/scheduler.ts');
   const { renderWorkerRole } = await import('../src/prompts.ts');
-  const org = { name: 'demo', rules: '', denied_paths: [], allowed_bash: ['uv run pytest:*'], leads: [{ name: 'web', allowed_bash: [], allow_network: false }] } as any;
+  const org = { id: 'demo', name: 'demo', permissions: { access: 'project' }, rules: '', denied_paths: [], allowed_bash: ['uv run pytest:*'], leads: [{ name: 'web', allowed_bash: [], allow_network: false }] } as any;
   const role = (write: boolean, o = org) => renderWorkerRole(o, workerPermissions({ spec: { write }, purpose: 'task' } as any, { name: 'web' } as any, o));
   const line = (text: string, start: string) => text.split('\n').find((l) => l.startsWith(start)) ?? '';
   assert.match(line(role(true), '- **能跑**'), /`git status`.*`uv run pytest`.*`git commit`/);

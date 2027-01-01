@@ -122,7 +122,7 @@ test('when it does not work out, the page hears why', async () => {
   vendors.codex.script('portrait', async () => ({ resultText: 'NO_SUCH_TOOL' }));
   await begin();
   assert.deepEqual(await ended(), { state: 'failed', error: '没有可用来生成图片的订阅' });
-  assert.equal(subs.canDo('codex', 'image'), false, 'it is not asked again');
+  assert.equal(subs.canDo('codex', 'image', 'full'), false, 'it is not asked again');
   subs.learn('codex', 'image', true);
 
   vendors.codex.script('portrait', async () => ({ isError: true, error: 'usage limit', limited: true, quotaResetAt: new Date(Date.now() + 3_600_000) }));
@@ -139,7 +139,7 @@ test('a subscription that may be able to is tried after one that is known to', a
   vendors.claude.script('portrait', draws(PNG));
   await begin();
   assert.equal((await ended()).state, 'done');
-  assert.equal(subs.canDo('claude', 'image'), true, 'now it is known');
+  assert.equal(subs.canDo('claude', 'image', 'full'), true, 'now it is known');
   subs.learn('claude', 'image', false);
 });
 

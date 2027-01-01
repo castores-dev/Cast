@@ -29,7 +29,11 @@ Leave to the user:
 
 Do not print `.env`: it holds the database password. Read single lines from it, for example `grep '^PORT=' .env`.
 
-Tell the user before you install: agents run under their user account with a list of allowed commands, not in a sandbox. Cast is for projects they trust.
+Before you install anything, tell the user in plain words and wait for their yes:
+
+- by default the agents of Cast have no limits. They can read and change every file that the user can open on this computer, keys and signed-in accounts included, run any command and go online;
+- so Cast is for projects they trust, on a computer where that is acceptable;
+- it can be limited to the project at any time, on the dashboard under **Settings → Permissions**. Releases wait for their approval unless they change that there.
 
 ## 1. Check the computer
 
@@ -65,12 +69,6 @@ npm run setup
 **User:** if `Signed in to Claude Code` is marked `✗`, ask which they have. A paid Claude plan: they run `claude auth login` in a terminal and finish the sign-in in the browser. A plan or key of another vendor, such as GLM, Kimi, DeepSeek or MiniMax: follow [Models of other vendors](docs/guide.md#models-of-other-vendors). You may write the address and the model names into `~/.claude/settings.json`, keeping what is there; the key they enter themselves.
 
 Codex is optional. It takes on work and reviews releases as a second vendor. If the user has a plan: `npm install -g @openai/codex`, then **user:** `codex login`.
-
-On Windows 10, and on Windows 11 before 24H2, Codex needs one more step, which sets up its sandbox. Cast does not start Codex before that. Tell the user that Windows will ask for an administrator, then run this; **user:** confirm the prompt.
-
-```bash
-npm run codex:sandbox
-```
 
 ## 3. Start
 
@@ -144,7 +142,7 @@ npm run new-project -- <name> <git-address-or-folder> [solo|standard|layered] [e
 - `<name>`: letters, digits, `-` and `_`.
 - Team: `solo` has one member below the main agent and uses the least quota, `standard` three, `layered` six. It can be changed later under **Settings → Members**. Recommend `solo` for small projects.
 - Language: what the agents write in.
-- The output lists the commands that agents may run. If no test command was recognised, add it under `allowed_bash` in `projects/<name>.yaml`.
+- The agents of a new project have no limits. If the user wants them held to the project, they choose **This project only** under **Settings → Permissions** and check the list of commands there. On Windows 10, and on Windows 11 before 24H2, Codex then needs its sandbox set up once: tell the user that Windows will ask for an administrator, run `npm run codex:sandbox`, **user:** confirm the prompt.
 - The output ends with `npm start`. Cast is running already: nothing to do, no restart.
 
 The main agent starts by itself within a minute, reads the project and writes a first report, which appears on the dashboard. While it works, `"running"` in `/api/system` is 1. It changes no code before the user makes a request.
@@ -155,8 +153,8 @@ Tell the user, in a few lines:
 
 - the dashboard address;
 - how it works: type a request to the main agent, watch the tree, answer the decision cards;
-- that nothing reaches `main` without their approval;
-- that new projects stop at 80% of the 5-hour and 7-day limits, adjustable under **Settings → Subscriptions**;
+- that releases wait for their approval, and that the agents have no limits until they set some, both under **Settings → Permissions**;
+- that the agents use the plan up to its limit, and that **Settings → Subscriptions** keeps a part of it free;
 - where it is installed, and whether it starts at login.
 
 ## Operating
@@ -175,7 +173,8 @@ Run these in the `castores` folder, with `PORT` set as in step 3.
 | Resume a project | `curl -s -X POST http://127.0.0.1:$PORT/api/projects/<name>/resume` |
 | Another account of a vendor | Dashboard: **Settings → Subscriptions → Add an account**. **User:** sign in with the command shown there |
 | Which subscription is used first | Dashboard: **Settings → Subscriptions**, drag into order. Work goes to the first one that can do it |
-| Another CLI (experimental, macOS only) | The same place: choose it, or **Another CLI** and the command that starts it as an ACP agent. **User:** installs it and signs in |
+| What agents may do, and whether releases wait for approval | **User**, on the dashboard: **Settings → Permissions**. Never change it for them |
+| Another CLI (experimental) | The same place: choose it, or **Another CLI** and the command that starts it as an ACP agent. **User:** installs it and signs in |
 | Dashboard on the phone | Tailscale on both devices, `REMOTE_ACCESS=tailscale` in `.env`, restart. The dashboard has no login: every device in that Tailscale network can approve releases |
 | Push notifications | `NOTIFY` in `.env`, see `.env.example`. **User:** enters keys and tokens |
 
@@ -189,7 +188,7 @@ A change in `.env` counts after a full stop and start.
 | Docker Desktop asks for WSL 2 or virtualization | **User:** opens a terminal as an administrator, runs `wsl --install` and restarts. Virtualization is switched on in the BIOS of the computer: help them find it for their model. Or go [without Docker](#without-docker) |
 | `db:up` cannot download the image | The network does not reach Docker Hub: see [Without Docker](#without-docker) |
 | Windows: `npm.ps1 cannot be loaded` | PowerShell runs no scripts. Use Git Bash, or `npm.cmd` in place of `npm` |
-| Windows: Codex is listed as `Not set up` | Run `npm run codex:sandbox`; Windows asks for an administrator. Cast works without Codex, too |
+| Windows: Codex is listed as `Not set up` | Only in a project with **This project only**: run `npm run codex:sandbox`; Windows asks for an administrator. Cast works without Codex, too |
 | Windows: `Git Bash` is marked `✗` | Git is there without its Bash. Install Git for Windows, or set `CLAUDE_CODE_GIT_BASH_PATH` to its `bash.exe` |
 | `set POSTGRES_PASSWORD in .env` | `.env` is missing: `npm run setup` |
 | Port in use | Another program took it after setup. Change `PORT`, or `DB_PORT` and the port in both database addresses, in `.env` |

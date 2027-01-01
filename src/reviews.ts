@@ -1,3 +1,4 @@
+import { applyCeoAnswer } from './actions.ts';
 import type { Db } from './db/pool.ts';
 import { emitChange } from './bus.ts';
 import { git } from './git.ts';
@@ -36,10 +37,13 @@ const lines = (s: string) => s.split('\n').filter(Boolean);
 const filesOf = async (repo: string, ...range: string[]) => lines(await git(repo, '-c', 'core.quotepath=false', 'diff', '--name-only', ...range).catch(() => ''));
 
 // Another vendor's agent looks at the exact commit of a release card. Returns what the card says about it for now.
-export async function reviewRelease(db: Db, agent: Agent, decisionId: number, sha: string, branch: string, adrPath?: string): Promise<string> {
+// `clear`: nothing stands against the release as far as reviews go; false: an earlier one found something that is still
+// there; null: one is under way.
+type Reviewed = { text: string; clear: boolean | null };
+export async function reviewRelease(db: Db, agent: Agent, decisionId: number, sha: string, branch: string, adrPath?: string): Promise<Reviewed> {
   const project = agent.project_id;
   const org = loadOrg(project);
-  if (!org.review.enabled) return '';
+  if (!org.review.enabled) return { text: '', clear: true };
   const words = wordsFor(org.language);
   const { repo } = paths(project);
   const last = await lastReview(db, repo, project, branch);
@@ -47,26 +51,29 @@ export async function reviewRelease(db: Db, agent: Agent, decisionId: number, sh
   // a branch that was put onto a newer main has other people's changes in it as well: only its own files count
   const own = await filesOf(repo, `origin/main...${sha}`);
   let diff = await git(repo, 'diff', ...(from ? [from, sha, '--', ...own] : [`origin/main...${sha}`])).catch(() => '');
-  if (last && !diff.trim()) return said(words, last.runtime, last.result, words(` (of card #${last.decision_id}, nothing has changed since)`, `（沿用部署卡 #${last.decision_id} 的，之后没有改动）`));
   const mustFix = last?.result.must_fix ?? [];
+  if (last && !diff.trim()) return { text: said(words, last.runtime, last.result, words(` (of card #${last.decision_id}, nothing has changed since)`, `（沿用部署卡 #${last.decision_id} 的，之后没有改动）`)), clear: !mustFix.length };
   if (last?.spec.recheck && mustFix.length) {
     const since = (await filesOf(repo, from!, sha, '--', ...own)).length;
-    return words(
+    const text = words(
       `\n\n**Review by ${nameOf(last.runtime)}:** checked once more for card #${last.decision_id}, not again. Not looked at since then: ${since} files. What was left then:\n`,
       `\n\n**交叉审查（${nameOf(last.runtime)}）**：部署卡 #${last.decision_id} 时已复查过，不再审查。之后又改了 ${since} 个文件，没有审查过。复查时还有的问题：\n`,
     ) + pointsOf(words, mustFix);
+    return { text, clear: false };
   }
 
   // the subscription named in the org file if it can, else the first one that is with another vendor
   const named = org.review.runtime ? accountFor(org, org.review.runtime, 'review') : null;
-  const way: Route = named && isSignedIn(named) !== false && mayStart(org, named, await getQuota(db, named), 'review')
+  const way: Route = named && isSignedIn(named, org.permissions.access) !== false && mayStart(org, named, await getQuota(db, named), 'review')
     ? { kind: 'review', runtime: named, skipped: [], asked: true }
     : await route(db, org, 'review', { author: agent.runtime, onlyOthers: true });
   const { runtime } = way;
   if (!runtime || way.waits) {
     const others = way.skipped.filter((s) => !sameMaker(s.id, agent.runtime));
-    if (!others.length) return words('\n\n**Review by another vendor:** none this time (there is no subscription with another vendor).', '\n\n**交叉审查**：这次没有做（没有另一家的订阅）。');
-    return words(`\n\n**Review by another vendor:** none this time (${whyNot(others, 'en')}).`, `\n\n**交叉审查**：这次没有做（${whyNot(others)}）。`);
+    const text = others.length
+      ? words(`\n\n**Review by another vendor:** none this time (${whyNot(others, 'en')}).`, `\n\n**交叉审查**：这次没有做（${whyNot(others)}）。`)
+      : words('\n\n**Review by another vendor:** none this time (there is no subscription with another vendor).', '\n\n**交叉审查**：这次没有做（没有另一家的订阅）。');
+    return { text, clear: true };
   }
 
   if (diff.length > MAX_CONTEXT_CHARS - 5000) diff = `${diff.slice(0, MAX_CONTEXT_CHARS - 5000)}\n…（diff 太长，后面截断了；需要时自己用 git diff 看）`;
@@ -98,7 +105,7 @@ export async function reviewRelease(db: Db, agent: Agent, decisionId: number, sh
     spec: { ...spec, base_sha: sha, recheck: mustFix.length > 0, prompt, route: way, author: agent.runtime },
     decisionId,
   });
-  return reviewUnderWay(words, nameOf(runtime));
+  return { text: reviewUnderWay(words, nameOf(runtime)), clear: null };
 }
 
 type Words = ReturnType<typeof wordsFor>;
@@ -110,6 +117,14 @@ function said(words: Words, runtime: string, r: WorkerResult, note = ''): string
   return head
     + (r.must_fix.length ? `\n\n${words(`**To fix before the release (${r.must_fix.length}):**`, `**上线前必须修（${r.must_fix.length}）**：`)}\n${pointsOf(words, r.must_fix)}` : `\n\n${words('**To fix before the release:** nothing', '**上线前必须修**：没有')}`)
     + (r.later?.length ? `\n\n${words(`**Can wait (${r.later.length}), kept under “For later”:**`, `**以后再修（${r.later.length}）**，已加入“以后再做”：`)}\n${r.later.map((x) => `- ${x}`).join('\n')}` : '');
+}
+
+// Where the CEO wants no say in releases (the project's `permissions`), a card that nothing stands against is carried out
+// at once. null: it waits for the CEO.
+export async function releaseByItself(db: Db, decisionId: number): Promise<{ deployed?: string; error?: string } | null> {
+  const d = await getDecision(db, decisionId);
+  if (d?.status !== 'open' || currentOrg(d.project_id).permissions.release !== 'auto') return null;
+  return applyCeoAnswer(db, d, { answers: { deploy: { option: 'go' } } }, true);
 }
 
 // The result goes onto the card, and to whoever asked for the release if there is something to fix.
@@ -126,6 +141,7 @@ export async function releaseReviewed(db: Db, w: Worker, result: WorkerResult | 
   const d = (await getDecision(db, id))!;
   const director = await getDirector(db, w.project_id);
   const tell = (to: number, body: string, priority: 'urgent' | 'info') => sendMessage(db, { projectId: w.project_id, from: null, to, kind: 'system', taskId: d.task_id, body, priority });
+  if (result && !found.length && (await releaseByItself(db, id))) return; // whoever asked for it hears of the release
   if (!found.length) return void (await tell(director.id, `部署卡 #${id} 的交叉审查${result ? '已完成，没有上线前必须修的问题' : '没有完成'}。`, 'info'));
   const live = d.answer?.answers?.deploy?.option === 'go';
   const next = live

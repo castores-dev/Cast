@@ -54,7 +54,7 @@ const ADAPTED: Record<string, RuntimeSpec> = {
 const overAcp = (label: string, command: readonly string[], login: string): RuntimeSpec => ({
   label, models: [], efforts: [], probeModel: '', login, homeVar: 'HOME', standing: false, acp: command,
 });
-// Where the tools spoken to over ACP can be held in (seatbelt.ts); elsewhere they are not offered and never started.
+// Where the tools spoken to over ACP can be held in (seatbelt.ts). Elsewhere only projects without limits use them.
 export const FENCED = process.platform === 'darwin';
 
 // Commands from the vendors' documentation, 2026-12-30.
