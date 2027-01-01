@@ -6,6 +6,13 @@ Cast, in full Castores, is a local coordinator for coding agents. The repository
 
 Talk to the user in their language. Say in one sentence what each step does. Run the commands yourself and hand over only the steps marked **user**.
 
+Assume that the user has never programmed and knows none of these programs, until they show otherwise:
+
+- Ask for one thing at a time. Say where to click, what will appear and what to do then.
+- Explain a term in a few plain words the first time: Docker is a program that runs the database of Cast.
+- Do not show them logs or error messages to sort out. Solve it, or say what happened and what they can choose.
+- Before a restart of the computer, tell them how to come back: open a terminal, `claude --continue` (or the same for your own program), and say that they want to go on.
+
 ## Rules
 
 Ask the user before you:
@@ -124,7 +131,7 @@ Leave out `npm run db:up`. `npm run setup` then accepts the database in place of
 
 ## 4. Connect a project
 
-Ask the user which project, and confirm that the first report may use their subscription. Requirements: a Git repository with at least one commit, main branch named `main`.
+Ask the user which project, and confirm that the first report may use their subscription. If they have none, suggest a new, empty one on the dashboard and ask what they would like to build. Requirements: a Git repository with at least one commit, main branch named `main`.
 
 On the dashboard: **Add project**, choose a Git address, a folder or a new project, check the proposed team, create it.
 
@@ -179,6 +186,7 @@ A change in `.env` counts after a full stop and start.
 | Symptom | Cause and fix |
 |---|---|
 | `docker info` fails | Docker is not running. macOS: `open -a Docker`, Windows: `docker desktop start`; wait up to a minute |
+| Docker Desktop asks for WSL 2 or virtualization | **User:** opens a terminal as an administrator, runs `wsl --install` and restarts. Virtualization is switched on in the BIOS of the computer: help them find it for their model. Or go [without Docker](#without-docker) |
 | `db:up` cannot download the image | The network does not reach Docker Hub: see [Without Docker](#without-docker) |
 | Windows: `npm.ps1 cannot be loaded` | PowerShell runs no scripts. Use Git Bash, or `npm.cmd` in place of `npm` |
 | Windows: Codex is listed as `Not set up` | Run `npm run codex:sandbox`; Windows asks for an administrator. Cast works without Codex, too |

@@ -31,14 +31,20 @@
 
 ## Install
 
-Paste this into Claude Code, Codex or any other coding agent:
+No programming and no commands to know. Three steps:
+
+**1. Open a coding agent.** That is an AI that can work on your computer, such as Claude Code or Codex. If you have none yet, [start from zero](docs/guide.md#starting-from-zero). An account at Anthropic is not required.
+
+**2. Copy this text, paste it and press Enter:**
 
 ```text
 Install Cast for me: https://github.com/castores-dev/castores
 Follow INSTALL_FOR_AGENTS.md in that repository.
 ```
 
-It checks your computer, installs, starts the dashboard and connects your project.
+**3. Follow what it says.** It checks your computer, installs what is missing, starts Cast and connects your project. Two things are left to you: signing in to your accounts, and confirming the windows that pop up. Installing Docker for the first time may need a restart. Ask it whenever something is unclear.
+
+At the end it gives you an address. Open it in your browser and type your first request.
 
 **AI agents:** read [INSTALL_FOR_AGENTS.md](INSTALL_FOR_AGENTS.md).
 

@@ -11,6 +11,37 @@
 - [Limitations](#limitations)
 - [Developing](#developing)
 
+## Starting from zero
+
+For a computer that has never had a coding agent on it. Afterwards, go back to [Install](../README.md#install) in the README.
+
+**1. Install two programs.** Download each, open it and keep clicking Next. No option has to be changed.
+
+- [Node.js](https://nodejs.org), version 24 or newer. Claude Code and Cast run on it.
+- [Git](https://git-scm.com). It keeps every change to your code. On Windows this is Git for Windows. On a Mac you can skip it: the system offers it when it is missing.
+
+**2. Open a command window.** It takes typed commands; you will only paste a few lines.
+
+- Windows: click Start, type `cmd` and open Command Prompt.
+- Mac: press `⌘ Space`, type Terminal and press Enter.
+
+**3. Install Claude Code.** Copy this line, paste it into the window, press Enter and wait until it stops:
+
+```bash
+npm install -g @anthropic-ai/claude-code
+```
+
+If `npm` is not found, close the window, open a new one and try again.
+
+**4. Give it a model.** One of the two:
+
+- With a paid Claude plan: type `claude auth login`, press Enter and sign in on the page that opens.
+- Without one: get a plan or a key from GLM, Kimi, DeepSeek or another vendor and follow its page, see [Models of other vendors](#models-of-other-vendors).
+
+**5. Start it.** Type `claude` in the same window and press Enter. When there is a field to type in, paste the text from the README and press Enter.
+
+It asks before every step; Yes lets it go on. If something is unclear, type “What does this step do?”. After a restart of the computer, open the command window again, type `claude --continue` and tell it to go on.
+
 ## Projects
 
 Add a Git address, a local folder or an empty project with **New** on the dashboard. A new folder can be made while choosing one. Claude proposes a team based on folder names, sizes and commit history. Edit it before you start. The main branch must be named `main`.

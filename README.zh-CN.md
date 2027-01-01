@@ -31,14 +31,20 @@
 
 ## 安装
 
-把下面这段话发给 Claude Code、Codex 或任何编程 Agent：
+不需要会写代码，也不需要懂命令。共三步：
+
+**1. 打开一个编程 Agent。** 编程 Agent 是能在你的电脑上动手操作的 AI，例如 Claude Code 或 Codex。电脑上还没有的话，先按[从零开始](docs/guide.zh-CN.md#从零开始)安装，没有 Claude 账号也可以。
+
+**2. 把下面这段话复制给它，按回车：**
 
 ```text
 帮我安装 Cast：https://github.com/castores-dev/castores
 按仓库里的 INSTALL_FOR_AGENTS.md 操作。
 ```
 
-它会检查环境、完成安装、启动看板，并接入你的项目。
+**3. 按它的提示操作。** 它会检查电脑、安装所需的软件、启动 Cast，并接入你的项目。需要你亲自做的只有两件事：登录自己的账号，在弹出的窗口中点确认。第一次安装 Docker 可能需要重启电脑。看不懂的地方直接问它。
+
+完成后，它会给你一个网址。用浏览器打开，就可以开始提需求。
 
 **AI Agent 请阅读 [INSTALL_FOR_AGENTS.md](INSTALL_FOR_AGENTS.md)。**
 
