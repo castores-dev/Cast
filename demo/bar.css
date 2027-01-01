@@ -1,0 +1,9 @@
+/* The strip above the dashboard: what this is, the language, and where to get it. */
+:root { --strip: 40px; }
+#strip { display: flex; align-items: center; gap: 12px; height: var(--strip); padding: 0 12px; background: var(--side); border-bottom: 1px solid var(--line); font-size: 14px; white-space: nowrap; }
+#strip b { font-weight: 600; }
+#strip span { flex: 1; overflow: hidden; text-overflow: ellipsis; color: var(--dim); }
+#strip button, #strip a { flex: none; height: 28px; line-height: 28px; padding: 0 10px; border-radius: 4px; }
+#strip button:hover { background: var(--soft); }
+#strip a { background: var(--ink); color: var(--bg); font-weight: 500; text-decoration: none; }
+#app { height: calc(100dvh - var(--strip)); }

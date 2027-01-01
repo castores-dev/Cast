@@ -22,6 +22,10 @@
 </p>
 
 <p align="center">
+  <a href="https://castores-dev.github.io/Cast/"><b>Try the live demo</b></a> · in your browser, nothing to install
+</p>
+
+<p align="center">
   <img src="docs/images/desk.jpg" width="880" alt="Cast: the team with its progress on the left, the conversation with a decision in the middle, progress and past decisions on the right" />
 </p>
 

@@ -5,3 +5,4 @@ workspaces/*/
 logs/
 projects/*.yaml
 __pycache__/
+demo/dist/

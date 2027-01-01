@@ -22,6 +22,10 @@
 </p>
 
 <p align="center">
+  <a href="https://castores-dev.github.io/Cast/?lang=zh"><b>在线体验</b></a> · 浏览器打开，无需安装
+</p>
+
+<p align="center">
   <img src="docs/images/zh/desk.jpg" width="880" alt="Cast：左侧是团队和进度，中间是对话和待确认的决策，右侧是进展和历史决策" />
 </p>
 

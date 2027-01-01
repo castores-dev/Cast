@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>notes-app</title>
+<style>
+  @font-face { font-family: Geist; src: url("fonts/Geist.woff2") format("woff2"); font-weight: 100 900; }
+  :root { color-scheme: light; --ink: #23201b; --dim: #7a7367; --line: #e6e0d4; --paper: #fbf8f1; --side: #f3eee3; --pin: #b4532a; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; height: 100dvh; background: var(--paper); color: var(--ink); font: 16px/1.6 Geist, "PingFang SC", "Noto Sans SC", system-ui, sans-serif; }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--pin); outline-offset: 2px; }
+  h1, h2, p { margin: 0; }
+  #notes { display: grid; grid-template-columns: 320px 1fr; height: 100%; }
+  #list { background: var(--side); border-right: 1px solid var(--line); overflow: auto; padding: 20px 12px; }
+  #list h1 { font-size: 20px; padding: 0 12px 12px; display: flex; align-items: baseline; justify-content: space-between; }
+  #list h1 button { font-size: 14px; font-weight: 500; color: var(--pin); }
+  .note { display: block; width: 100%; padding: 10px 12px; border-radius: 6px; }
+  .note[aria-current] { background: #e7dfcf; }
+  .note b { display: block; font-weight: 600; }
+  .note span { display: block; color: var(--dim); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pinned b::after { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--pin); margin-left: 8px; vertical-align: 2px; }
+  #note { padding: 48px clamp(24px, 7vw, 96px); overflow: auto; }
+  #note h2 { font-size: 30px; line-height: 1.25; margin-bottom: 20px; }
+  #note p { max-width: 60ch; margin-bottom: 14px; white-space: pre-line; }
+  #sheet { position: fixed; inset: 0; display: grid; place-items: center; background: #23201b55; padding: 20px; }
+  #sheet > div { background: var(--paper); border-radius: 8px; padding: 24px; width: min(440px, 100%); }
+  #sheet h2 { font-size: 20px; margin-bottom: 12px; }
+  #sheet li { font: 14px/1.9 ui-monospace, Menlo, monospace; }
+  #sheet ul { margin: 0 0 20px; padding: 0; list-style: none; }
+  .do { background: var(--ink); color: var(--paper); border-radius: 5px; padding: 7px 16px; font-weight: 500; }
+  #home { min-height: 100%; background: #57645a; padding: clamp(20px, 6vw, 72px); display: grid; grid-template-columns: repeat(auto-fit, clamp(150px, 20vw, 240px)); grid-auto-rows: clamp(150px, 20vw, 240px); gap: 24px; justify-content: center; align-content: center; }
+  .widget { background: var(--paper); border-radius: 22px; padding: 16px; overflow: hidden; }
+  .widget .note { padding: 0 0 8px; }
+  .widget .note b { font-size: 15px; line-height: 1.35; }
+  .widget .note b::after { display: none; }
+  .medium { grid-column: span 2; }
+  .large { grid-column: span 2; grid-row: span 2; }
+  @media (max-width: 640px) { #notes { grid-template-columns: 1fr; grid-template-rows: auto 1fr; } #list { border: 0; border-bottom: 1px solid var(--line); max-height: 55dvh; } #note { padding: 24px; } }
+</style>
+</head>
+<body>
+<script>
+  // The app of the sample project, as each of its versions shows it: ?v= says what is in it.
+  const asked = new URLSearchParams(location.search);
+  const zh = asked.get('lang') === 'zh';
+  const has = (x) => (asked.get('v') ?? '').split('-').includes(x);
+  const w = (en, chinese) => (zh ? chinese : en);
+  document.documentElement.lang = zh ? 'zh-CN' : 'en';
+  const NOTES = [
+    { title: w('Bread, third try', '面包，第三次'), text: w('75% water, 20 g salt per kilo.\nFold four times, half an hour apart.\n\nLast time the crust was too dark: 230° instead of 250°.', '含水 75%，每公斤面粉 20 克盐。\n折叠四次，每次隔半小时。\n\n上次外壳太深：250° 改成 230°。'), pinned: true },
+    { title: w('Lisbon in March', '三月去里斯本'), text: w('Train from Porto, 2 h 50.\nAsk Ana about the flat near the river.\n\nTile museum is closed on Mondays.', '从波尔图坐火车，2 小时 50 分。\n问 Ana 河边那套公寓。\n\n瓷砖博物馆周一闭馆。'), pinned: true },
+    { title: w('Talk: small tools', '演讲：小工具'), text: w('One tool, one job.\nShow the version that failed first.', '一个工具只做一件事。\n先展示失败的那一版。'), pinned: true },
+    { title: w('Books to return', '要还的书'), text: w('Two to the library by the 14th.', '两本，14 号之前还图书馆。') },
+    { title: w('Balcony', '阳台'), text: w('Basil wants more sun. Move it left.', '罗勒要多晒太阳，往左挪。') },
+  ];
+  // both copies of a note that was edited on two devices
+  const list = has('sync') || has('server') ? NOTES.flatMap((n, i) => (i === 1 ? [n, { ...n, title: `${n.title} (${w('laptop', '电脑')})`, pinned: false, text: n.text.replace(/\n\n.*/s, '') }] : [n])) : [...NOTES];
+  const twice = has('main') ? [...list, ...list] : list; // what the fix is about
+  const el = (tag, more = {}, ...inside) => {
+    const x = Object.assign(document.createElement(tag), more);
+    x.append(...inside);
+    return x;
+  };
+  const noteButton = (n, onclick) => el('button', { type: 'button', className: `note${n.pinned ? ' pinned' : ''}`, onclick }, el('b', { textContent: n.title }), el('span', { textContent: n.text.split('\n')[0] }));
+  const note = el('article', { id: 'note' });
+  const side = el('nav', { id: 'list' });
+  const page = el('div', { id: 'notes' }, side, note);
+  const home = el('div', { id: 'home' });
+  function show(n, button) {
+    page.hidden = false;
+    home.hidden = true;
+    note.replaceChildren(el('h2', { textContent: n.title }), ...n.text.split('\n\n').map((text) => el('p', { textContent: text })));
+    for (const b of side.querySelectorAll('.note')) b.toggleAttribute('aria-current', b === button);
+  }
+  const title = el('h1', {}, w('Notes', '笔记'));
+  side.append(title);
+  for (const n of twice) {
+    const b = noteButton(n, () => show(n, b));
+    side.append(b);
+  }
+  if (has('export') || has('server')) {
+    const names = list.map((n) => el('li', { textContent: `${n.title}.md` }));
+    const sheet = el('div', { id: 'sheet', hidden: !has('export') }, el('div', {}, el('h2', { textContent: w(`Export ${list.length} notes`, `导出 ${list.length} 篇笔记`) }), el('ul', {}, ...names), el('button', { type: 'button', className: 'do', textContent: w('Save folder', '保存文件夹'), onclick: () => (sheet.hidden = true) })));
+    title.append(el('button', { type: 'button', textContent: w('Export', '导出'), onclick: () => (sheet.hidden = false) }));
+    document.body.append(sheet);
+  }
+  const pinned = NOTES.filter((n) => n.pinned);
+  for (const [size, room] of [['small', 1], ['medium', 2], ['large', 3]]) {
+    home.append(el('div', { className: `widget ${size}` }, ...pinned.slice(0, room).map((n) => noteButton(n, () => show(n, side.querySelectorAll('.note')[list.indexOf(n)])))));
+  }
+  document.body.prepend(page, home);
+  show(list[0], side.querySelector('.note'));
+  if (has('widget')) [page.hidden, home.hidden] = [true, false];
+</script>
+</body>
+</html>
