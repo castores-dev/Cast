@@ -30,7 +30,10 @@ export function programOf(bin: string, path = process.env.PATH ?? ''): string[] 
 
 export function start(bin: string, args: string[], options: SpawnOptions): ChildProcess {
   const [program, ...before] = onWindows ? programOf(bin) : [bin];
-  return spawn(program, [...before, ...args], { windowsHide: true, ...options });
+  const child = spawn(program, [...before, ...args], { windowsHide: true, ...options });
+  // One that quits before it has read its task breaks the pipe. Its exit code says so; unheard, this would end Cast.
+  child.stdin?.on('error', () => undefined);
+  return child;
 }
 
 // Windows has no signal to ask with, and stops only the one process it is told to: this takes what that has started, too.

@@ -29,7 +29,9 @@ const word = (text) => {
   return Object.hasOwn(own, text) ? own[text] : LANG === 'zh' ? text : NAMES[text] ?? text;
 };
 async function api(path, body) {
-  const res = await fetch(`/api${path}`, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const res = await fetch(`/api${path}`, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => {
+    throw new Error(t('连不上 Cast，正在重新连接。一直连不上时，请在运行它的电脑上重新启动 Cast'));
+  });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error((LANG === 'en' && data.en) || serverText(data.error, word) || res.statusText), { data });
   return data;

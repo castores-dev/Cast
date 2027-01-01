@@ -157,3 +157,12 @@ test('in the background: started, started at logon, and stopped again', { ...inC
   assert.equal(await system(), null);
   assert.notEqual(spawnSync('reg', ['query', ...key]).status, 0);
 });
+
+test('a program that quits before it has read its task does not take Cast along', async () => {
+  const child = start(process.execPath, ['-e', 'process.exit(2)'], { stdio: ['pipe', 'ignore', 'ignore'] });
+  const code = new Promise((r) => child.on('close', r));
+  for (let i = 0; i < 20; i++) child.stdin!.write('x'.repeat(100_000));
+  child.stdin!.end();
+  assert.equal(await code, 2);
+  await new Promise((r) => setTimeout(r, 50)); // the broken pipe is heard of a little later
+});

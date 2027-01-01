@@ -7,7 +7,10 @@ pg.types.setTypeParser(1700, (v) => Number(v));
 export type Db = pg.Pool;
 
 export function createPool(url: string): Db {
-  return new pg.Pool({ connectionString: url, max: 10 });
+  const pool = new pg.Pool({ connectionString: url, max: 10 });
+  // the database was restarted while nobody was asking: the next question opens a new connection
+  pool.on('error', (e) => console.error(`[db] a connection was lost: ${e.message}`));
+  return pool;
 }
 
 // At boot the database (in Docker Desktop) can come up well after the coordinator: keep trying.

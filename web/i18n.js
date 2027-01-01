@@ -22,6 +22,7 @@ const COMMA_ZH = '、';
 const COMMA = { zh: COMMA_ZH, en: ', ' }[LANG]; // between the items of a list
 
 const EN = {
+  '连不上 Cast，正在重新连接。一直连不上时，请在运行它的电脑上重新启动 Cast': 'Cast cannot be reached. Reconnecting… If this goes on, start Cast again on the computer it runs on',
   // pages and navigation
   '页面': 'Pages', '项目': 'Project', '更多': 'More', '关闭': 'Close',
   '今天': 'Today', '待你决定': 'Decisions', '总监汇报': 'Director’s report', '任务': 'Tasks', '想法箱': 'Ideas', '组织': 'Team', '共同记忆': 'Shared memory', '设置': 'Settings',

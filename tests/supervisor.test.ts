@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { supervise } from '../src/supervisor.ts';
+import { pauseAfter, supervise } from '../src/supervisor.ts';
 
 test('exit code 75 restarts the child; exit 0 ends supervision', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'coord-sup-'));
@@ -33,4 +33,13 @@ test('stopping the supervisor stops the child and does not start it again', asyn
   setTimeout(() => stop.abort(), 500);
   assert.equal(await supervise(script, [], (c) => exits.push(c), stop.signal), 0);
   assert.equal(exits.length, 1);
+});
+
+test('one that keeps crashing is started again all the same, less often', async () => {
+  assert.deepEqual([1, 4, 5, 50].map(pauseAfter), [5_000, 5_000, 60_000, 60_000]);
+  const dir = mkdtempSync(join(tmpdir(), 'coord-sup-'));
+  const script = join(dir, 'child.mjs');
+  writeFileSync(script, 'process.exit(1);');
+  const stop = new AbortController();
+  assert.equal(await supervise(script, [], () => setTimeout(() => stop.abort(), 50), stop.signal), 0, 'it can be stopped between two starts');
 });

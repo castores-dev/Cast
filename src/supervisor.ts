@@ -9,13 +9,16 @@ import { RESTART_EXIT_CODE, ROOT } from './config.ts';
 //  - exit code 0 (Ctrl-C), or `stop` is aborted (SIGTERM, which only reaches this process) → stop
 //  - Windows has no SIGTERM, and there the coordinator is ended at once together with this process. So whoever wants
 //    both to stop calls at STOP_PIPE; then the line that the two hold is cut, and the coordinator shuts down (main.ts)
-//  - a crash → start again after a pause, unless it keeps crashing
+//  - a crash → start again after a pause, a longer one if it keeps crashing. It never gives up: nobody would start it again
 const CRASH_PAUSE_MS = 5_000;
-const MAX_CRASHES = 5;
+const MANY_CRASHES = 5;
+const LONG_PAUSE_MS = 60_000;
 const CRASH_WINDOW_MS = 5 * 60_000;
 const STOP_MS = 30_000; // as long as launchd gives it on the Mac
 const onWindows = process.platform === 'win32';
 export const STOP_PIPE = `\\\\.\\pipe\\castores-${createHash('sha256').update(ROOT.toLowerCase()).digest('hex').slice(0, 16)}`;
+
+export const pauseAfter = (crashes: number): number => (crashes >= MANY_CRASHES ? LONG_PAUSE_MS : CRASH_PAUSE_MS);
 
 export function supervise(script: string, args: string[] = [], onExit?: (code: number) => void, stop?: AbortSignal): Promise<number> {
   const crashes: number[] = [];
@@ -48,13 +51,11 @@ export function supervise(script: string, args: string[] = [], onExit?: (code: n
           const now = Date.now();
           crashes.push(now);
           while (crashes.length && crashes[0] < now - CRASH_WINDOW_MS) crashes.shift();
-          if (crashes.length >= MAX_CRASHES) {
-            console.error(`[supervisor] crashed ${crashes.length} times in 5 minutes; giving up`);
-            resolve(c);
-          } else {
-            console.error(`[supervisor] exited with ${c}; starting again in ${CRASH_PAUSE_MS / 1000}s`);
-            setTimeout(start, CRASH_PAUSE_MS);
-          }
+          const pause = pauseAfter(crashes.length);
+          console.error(`[supervisor] exited with ${c}${crashes.length > 1 ? ` (${crashes.length} times in 5 minutes)` : ''}; starting again in ${pause / 1000}s`);
+          const wait = setTimeout(() => (stop?.removeEventListener('abort', giveUp), start()), pause);
+          const giveUp = () => (clearTimeout(wait), resolve(0));
+          stop?.addEventListener('abort', giveUp, { once: true });
         }
       });
     };
@@ -63,9 +64,8 @@ export function supervise(script: string, args: string[] = [], onExit?: (code: n
 }
 
 if (import.meta.main) {
-  // Ctrl-C reaches the child too; it shuts down cleanly and exits 0, which ends this process.
-  process.on('SIGINT', () => undefined);
   const stop = new AbortController();
+  process.on('SIGINT', () => stop.abort()); // Ctrl-C reaches the child too, and it shuts down; between two starts there is none
   process.on('SIGTERM', () => stop.abort());
   if (onWindows) createServer((caller) => (caller.on('error', () => undefined).end(), stop.abort())).on('error', () => undefined).listen(STOP_PIPE);
   process.exit(await supervise(join(ROOT, 'src', 'main.ts'), [], undefined, stop.signal));
