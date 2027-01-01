@@ -175,7 +175,7 @@ export class CodexRuntime implements Runtime {
     args.push('--skip-git-repo-check', '-C', req.cwd);
     for (const f of ['apps', 'browser_use', 'computer_use']) args.push('--disable', f);
     say('--web-search', online ? 'live' : 'disabled', 'web_search'); // done by the vendor: this says nothing of the commands of a run
-    if (req.kind === 'search' && !free) args.push('--disable', 'shell_tool'); // whoever is there to read web pages runs nothing
+    if (req.kind === 'search' && req.access !== 'full') args.push('--disable', 'shell_tool'); // whoever is there to read web pages runs nothing
     if (req.skillsOff?.length && req.kind !== 'image') args.push('-c', `skills.config=[${req.skillsOff.map((s) => `{name=${JSON.stringify(s)},enabled=false}`).join(',')}]`); // how to draw is in one of them
     args.push('-c', 'project_doc_fallback_filenames=["CLAUDE.md"]'); // the project's rules, which Claude Code loads by itself
     args.push(...permissions); // not together with --sandbox, which would win over them
@@ -205,9 +205,10 @@ export class CodexRuntime implements Runtime {
     // full, and the scheduler starts a new session after it.
     const prompt = req.sessionId ? req.prompt : `${readFileSync(req.roleFile, 'utf8')}\n\n---\n\n${req.prompt}`;
     const inside = req.access === 'project' && req.kind !== 'search';
-    const free = req.access === 'full' || (inside && !COMMITS);
-    const fence = free ? null : await this.fence();
-    if (onWindows && !free && !fence) return { sessionId: req.sessionId, resultText: null, isError: true, unstarted: true, error: NO_FENCE };
+    const open = req.access === 'full' || (inside && !COMMITS);
+    const fence = open ? null : await this.fence();
+    const free = open || (onWindows && !fence && req.access === 'project'); // a search: it has nothing that runs a command
+    if (onWindows && !free && !fence) return { sessionId: req.sessionId, resultText: null, isError: true, error: NO_FENCE };
     const temp = fence === 'elevated' ? ownTemp() : undefined;
     if (temp) for (const d of [req.cwd, temp]) showParents(d);
     const write = req.permissionMode === 'acceptEdits';

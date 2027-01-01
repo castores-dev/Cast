@@ -31,9 +31,9 @@ Do not print `.env`: it holds the database password. Read single lines from it, 
 
 Before you install anything, tell the user in plain words and wait for their yes:
 
-- by default the agents of Cast have no limits. They can read and change every file that the user can open on this computer, keys and signed-in accounts included, run any command and go online;
+- inside a project, the agents of Cast can change code, run any command and go online. By default they are kept to that project. macOS enforces this; on Windows and Linux, commands are mostly held by a rule, and the system does not stop them from opening other files of the user;
 - so Cast is for projects they trust, on a computer where that is acceptable;
-- it can be limited to the project at any time, on the dashboard under **Settings → Permissions**. Releases wait for their approval unless they change that there.
+- it can be tightened to a list of commands, or lifted, at any time on the dashboard under **Settings → Permissions**. Releases wait for their approval unless they change that there.
 
 ## 1. Check the computer
 
@@ -142,7 +142,7 @@ npm run new-project -- <name> <git-address-or-folder> [solo|standard|layered] [e
 - `<name>`: letters, digits, `-` and `_`.
 - Team: `solo` has one member below the main agent and uses the least quota, `standard` three, `layered` six. It can be changed later under **Settings → Members**. Recommend `solo` for small projects.
 - Language: what the agents write in.
-- The agents of a new project have no limits. If the user wants them held to the project, they choose **This project only** under **Settings → Permissions** and check the list of commands there. On Windows 10, and on Windows 11 before 24H2, Codex then needs its sandbox set up once: tell the user that Windows will ask for an administrator, run `npm run codex:sandbox`, **user:** confirm the prompt.
+- A new project is at **This project only**: any command inside the project, no files outside of it. If the user wants it stricter, they choose **Listed commands only** under **Settings → Permissions** and check the list there. On Windows 10, and on Windows 11 before 24H2, Codex then needs its sandbox set up once: tell the user that Windows will ask for an administrator, run `npm run codex:sandbox`, **user:** confirm the prompt.
 - The output ends with `npm start`. Cast is running already: nothing to do, no restart.
 
 The main agent starts by itself within a minute, reads the project and writes a first report, which appears on the dashboard. While it works, `"running"` in `/api/system` is 1. It changes no code before the user makes a request.
@@ -153,7 +153,7 @@ Tell the user, in a few lines:
 
 - the dashboard address;
 - how it works: type a request to the main agent, watch the tree, answer the decision cards;
-- that releases wait for their approval, and that the agents have no limits until they set some, both under **Settings → Permissions**;
+- that releases wait for their approval, and that agents are kept to their project, both under **Settings → Permissions**;
 - that the agents use the plan up to its limit, and that **Settings → Subscriptions** keeps a part of it free;
 - where it is installed, and whether it starts at login.
 
@@ -188,7 +188,7 @@ A change in `.env` counts after a full stop and start.
 | Docker Desktop asks for WSL 2 or virtualization | **User:** opens a terminal as an administrator, runs `wsl --install` and restarts. Virtualization is switched on in the BIOS of the computer: help them find it for their model. Or go [without Docker](#without-docker) |
 | `db:up` cannot download the image | The network does not reach Docker Hub: see [Without Docker](#without-docker) |
 | Windows: `npm.ps1 cannot be loaded` | PowerShell runs no scripts. Use Git Bash, or `npm.cmd` in place of `npm` |
-| Windows: Codex is listed as `Not set up` | Only in a project with **This project only**: run `npm run codex:sandbox`; Windows asks for an administrator. Cast works without Codex, too |
+| Windows: Codex is listed as `Not set up` | Only in a project with **Listed commands only**: run `npm run codex:sandbox`; Windows asks for an administrator. Cast works without Codex, too |
 | Windows: `Git Bash` is marked `✗` | Git is there without its Bash. Install Git for Windows, or set `CLAUDE_CODE_GIT_BASH_PATH` to its `bash.exe` |
 | `set POSTGRES_PASSWORD in .env` | `.env` is missing: `npm run setup` |
 | Port in use | Another program took it after setup. Change `PORT`, or `DB_PORT` and the port in both database addresses, in `.env` |

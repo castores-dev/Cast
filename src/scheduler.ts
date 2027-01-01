@@ -622,6 +622,7 @@ export class Scheduler {
   private async runOn(runtime: string, req: RunRequest): Promise<RunOutcome> {
     if (req.signal.aborted) return { sessionId: req.sessionId, resultText: null, isError: true, error: 'stopped before it began' };
     const outcome = await this.runtimes(runtime).run(req);
+    if (!existsSync(req.cwd)) outcome.unstarted = false; // that is not the tool's fault
     if (!req.signal.aborted) noteStart(runtime, outcome.unstarted ? (outcome.error ?? 'error') : null);
     return outcome;
   }

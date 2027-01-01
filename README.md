@@ -32,7 +32,7 @@
 ## Install
 
 > [!WARNING]
-> Agents have no limits by default: they can read and change every file that you can open on this computer, keys and signed-in accounts included, run any command and go online. Use Cast only with projects you trust. After installing, **Settings → Permissions** limits them to the project.
+> Inside a project, agents can change code, run any command and go online. By default they are kept to that project: macOS stops them from opening files outside of it; on Windows and Linux, commands are mostly held by a rule, not by the system. Use Cast only with projects you trust. **Settings → Permissions** tightens or lifts this.
 
 No programming and no commands to know. Three steps:
 
@@ -147,7 +147,7 @@ The same page on your phone, over your own Tailscale network. Send a request, ch
 - **Team proposal:** A team that fits the project, based on its folders, sizes and commit history.
 - **Shared memory:** Project knowledge in a Git repository, reviewed by an archivist and kept within a token budget.
 - **Per-agent settings:** Subscription, model and effort.
-- **Permissions:** No limits by default, or this project only. Releases after your approval, or automatic.
+- **Permissions:** This project only by default. For each project: listed commands only, or no limits. Releases after your approval, or automatic.
 - **Usage report:** Turns, cost at API prices and context size per agent.
 - **English and Chinese:** For the dashboard and for the team.
 
@@ -161,7 +161,7 @@ The same page on your phone, over your own Tailscale network. Send a request, ch
 
 ## Before You Start
 
-- Agents run under your user account, without limits unless you set them under **Settings → Permissions**. Use Cast with projects you trust. [Security →](docs/guide.md#security)
+- Agents run under your user account and can run any command inside a project. **Settings → Permissions** changes that. Use Cast with projects you trust. [Security →](docs/guide.md#security)
 - The dashboard has no login and listens on your computer only, unless you turn on remote access.
 - Cast 0.3 is an early release. [Limitations →](docs/guide.md#limitations)
 - Not affiliated with, endorsed by or supported by Anthropic or OpenAI.

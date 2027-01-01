@@ -197,6 +197,10 @@ test('on Windows it is left alone until something keeps it to the project, and s
     assert.match(held.fix!, /run codex:sandbox$/);
     await assert.rejects(run({}, new CodexRuntime(bin)), /ENOENT/, 'it is not even started');
     assert.equal((await run({ access: 'full' }, new CodexRuntime(bin))).out.resultText, 'done');
+    for (const kind of ['code', 'search'] as const) {
+      const { out, args } = await run({ access: 'project', kind, room: { cache: join(dir, 'cache'), read: [] } }, new CodexRuntime(bin));
+      assert.deepEqual([out.resultText, args.includes('danger-full-access'), args.includes('shell_tool')], ['done', true, kind === 'search'], 'no command in a search');
+    }
 
     const second = await new CodexRuntime(bin, { CODEX_HOME: join(dir, 'second') }).account();
     assert.deepEqual([Boolean(second.held?.trouble), second.held?.fix], [true, undefined], 'a second setup would take the first one away');

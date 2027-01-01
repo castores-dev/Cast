@@ -116,25 +116,38 @@ For push notifications, set `NOTIFY` to `bark`, `ntfy` or `telegram`. See [.env.
 ## Security
 
 > [!WARNING]
-> Agents have no limits by default. They run under your user account: they can read and change every file that you can open on this computer, keys and signed-in accounts included, run any command and go online. Agents make mistakes, and a web page or a file in the repository can mislead them. Use Cast only with projects you trust, and limit the agents where you need to.
+> Agents run under your user account. Inside a project they can change code, run any command and go online. Agents make mistakes, and a web page or a file in the repository can mislead them. Use Cast only with projects you trust, and limit the agents where you need to.
 
 **Settings → Permissions** has two settings for each project. They count from the next run on:
 
 | Setting | Options |
 |---|---|
-| Files, commands, network | **No limits** (default for new projects) or **This project only** |
+| Files, commands, network | **This project only** (default for new projects), **Listed commands only** or **No limits** |
 | Release | **After my approval** (default) or **Automatic** |
 
-With **This project only**, each CLI is held in its own way:
+With **This project only**, agents can do anything inside the project: write code, run commands, install packages, start servers, go online, commit. Files outside of it, `.env` and sign-in files are closed to them. Whether the system enforces that depends on the computer and the tool:
+
+| | macOS | Linux | Windows |
+|---|---|---|---|
+| **Claude Code**, its own file tools | Enforced | Enforced | Enforced |
+| **Claude Code**, the commands it runs | Enforced, in its own sandbox | Enforced with `bubblewrap` and `socat` installed, otherwise by rule | By rule |
+| **Codex** | Enforced, in its own sandbox | By rule | By rule |
+| **Other CLIs** | Enforced, in a macOS sandbox | By rule | By rule |
+
+"By rule" means that agents are told to leave everything outside the project alone, and that the system does not stop them.
+
+**Listed commands only** is stricter. Any other command is refused, without asking you:
 
 - **Claude Code:** Reads and writes its own worktree and temporary files, reads the worktrees of the other members, uses Git and runs the commands you list. It cannot read `.env` or sign-in files. There is no sandbox: an allowed test command can execute any code in the project.
 - **Codex:** Runs in its own sandbox, and its commands have no network. On Linux and Windows it does not write code or commit, only reviews and research.
 - **Other CLIs:** Run in a macOS sandbox. Not available on Linux and Windows.
 - **Network access:** Turned on for each member under **Settings → Members**.
 
+With **No limits**, agents can read and change every file that you can open on this computer, keys and signed-in accounts included.
+
 **Releases:**
 
-- **After my approval:** Cast pushes `main` once you have approved. A `git push` of an agent fails, and decisions and permissions are only accepted from the dashboard page. This stops mistakes, not an agent that sets out to get around it. For more certainty, choose **This project only**.
+- **After my approval:** Cast pushes `main` once you have approved. A `git push` of an agent fails, and decisions and permissions are only accepted from the dashboard page. This stops mistakes, not an agent that sets out to get around it. For more certainty, choose **Listed commands only**.
 - **Automatic:** A release goes out as soon as the cross review finds nothing that must be fixed. If it finds something or breaks off, the decision is yours. With no other vendor available there is no review, and the release goes out at once.
 
 **Also:**
@@ -143,7 +156,7 @@ With **This project only**, each CLI is held in its own way:
 - **Secrets:** The variables of Cast itself are not passed to agents. Keep secrets out of the repository and `projects/*.yaml`.
 - **Preview:** The start command runs the project's code under your user account, as it would in a terminal. The page is served on a port of its own, where the dashboard is reachable, and cannot send requests to the dashboard.
 - **Suggested teams:** The proposal uses file and folder names, sizes and commit counts. File contents are not read.
-- **Earlier projects:** Projects created with 0.2 or before stay at **This project only** until you change it.
+- **Earlier projects:** Projects created with 0.2 or before are at **Listed commands only**. Projects where you chose **This project only** in 0.3.0 can run any command inside the project after the update. To keep the earlier limits, choose **Listed commands only**.
 
 Report vulnerabilities through [SECURITY.md](../SECURITY.md).
 
@@ -151,10 +164,10 @@ Report vulnerabilities through [SECURITY.md](../SECURITY.md).
 
 - Cast runs the official, unmodified CLIs. You sign in with each vendor directly.
 - Cast does not read, store or forward credentials. Additional accounts use separate sign-in folders under `~/.castores`.
-- Drag the subscriptions into order under **Settings → Subscriptions**. A one-off task goes to the first one that can do it and has quota left. When it runs out half-way, the next one goes on in the same branch. The task lists the subscriptions that were passed over, and why.
+- Drag the subscriptions into order under **Settings → Subscriptions**. A one-off task goes to the first one that can do it and has quota left. When it runs out half-way, the next one goes on in the same branch. Work also moves on when a tool does not start, and that tool is tried again after 10 to 30 minutes. The task lists the subscriptions that were passed over, and why.
 - The main agent runs on the first subscription that can carry it, or on the one chosen under **Settings → Members**. When that one reaches its limit or is switched off, the next takes over with a handoff note and the recent conversation, while the other agents keep working.
 - What a subscription can do (code, reviews, research, web search, pictures) is read from its CLI, or found out on first use.
-- A web search can go to a separate one-off agent, and the agent that asked gets the result. With **This project only**, that one sees nothing but its instructions: no files, no commands.
+- A web search can go to a separate one-off agent, and the agent that asked gets the result. Except with **No limits**, that one sees nothing but its instructions: no files, no commands.
 - New projects use your plan up to its limit. To keep a part for yourself, set a limit for the 5-hour and the 7-day window under **Settings → Subscriptions**.
 - Check the terms of your plan before you run agents around the clock. Do not connect plans that prohibit automated use.
 
@@ -189,7 +202,7 @@ Cast is not affiliated with, endorsed by or supported by any of these vendors.
 ## Architecture
 
 - **Coordinator:** A single Node process with its state in PostgreSQL. It serves the dashboard, and agent tools over MCP at `/mcp`, local only.
-- **Turns:** Agents start when there is a message for them and exit after the turn. Long sessions restart from a handoff note.
+- **Turns:** Agents start when there is a message for them and exit after the turn. Long sessions restart from a handoff note: past 80,000 tokens after an hour without use, and at up to 160,000 while in use if the model has room.
 - **Work packages:** Each task goes down with acceptance criteria, selected context and open questions. Only the result comes back. Agents from different vendors can share a team.
 - **Task files:** Every task has a file with its goal, where it stands and what the agent makes of it. Cast fills in commits, changed files, test results and what sub agents reported from Git and the logs; the agent writes only what cannot be found there. Turn it off with `context: { task_files: false }` in `projects/<name>.yaml`.
 - **Old logs:** The log of a turn is compressed 30 days after its tasks were finished and can still be read. After 180 days it is deleted, but not before you have agreed on a card that lists what goes; commits, test results and task files stay. Turn it off with `context: { tidy_logs: false }`.
@@ -213,7 +226,8 @@ Cast is not affiliated with, endorsed by or supported by any of these vendors.
 Cast 0.3 is an early release, used daily on macOS with one production project.
 
 - Releases push to `main`. Pull requests are planned.
-- In a project with **This project only**, Codex does not write code or commit on Linux and Windows: members that do need Claude Code there, or **No limits**.
+- On Windows, and on Linux for every tool but Claude Code, **This project only** is mostly a rule: the system does not stop a command from opening files outside the project.
+- In a project with **Listed commands only**, Codex does not write code or commit on Linux and Windows: members that do need Claude Code there, or **This project only**.
 - In such a project on Windows 11 24H2 or later with current updates, Codex can read the project and nothing else of yours, as on macOS. On earlier versions, Windows 10 included, its sandbox has to be set up once with `npm run codex:sandbox`, which asks for an administrator. It then keeps Codex out of your user folder, but not out of files that every user of the computer can read, such as those on a second drive. Codex used outside Cast with the same sandbox opens your user folder to it, except for sign-ins. Only one Codex account can be used there.
 - Other CLIs are experimental.
 - Preview is for web pages. Pictures need macOS, or an installed Chrome, Edge or Chromium.
