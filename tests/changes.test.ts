@@ -161,7 +161,7 @@ test('a release: its card leads to what it is about, and afterwards it stands wi
   await tell('push_branch');
   const asked = await tell('request_deploy', { summary: '**首页列表**\n第二行', test_result: 'ok', rollback: 'revert' });
   const id = Number(asked.text.match(/#(\d+)/)![1]);
-  assert.deepEqual(((await store.getDecision(db, id))!.action as any), { type: 'deploy', branch: 'coord/web', sha: tip, base: main });
+  assert.deepEqual(((await store.getDecision(db, id))!.action as any), { type: 'deploy', branch: 'coord/web', into: 'main', sha: tip, base: main });
 
   const { open, live } = await get('changes');
   assert.deepEqual([open[0].key, open[0].decision, live], [`a${web.id}`, id, []]);

@@ -56,6 +56,14 @@ async function pushOptions(repoDir: string): Promise<string[]> {
   return existsSync(to) ? [INTO_FOLDER] : [];
 }
 
+// A name that Git takes for a branch, and that is not one of the agents' own.
+export const isBranch = (name: string): boolean =>
+  /^(?![-/.@])[^\s~^:?*[\\\x00-\x1f\x7f]{1,200}$/.test(name) && !/\.\.|\/\/|@\{|\/\.|[/.]$|\.lock(\/|$)/.test(name) && !/^(coord|left)\//.test(name);
+
+// The branch that the team starts from and releases to, as the clone last saw it; which one that is, the user says
+// (switch-branch.ts).
+export const liveRef = (org: { branch: string }): string => `origin/${org.branch}`;
+
 export function leadBranch(leadName: string): string {
   return `coord/${leadName}`;
 }
@@ -65,18 +73,18 @@ export type BranchSummary = {
   sha: string;
   commits: string[];
   files: string[];
-  fastForward: boolean; // origin/main is an ancestor of the branch, so main can move to it as-is
+  fastForward: boolean; // what is live is an ancestor of the branch, so the live branch can move to it as-is
   dirty: string[]; // uncommitted changes in the worktree
 };
 
-export async function summarizeBranch(repoDir: string, worktreeDir: string, branch: string): Promise<BranchSummary> {
+export async function summarizeBranch(repoDir: string, worktreeDir: string, branch: string, live: string): Promise<BranchSummary> {
   await git(repoDir, 'fetch', 'origin', '--prune');
   const sha = await git(repoDir, 'rev-parse', branch);
-  const commits = (await git(repoDir, 'log', '--format=%h %s', `origin/main..${branch}`)).split('\n').filter(Boolean);
-  const files = (await git(repoDir, '-c', 'core.quotepath=false', 'diff', '--name-only', `origin/main...${branch}`)).split('\n').filter(Boolean);
+  const commits = (await git(repoDir, 'log', '--format=%h %s', `${live}..${branch}`)).split('\n').filter(Boolean);
+  const files = (await git(repoDir, '-c', 'core.quotepath=false', 'diff', '--name-only', `${live}...${branch}`)).split('\n').filter(Boolean);
   let fastForward = true;
   try {
-    await git(repoDir, 'merge-base', '--is-ancestor', 'origin/main', branch);
+    await git(repoDir, 'merge-base', '--is-ancestor', live, branch);
   } catch {
     fastForward = false;
   }
@@ -106,14 +114,14 @@ export async function noPushTo(repoDir: string): Promise<Record<string, string>>
   return url ? { GIT_CONFIG_PARAMETERS: quoted(`url.needs-the-approval-of-the-user://.pushinsteadof=${url}`) } : {};
 }
 
-// Moves origin/main to exactly the commit the CEO approved. A plain (non-force) push
-// only succeeds as a fast-forward, so nothing on main can be overwritten.
-export async function deployCommit(repoDir: string, sha: string): Promise<string> {
+// Moves the branch `to` to exactly the commit the CEO approved. A plain (non-force) push
+// only succeeds as a fast-forward, so nothing on it can be overwritten.
+export async function deployCommit(repoDir: string, sha: string, to: string): Promise<string> {
   await git(repoDir, 'fetch', 'origin', '--prune');
-  await git(repoDir, 'merge-base', '--is-ancestor', 'origin/main', sha).catch(() => {
-    throw new Error('main 在审批之后有了新提交，不能快进；需要主任先 rebase 再重新申请部署');
+  await git(repoDir, 'merge-base', '--is-ancestor', `origin/${to}`, sha).catch(() => {
+    throw new Error(`${to} 在审批之后有了新提交，不能快进；需要主任先 rebase 再重新申请部署`);
   });
-  const { stdout, stderr } = await exec('git', ['push', ...(await pushOptions(repoDir)), 'origin', `${sha}:refs/heads/main`], {
+  const { stdout, stderr } = await exec('git', ['push', ...(await pushOptions(repoDir)), 'origin', `${sha}:refs/heads/${to}`], {
     cwd: repoDir,
     windowsHide: true,
   }).catch((e) => {

@@ -48,7 +48,9 @@ Add a Git address, a local folder or an empty project with **New** on the dashbo
 
 The main agent reads the repository and publishes a first report. No code changes until you make a request. Agents follow the `CLAUDE.md` or `AGENTS.md` in your repository.
 
-**Settings → Changes** lists what is not live yet and what has gone live, down to each file. **View changes** on a release decision opens the changes it is about. The decision also says where the release goes: into the project folder on this computer, or to a repository such as GitHub, and who can see it there. An agent that finds a mistake in its own decision can withdraw it, and a newer release decision of the same branch replaces the one before it. A release that is open there can be taken back with **Undo release**: `main` gets one more commit that brings back what was there before it, and other changes made since then stay. Where later changes touch the same places it cannot be undone by itself; ask the main agent. Undoing needs Git 2.40 or newer. **Settings → Statistics → Tests** lists the tests that agents have run, with results and output, read from the logs on your computer.
+**Settings → Changes** lists what is not live yet and what has gone live, down to each file. **View changes** on a release decision opens the changes it is about. The decision also says where the release goes: into the project folder on this computer, or to a repository such as GitHub, and who can see it there. An agent that finds a mistake in its own decision can withdraw it, and a newer release decision of the same branch replaces the one before it. A release that is open there can be taken back with **Undo release**: the branch it went to gets one more commit that brings back what was there before it, and other changes made since then stay. Where later changes touch the same places it cannot be undone by itself; ask the main agent. Undoing needs Git 2.40 or newer. **Settings → Statistics → Tests** lists the tests that agents have run, with results and output, read from the logs on your computer.
+
+The line below the message field shows the folder of the project. If the repository is on a server such as GitHub, it also shows the branch: click its name to change to another branch of the repository, and the GitHub mark to open the repository. The team starts from this branch and releases to it. A change waits until the agents have finished the step they are on. What is not live yet, with files that are not committed, is kept for the branch it was made on and comes back when you return to it. Files with keys are left where they are. A release decision that is still open has to be answered first. A project that is only on this computer shows neither.
 
 **Preview** runs the web page of the project beside the conversation: the version of any agent, or what is live. The start command is found in the project (`package.json`, `manage.py`, a Python package `preview`, a plain `index.html`), registered by an agent or typed by you, and is shown before it runs for the first time. A picture of the page goes into the message field. With **Point at something**, click the part of the page you mean: the field gets its place and a picture with a line around it, and you add what should change. One preview runs per project. It stops 20 minutes after it was closed and starts again when it is opened.
 
@@ -104,7 +106,7 @@ git pull
 npm install
 ```
 
-Then select **Settings → General → Update and restart**. Running agents finish their step first.
+Then select **Settings → General → Update and restart**. Running agents finish their step first. The current version is shown there, too.
 
 ## Remote access
 
@@ -149,7 +151,7 @@ With **No limits**, agents can read and change every file that you can open on t
 
 **Releases:**
 
-- **After my approval:** Cast pushes `main` once you have approved. A `git push` of an agent fails, and decisions and permissions are only accepted from the dashboard page. This stops mistakes, not an agent that sets out to get around it. For more certainty, choose **Listed commands only**.
+- **After my approval:** Cast pushes to the current branch, `main` by default, once you have approved. A `git push` of an agent fails, and decisions and permissions are only accepted from the dashboard page. This stops mistakes, not an agent that sets out to get around it. For more certainty, choose **Listed commands only**.
 - **Automatic:** A release goes out as soon as the cross review finds nothing that must be fixed. If it finds something or breaks off, the decision is yours. With no other vendor available there is no review, and the release goes out at once.
 - **Personal data:** If a release would make a phone number, an e-mail address, a street address, an identity card number or a key public, the decision says where; a project with automatic releases asks you, too. It goes by the form of the text and can miss something. PDF and Office files are only listed, not read.
 
@@ -228,7 +230,7 @@ Cast is not affiliated with, endorsed by or supported by any of these vendors.
 
 Cast 0.3 is an early release, used daily on macOS with one production project.
 
-- Releases push to `main`. Pull requests are planned.
+- Releases push straight to the current branch. Pull requests are planned.
 - On Windows, and on Linux for every tool but Claude Code, **This project only** is mostly a rule: the system does not stop a command from opening files outside the project.
 - In a project with **Listed commands only**, Codex does not write code or commit on Linux and Windows: members that do need Claude Code there, or **This project only**.
 - In such a project on Windows 11 24H2 or later with current updates, Codex can read the project and nothing else of yours, as on macOS. On earlier versions, Windows 10 included, its sandbox has to be set up once with `npm run codex:sandbox`, which asks for an administrator. It then keeps Codex out of your user folder, but not out of files that every user of the computer can read, such as those on a second drive. Codex used outside Cast with the same sandbox opens your user folder to it, except for sign-ins. Only one Codex account can be used there.

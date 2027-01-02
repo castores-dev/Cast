@@ -65,7 +65,7 @@ function span(name: string): [number, number] {
 const started = (name: string) => existsSync(events) && readFileSync(events, 'utf8').includes(`${name} `);
 
 test('one checkout at a time runs its suite, its own parts run together, small runs do not wait', { skip }, async () => {
-  const [one, two] = [checkout('one', 20, 0.15), checkout('two', 20, 0.02)];
+  const [one, two] = [checkout('one', 20, 0.3), checkout('two', 20, 0.02)];
   const first = [run(one, ...part(one, 'a')), run(one, ...part(one, 'b'))];
   await waitFor(async () => started('one-a') && started('one-b'), 'both parts of the first suite');
   const second = run(two, 'tests');

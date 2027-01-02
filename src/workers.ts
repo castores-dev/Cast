@@ -14,7 +14,7 @@ import { SHORT_HINT } from './short-names.ts';
 // runs once, on whichever subscription routing.ts picks, in its own worktree when it writes; the lead gets a compact result and
 // can pull more (log tail, diff, final message) only when it needs to.
 
-export const MAX_CONTEXT_CHARS = 60_000; // ~15k tokens: past this, the lead should trim the pack
+export const MAX_CONTEXT_CHARS = 60_000; // ~15k tokens: files past this are only named, and the worker reads them itself
 const MAX_FILE_CHARS = 20_000;
 
 export const contextPackShape = z.object({
@@ -27,7 +27,8 @@ export const contextPackShape = z.object({
       }),
     )
     .max(30)
-    .default([]),
+    .default([])
+    .describe(`重要的排前面。每个文件最多附 ${MAX_FILE_CHARS} 字，连 memory 和 snippets 一共 ${MAX_CONTEXT_CHARS} 字；放不下的只写明位置，由 Worker 自己读`),
   memory: z.array(z.string()).max(5).default([]).describe('共同记忆的主题名（见「主题索引」），整个主题原样附给 Worker'),
   snippets: z
     .array(z.object({ label: z.string().max(80), text: z.string().max(8000) }))
@@ -173,15 +174,15 @@ export function projectPath(root: string, path: string, denied: string[]): { rel
 }
 
 // Reads the pack from `root` (the lead's worktree), or through `read` when the worker starts from
-// another commit. Refuses paths outside the project or matching `denied`.
+// another commit. Refuses paths outside the project or matching `denied`. `named`: files that did not fit any more.
 export async function buildContextPack(
   root: string,
   pack: z.infer<typeof contextPackShape>,
   denied: string[],
   topics: { name: string; text: string }[] = [],
   read: (path: string) => Promise<string | null> = async (path) => (existsSync(join(root, path)) ? readFileSync(join(root, path), 'utf8') : null),
-): Promise<{ text: string } | { error: string }> {
-  const parts: string[] = [];
+): Promise<{ text: string; named: string[] } | { error: string }> {
+  const files: { label: string; why: string; text: string }[] = [];
   for (const f of pack.files) {
     const at = projectPath(root, f.path, denied);
     if ('error' in at) return at;
@@ -194,20 +195,32 @@ export async function buildContextPack(
       body = body.split('\n').slice(Math.max(0, from - 1), to).join('\n');
       label += `（第 ${from}-${to} 行）`;
     } else if (body.length > MAX_FILE_CHARS) {
-      body = `${body.slice(0, MAX_FILE_CHARS)}\n…（后面截断了；需要哪一段请指定 lines）`;
+      body = `${body.slice(0, MAX_FILE_CHARS)}\n…（后面没有附上，需要就自己读这个文件）`;
     }
-    parts.push(`### ${label}${f.why ? ` — ${f.why}` : ''}\n\`\`\`\n${body}\n\`\`\``);
+    const why = f.why ? ` — ${f.why}` : '';
+    files.push({ label, why, text: `### ${label}${why}\n\`\`\`\n${body}\n\`\`\`` });
   }
+  // the worker has no other way to these
+  const given: { label: string; text: string }[] = [];
   for (const name of pack.memory) {
     const t = topics.find((t) => t.name === name);
     if (!t) return { error: `共同记忆里没有主题 ${name}。现有：${topics.map((t) => t.name).join('、') || '（还没有主题文件）'}` };
-    parts.push(`### 团队共同记忆：${name}\n${t.text.trim()}`);
+    given.push({ label: `memory ${name}`, text: `### 团队共同记忆：${name}\n${t.text.trim()}` });
   }
-  for (const s of pack.snippets) parts.push(`### ${s.label}\n${s.text}`);
-  const text = parts.join('\n\n');
-  if (text.length > MAX_CONTEXT_CHARS)
-    return { error: `上下文包有 ${text.length} 字，超过上限 ${MAX_CONTEXT_CHARS}：只留 Worker 真正需要的文件和行范围` };
-  return { text };
+  for (const s of pack.snippets) given.push({ label: s.label, text: `### ${s.label}\n${s.text}` });
+  let room = MAX_CONTEXT_CHARS - given.reduce((n, g) => n + g.text.length, 0);
+  if (room < 0) return { error: `memory 和 snippets 共有 ${MAX_CONTEXT_CHARS - room} 字，超过上限 ${MAX_CONTEXT_CHARS}，只留 Worker 真正需要的。各有多少字：${given.map((g) => `${g.label} ${g.text.length}`).join('、')}` };
+  const parts: string[] = [];
+  const named: typeof files = [];
+  for (const f of files) {
+    if (f.text.length > room) named.push(f);
+    else {
+      parts.push(f.text);
+      room -= f.text.length;
+    }
+  }
+  if (named.length) parts.push(`### 放不下、没有附上的文件\n和上面的一样是给你挑好的，用到时自己读：\n${named.map((f) => `- ${f.label}${f.why}`).join('\n')}`);
+  return { text: [...parts, ...given.map((g) => g.text)].join('\n\n'), named: named.map((f) => f.label) };
 }
 
 const REVIEW_FORM = (spec: WorkerSpec): string => [

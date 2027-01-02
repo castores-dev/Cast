@@ -5,7 +5,7 @@ import { parse, parseDocument, type Document } from 'yaml';
 import { z } from 'zod';
 import { config } from './config.ts';
 import type { Db } from './db/pool.ts';
-import { ensureClone } from './git.ts';
+import { ensureClone, isBranch } from './git.ts';
 import { specOf } from './runtimes/catalog.ts';
 import { mainOrder, mainSettings } from './main-agent.ts';
 import { ensureMemory } from './memory.ts';
@@ -63,6 +63,9 @@ const orgSchema = z.object({
   id: z.string().regex(/^[A-Za-z0-9_-]+$/),
   name: z.string(),
   repo: z.string(),
+  // the branch of it that the team starts from and releases to; changed with the button below the message field, which
+  // also moves the agents' own branches (switch-branch.ts)
+  branch: z.string().refine(isBranch, 'not the name of a branch').default('main'),
   goal: z.string().default(''),
   language: z.enum(['zh', 'en']).default('zh'), // what the agents write in
   rules: z.string().default(''),

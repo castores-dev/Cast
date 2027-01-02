@@ -337,15 +337,20 @@ input[type="file"] { position: absolute; width: 1px; height: 1px; opacity: 0; ov
 #place { padding-top: 6px; font-size: 13.5px; color: var(--dim); }
 #place > div { display: flex; gap: 4px; }
 #place > div > * { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; border-radius: 4px; color: inherit; text-decoration: none; }
-#place > div > :first-child, #place > div > :last-child { flex: none; }
+#place > div > :is(:first-child, a) { flex: none; }
+#place > div > button { min-width: 0; }
+#place > div > [data-choose="branch"] { flex: none; max-width: 42%; }
 #place .ic { width: 15px; height: 15px; flex: none; }
 #place > div > * > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #place > div > :is(button, a):hover, #place [aria-expanded="true"] { background: var(--soft); color: var(--ink); }
 #place [data-choose]::after { content: ""; flex: none; width: 5px; height: 5px; margin: 0 2px 3px 0; border: solid; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+#place p { margin: 0; padding: 4px 8px; font-size: 13px; }
+#place > p { display: flex; gap: 10px; align-items: baseline; }
 #place ul { margin-top: 4px; padding: 4px 0; max-height: 236px; overflow-y: auto; border-top: 1px solid var(--line); scrollbar-width: thin; scrollbar-color: var(--wire) transparent; }
 #place li button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 5px 8px; border-radius: 4px; }
 #place li button:hover { background: var(--soft); }
 #place li b { font-weight: 400; color: var(--ink); flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#place li b:only-child { max-width: 100%; }
 #place li [aria-current] b { font-weight: 600; }
 #place li small { font: 13px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #place [data-elsewhere] { gap: 6px !important; }

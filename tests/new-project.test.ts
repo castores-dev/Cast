@@ -139,11 +139,12 @@ test('new-project: a folder on this computer', async () => {
 });
 
 test('where a project is, in short', () => {
-  const at = (repo: string) => { const p = placeOf(repo); return [p.name, p.shown, p.branch, p.url]; };
+  const at = (repo: string, branch = 'main') => { const p = placeOf({ repo, branch }); return [p.name, p.shown, p.branch, p.url]; };
   for (const repo of ['https://github.com/you/shop.git', 'git@github.com:you/shop.git', 'ssh://git@github.com:22/you/shop', 'https://me:secret@github.com/you/shop'])
     assert.deepEqual(at(repo), ['shop', 'you/shop', 'main', 'https://github.com/you/shop/tree/main'], repo);
   assert.deepEqual(at('https://git.example.com/a/b/shop.git'), ['shop', 'git.example.com/a/b/shop', 'main', null]);
-  assert.deepEqual(at(join(homedir(), 'code', 'shop')), ['shop', join('~', 'code', 'shop'), 'main', null]);
+  assert.deepEqual(at('https://github.com/you/shop', 'feature/new#1').slice(2), ['feature/new#1', 'https://github.com/you/shop/tree/feature/new%231']);
+  assert.deepEqual(at(join(homedir(), 'code', 'shop')), ['shop', join('~', 'code', 'shop'), null, null], 'a folder on this computer: nothing is connected');
 });
 
 // A repository with these files, one commit for each list.

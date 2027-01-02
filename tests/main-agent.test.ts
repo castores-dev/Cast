@@ -16,7 +16,7 @@ const write = (director = '{ title: 总监 }') =>
   writeFileSync(file, `id: solo\nname: solo\nrepo: ${JSON.stringify(remote)}\ngoal: demo\nlimits: { max_concurrent_runs: 1, run_timeout_minutes: 1, max_turns_per_run: 5 }\ndirector: ${director}\nleads: []\n`);
 write();
 
-const { config } = await import('../src/config.ts');
+const { config, systemName, VERSION } = await import('../src/config.ts');
 const { createPool } = await import('../src/db/pool.ts');
 const { migrate } = await import('../src/db/migrate.ts');
 const { initProject, loadOrg, paths, saveSubscription } = await import('../src/project.ts');
@@ -222,7 +222,12 @@ test('what others have sent in the meantime holds a reply back, once', async () 
     await send('my own', { from: me.id });
     said.push((await answer(t, '还在测试。')).text);
     await send('Worker #9 finished: 3 tests fail');
-    said.push((await t.call('reply', { text: '测试都通过了。', answers: [] })).text);
+    const report = { progress_md: '测试都通过了' };
+    const [first, held] = await Promise.all([t.call('reply', { text: '测试都通过了。', answers: [] }), t.call('publish_briefing', report)]);
+    said.push(first.text);
+    assert.match(held.text, /还没有发出：有 1 条你没读过的消息：\n- coordinator：Worker #9 finished: 3 tests fail\n和这份汇报有关/);
+    assert.equal((await store.latestBriefing(db, 'solo'))?.progress_md, undefined);
+    assert.match((await t.call('publish_briefing', report)).text, /汇报已更新/, 'once');
     said.push((await t.call('reply', { text: '有 3 个测试没过，在修。', answers: [] })).text);
     await send('Worker #10 finished');
     await t.call('get_inbox');
@@ -232,6 +237,24 @@ test('what others have sent in the meantime holds a reply back, once', async () 
   await idle();
   assert.match(said[1], /还没有发出：有 1 条你没读过的消息：\n- coordinator：Worker #9 finished: 3 tests fail\n/);
   assert.deepEqual(await spoken(), ['ceo: 测试怎么样', 'agent: 还在测试。', 'agent: 有 3 个测试没过，在修。', 'agent: 修好了。']);
+});
+
+test('what the CEO says at work arrives once, whatever is called at the same time', async () => {
+  const long = `把首页改成两栏，${'左边放导航，右边放内容，'.repeat(30)}最后加页脚。`;
+  const got: string[] = [];
+  fake.script('director', async (t) => {
+    const { id } = await tell(long);
+    // each of the two takes its turn to be first
+    const state = await t.call('read_project_state');
+    const reply = await t.call('reply', { text: '好，马上做。', answers: [] });
+    got.push(state.text + reply.text, String(id));
+    assert.deepEqual(JSON.parse(state.text.split('\n---\n')[0]).cast, { version: VERSION, system: systemName() });
+    await answer(t, '两栏做好了。');
+  });
+  await tell('开始吧');
+  await idle();
+  assert.equal(got[0].split(long).length - 1, 1, 'in full once');
+  assert.match(got[0], new RegExp(`他还有话你没有回应，处理完再结束这一轮（全文已经给过你）：\\n[\\s\\S]*- 第 ${got[1]} 句：把首页改成两栏.*…$`));
 });
 
 test('pictures and files go with the message, and on with the work', async () => {

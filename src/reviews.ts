@@ -2,9 +2,9 @@ import { applyCeoAnswer } from './actions.ts';
 import type { Db } from './db/pool.ts';
 import { emitChange } from './bus.ts';
 import type { Hands } from './change-task.ts';
-import { git } from './git.ts';
+import { git, liveRef } from './git.ts';
 import { reviewUnderWay, wordsFor } from './language.ts';
-import { currentOrg, accountFor, loadOrg, mayStart, paths, wordsIn } from './project.ts';
+import { currentOrg, accountFor, loadOrg, mayStart, paths, wordsIn, type Org } from './project.ts';
 import { getQuota } from './quota.ts';
 import { reviewSettings, route, whyNot, type Route } from './routing.ts';
 import { appendDecisionContext, closeDecision, getDecision, getDirector, sendMessage, type Agent, type Decision } from './store.ts';
@@ -22,16 +22,16 @@ const listed = (found: Finding[]) => found.map((f, i) => `${i + 1}. ${f.problem}
 // ---- before a release ------------------------------------------------------------------
 
 // The last review of this branch, unless what it looked at is live by now.
-async function lastReview(db: Db, repo: string, project: string, branch: string): Promise<Past | undefined> {
+async function lastReview(db: Db, repo: string, org: Org, branch: string): Promise<Past | undefined> {
   const { rows } = await db.query(
     `SELECT w.id, w.decision_id, w.runtime, w.spec, w.result FROM workers w JOIN decisions d ON d.id = w.decision_id
-      WHERE w.project_id = $1 AND w.purpose = 'review' AND w.status = 'done' AND w.result ? 'must_fix' AND d.action->>'branch' = $2 ORDER BY w.id DESC LIMIT 1`,
-    [project, branch],
+      WHERE w.project_id = $1 AND w.purpose = 'review' AND w.status = 'done' AND w.result ? 'must_fix' AND d.action->>'branch' = $2 AND COALESCE(d.action->>'into', 'main') = $3 ORDER BY w.id DESC LIMIT 1`,
+    [org.id, branch, org.branch],
   );
   const sha = rows[0]?.spec.base_sha;
   if (!sha) return undefined;
   const yes = (...args: string[]) => git(repo, ...args).then(() => true, () => false);
-  return (await yes('cat-file', '-e', `${sha}^{commit}`)) && !(await yes('merge-base', '--is-ancestor', sha, 'origin/main')) ? rows[0] : undefined;
+  return (await yes('cat-file', '-e', `${sha}^{commit}`)) && !(await yes('merge-base', '--is-ancestor', sha, liveRef(org))) ? rows[0] : undefined;
 }
 
 const lines = (s: string) => s.split('\n').filter(Boolean);
@@ -47,11 +47,12 @@ export async function reviewRelease(db: Db, agent: Agent, decisionId: number, sh
   if (!org.review.enabled) return { text: '', clear: true };
   const words = wordsFor(org.language);
   const { repo } = paths(project);
-  const last = await lastReview(db, repo, project, branch);
+  const last = await lastReview(db, repo, org, branch);
+  const live = liveRef(org);
   const from = last?.spec.base_sha;
   // a branch that was put onto a newer main has other people's changes in it as well: only its own files count
-  const own = await filesOf(repo, `origin/main...${sha}`);
-  let diff = await git(repo, 'diff', ...(from ? [from, sha, '--', ...own] : [`origin/main...${sha}`])).catch(() => '');
+  const own = await filesOf(repo, `${live}...${sha}`);
+  let diff = await git(repo, 'diff', ...(from ? [from, sha, '--', ...own] : [`${live}...${sha}`])).catch(() => '');
   const mustFix = last?.result.must_fix ?? [];
   if (last && !diff.trim()) return { text: said(words, last.runtime, last.result, words(` (of card #${last.decision_id}, nothing has changed since)`, `（沿用部署卡 #${last.decision_id} 的，之后没有改动）`)), clear: !mustFix.length };
   if (last?.spec.recheck && mustFix.length) {
@@ -78,7 +79,7 @@ export async function reviewRelease(db: Db, agent: Agent, decisionId: number, sh
   }
 
   if (diff.length > MAX_CONTEXT_CHARS - 5000) diff = `${diff.slice(0, MAX_CONTEXT_CHARS - 5000)}\n…（diff 太长，后面截断了；需要时自己用 git diff 看）`;
-  const range = from ? `${from.slice(0, 8)} ${sha.slice(0, 8)}` : `origin/main...${sha.slice(0, 8)}`;
+  const range = from ? `${from.slice(0, 8)} ${sha.slice(0, 8)}` : `${live}...${sha.slice(0, 8)}`;
   const what = !last
     ? '审查下面这次将要部署到生产的改动。重点找：bug、安全问题、违反项目铁律（见 CLAUDE.md）。'
     : mustFix.length
@@ -184,11 +185,11 @@ export const underReview = async (db: Db, decisionId: number): Promise<boolean> 
 
 // ---- that an agent asks for ------------------------------------------------------------
 
-// What has been committed since a review, without what came from main or is the same change put somewhere else. null: it
+// What has been committed since a review, without what came from the live branch or is the same change put somewhere else. null: it
 // cannot be told any more.
-async function since(worktree: string, sha: string | undefined): Promise<string[] | null> {
+async function since(worktree: string, live: string, sha: string | undefined): Promise<string[] | null> {
   if (!sha) return null;
-  const all = await git(worktree, 'log', '--reverse', '--cherry-pick', '--right-only', '--no-merges', '--format=%h %s', `${sha}...HEAD`, '^origin/main').catch(() => null);
+  const all = await git(worktree, 'log', '--reverse', '--cherry-pick', '--right-only', '--no-merges', '--format=%h %s', `${sha}...HEAD`, `^${live}`).catch(() => null);
   return all === null ? null : lines(all);
 }
 
@@ -208,7 +209,7 @@ export async function nextRound(db: Db, agent: Agent, taskId: number, worktree: 
   const found = last.flatMap((r) => r.result.must_fix ?? []);
   if (found.length && last.some((r) => r.spec.recheck)) return { spent: last.at(-1)!.id };
   const seen = last.at(-1)!.spec.seen;
-  const fresh = await since(worktree, seen);
+  const fresh = await since(worktree, liveRef(currentOrg(agent.project_id)), seen);
   const unseen = fresh === null ? '那之后的改动，和上级的说明里写着还没有审查过的部分' : fresh.length ? `上次审查之后的提交，还没有人看过（\`git diff ${seen!.slice(0, 8)} HEAD\`）` : '上级的说明里写着还没有审查过的部分';
   const list = fresh?.length ? `：\n${fresh.slice(0, 30).map((c) => `- ${c}`).join('\n')}${fresh.length > 30 ? `\n- …共 ${fresh.length} 个` : ''}` : '。';
   const note = found.length

@@ -20,7 +20,7 @@ export async function applyCeoAnswer(db: Db, d: Decision, a: Answer, byItself = 
   await answeredAboutOwn(db, d, a);
   if (d.kind !== 'deploy' || a.answers?.deploy?.option !== 'go') return {};
 
-  const { sha } = d.action as { branch: string; sha: string };
+  const { sha, into = 'main' } = d.action as { branch: string; sha: string; into?: string };
   const director = await getDirector(db, d.project_id);
   const words = wordsFor(currentOrg(d.project_id).language);
   const notify = async (body: string) => {
@@ -30,11 +30,11 @@ export async function applyCeoAnswer(db: Db, d: Decision, a: Answer, byItself = 
     }
   };
   try {
-    const out = await deployCommit(paths(d.project_id).repo, sha);
+    const out = await deployCommit(paths(d.project_id).repo, sha, into);
     await logEvent(db, d.project_id, null, 'deploy', { decision: d.id, sha });
     await notify(words(
-      `Release card #${d.id} is done: main → ${sha.slice(0, 8)}. CI now tests and deploys it: make sure that it is live before the next step. Without CI in the repository, the push is the release.\n${out}`,
-      `部署卡 #${d.id} 已执行：main → ${sha.slice(0, 8)}。CI 会跑测试并部署，确认上线后再开始下一步；仓库没有 CI 的，推送成功就算上线。\n${out}`,
+      `Release card #${d.id} is done: ${into} → ${sha.slice(0, 8)}. CI now tests and deploys it: make sure that it is live before the next step. Without CI in the repository, the push is the release.\n${out}`,
+      `部署卡 #${d.id} 已执行：${into} → ${sha.slice(0, 8)}。CI 会跑测试并部署，确认上线后再开始下一步；仓库没有 CI 的，推送成功就算上线。\n${out}`,
     ));
     return { deployed: sha };
   } catch (e: any) {

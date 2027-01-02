@@ -102,7 +102,7 @@ export async function releaseRange(repo: string, d: Pick<Decision, 'action' | 'c
   });
 }
 
-async function workerRange(repo: string, w: { branch: string; from: string | null }): Promise<Range | null> {
+export async function workerRange(repo: string, w: { branch: string; from: string | null }): Promise<Range | null> {
   const sha = await commitOf(repo, `refs/heads/${w.branch}`);
   if (!sha) return null;
   // Git remembers where a branch began. The branch it came from may have been put onto a newer main since then: what the

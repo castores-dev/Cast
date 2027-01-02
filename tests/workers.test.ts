@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { z } from 'zod';
 import { setupEnv } from './helpers.ts';
 
 setupEnv();
@@ -28,7 +29,43 @@ test('the pack refuses paths outside the worktree, denied files and oversized pa
   assert.match((await buildContextPack(root, { files: [{ path: '../x' }], memory: [], snippets: [] }, []) as any).error, /不在你的工作目录/);
   assert.match((await buildContextPack(root, { files: [{ path: '.env' }], memory: [], snippets: [] }, ['**/.env', '.env']) as any).error, /禁止读取/);
   const big = Array.from({ length: 10 }, (_, i) => ({ label: `s${i}`, text: 'x'.repeat(7000) }));
-  assert.match((await buildContextPack(root, { files: [], memory: [], snippets: big }, []) as any).error, new RegExp(`超过上限 ${MAX_CONTEXT_CHARS}`));
+  const { error } = (await buildContextPack(root, { files: [], memory: [], snippets: big }, [])) as any;
+  assert.match(error, new RegExp(`超过上限 ${MAX_CONTEXT_CHARS}`));
+  assert.match(error, /s0 7007、s1 7007/, 'how much each of them takes');
+});
+
+test('files that do not fit are named, in the order of the lead, and nothing is sent back', async () => {
+  for (const n of ['b', 'c', 'd', 'e']) writeFileSync(join(root, 'src', `${n}.txt`), n.repeat(n === 'e' ? 300 : 30_000));
+  const files = ['b', 'c', 'd', 'e'].map((n) => ({ path: `src/${n}.txt`, ...(n === 'd' && { why: '接口' }) }));
+  const r = await buildContextPack(root, { files, memory: [], snippets: [{ label: '要点', text: 'x'.repeat(5000) }] }, []);
+  assert.ok('text' in r);
+  assert.deepEqual(r.named, ['src/d.txt']);
+  assert.ok(r.text.length < MAX_CONTEXT_CHARS + 500);
+  assert.match(r.text, /bbb\n…（后面没有附上，需要就自己读这个文件）[\s\S]*ccc\n[\s\S]*eee\n```\n\n### 放不下、没有附上的文件\n.*自己读：\n- src\/d\.txt — 接口\n\n### 要点\nxxx/);
+  assert.doesNotMatch(r.text, /ddd/);
+  const { spawnShape } = await import('../src/workers.ts');
+  assert.match(JSON.stringify(z.toJSONSchema(z.object(spawnShape))), new RegExp(`每个文件最多附 20000 字，连 memory 和 snippets 一共 ${MAX_CONTEXT_CHARS} 字`), 'said before, not only afterwards');
+});
+
+test('on Windows the temporary folder of a run is emptied and stays a while: it may be the /tmp of Git Bash', async () => {
+  const { tempFor } = await import('../src/scheduler.ts');
+  const old = tempFor(900_001, true);
+  const [at, used] = [old.env.TEMP, tempFor(900_002, true)];
+  try {
+    for (const t of [old, used]) writeFileSync(join(t.env.TEMP, 'x'), 'x');
+    old.clear();
+    assert.deepEqual(readdirSync(at), []);
+    const before = new Date(Date.now() - 8 * 86_400_000);
+    for (const t of [old, used]) utimesSync(t.env.TEMP, before, before);
+    tempFor(900_003, true).clear();
+    assert.deepEqual([existsSync(at), existsSync(join(used.env.TEMP, 'x'))], [false, true], 'after a week, if nothing is in it');
+  } finally {
+    used.clear();
+    for (const n of readdirSync(dirname(at)).filter((n) => /^cast-w90000[1-3]-/.test(n))) rmSync(join(dirname(at), n), { recursive: true, force: true });
+  }
+  const here = tempFor(900_004, false);
+  here.clear();
+  assert.equal(existsSync(here.env.TMPDIR), false);
 });
 
 test('a topic of the shared memory goes into the pack by name', async () => {

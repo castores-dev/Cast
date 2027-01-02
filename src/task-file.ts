@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { readFiles } from './changes.ts';
 import type { Db } from './db/pool.ts';
-import { git, leadBranch } from './git.ts';
+import { git, leadBranch, liveRef } from './git.ts';
 import { chosen } from './history.ts';
 import { logFile, readLog } from './log-store.ts';
 import { DIRECTOR, isNear, superiorsOf } from './org-tree.ts';
@@ -204,12 +204,12 @@ const MAX_COMMITS = 60; // that are looked into for the files
 // which they were written and what they say. `first`: the branches to name if a commit is in more than one; agents also
 // put work aside on branches that they make themselves. The branch of a one-off agent holds what it began with as well,
 // so it is named last.
-async function whereabouts(repo: string, since: Date, first: string[]): Promise<Map<string, { sha: string; at: string; subject: string; names: number[]; where: Where }>> {
+async function whereabouts(repo: string, live: string, since: Date, first: string[]): Promise<Map<string, { sha: string; at: string; subject: string; names: number[]; where: Where }>> {
   const from = new Date(since.getTime() - 86_400_000).toISOString();
   const look = async (range: string[], where?: Where) =>
     records(await git(repo, 'log', '--no-merges', `--since=${from}`, `--format=%S${SEP}%H${SEP}%aI${SEP}%s${SEP}%b${END}`, ...range, '--').catch(() => ''))
       .map(([ref, sha, at, subject, body]) => ({ sha, at, subject, names: namedTasks(`${subject}\n${body}`), where: where ?? { branch: ref.replace(/^refs\/heads\//, '') } }));
-  const found = await Promise.all([look(['origin/main'], 'live'), ...first.map((b) => look([`refs/heads/${b}`, '^origin/main'], { branch: b })), look(['--exclude=coord/*-w[0-9]*', '--branches', '^origin/main']), look(['--branches', '^origin/main'])]);
+  const found = await Promise.all([look([live], 'live'), ...first.map((b) => look([`refs/heads/${b}`, `^${live}`], { branch: b })), look(['--exclude=coord/*-w[0-9]*', '--branches', `^${live}`]), look(['--branches', `^${live}`])]);
   const all = new Map<string, any>();
   for (const c of found.flat()) if (!all.has(identity(c))) all.set(identity(c), c);
   return all;
@@ -249,7 +249,7 @@ export async function taskFile(db: Db, task: Task): Promise<TaskFile> {
   );
 
   const branches = [...new Set([...(owner ? [leadBranch(owner)] : []), ...turns.filter((t) => t.kind === 'run').map((t) => leadBranch(t.agent!)), ...(owner ? superiorsOf(currentOrg(task.project_id), owner).map(leadBranch) : [])])];
-  const there = existsSync(repo) ? await whereabouts(repo, created, branches) : new Map();
+  const there = existsSync(repo) ? await whereabouts(repo, liveRef(currentOrg(task.project_id)), created, branches) : new Map();
   const commits = new Map<string, FoundCommit>();
   const add = (c: MadeCommit, sure: boolean) => {
     const now = there.get(identity(c)) ?? [...there.values()].find((x) => x.sha === c.sha || (!c.at && x.subject === c.subject));

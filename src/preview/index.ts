@@ -12,7 +12,7 @@ import { emitChange } from '../bus.ts';
 import { notLive, type Change } from '../changes.ts';
 import { config } from '../config.ts';
 import type { Db } from '../db/pool.ts';
-import { fileAt, git } from '../git.ts';
+import { fileAt, git, liveRef } from '../git.ts';
 import { Trouble } from '../language.ts';
 import { onlyOwnPages } from '../origin.ts';
 import { currentOrg, paths, type Org } from '../project.ts';
@@ -169,7 +169,7 @@ export class Previews {
   async #versions(projectId: string): Promise<Version[]> {
     const { repo } = paths(projectId);
     if (!existsSync(repo)) return [];
-    const [open, last] = await Promise.all([notLive(this.#db, projectId), git(repo, 'log', '-1', '--format=%cI%x1f%s', 'origin/main').catch(() => '')]);
+    const [open, last] = await Promise.all([notLive(this.#db, projectId), git(repo, 'log', '-1', '--format=%cI%x1f%s', liveRef(currentOrg(projectId))).catch(() => '')]);
     const [at, title] = last.split('\x1f');
     return [
       ...open.map(({ key, at, agent, worker, title, decision }) => ({ key, at, agent, worker, title, decision })),
@@ -194,12 +194,13 @@ export class Previews {
     if (!dir) return null;
     if (key !== MAIN) return folderTree(dir);
     const { repo } = paths(projectId);
+    const live = liveRef(currentOrg(projectId));
     const files = new Set<string>();
-    for (const f of (await git(repo, 'ls-tree', '-r', '--name-only', '-z', 'origin/main').catch(() => '')).split('\0')) {
+    for (const f of (await git(repo, 'ls-tree', '-r', '--name-only', '-z', live).catch(() => '')).split('\0')) {
       const parts = f.split('/');
       for (let i = 1; i <= parts.length; i++) files.add(parts.slice(0, i).join('/'));
     }
-    return { has: (path) => files.has(path) || (/(^|\/)node_modules$/.test(path) && existsSync(join(dir, path))), read: (path) => fileAt(repo, 'origin/main', path) };
+    return { has: (path) => files.has(path) || (/(^|\/)node_modules$/.test(path) && existsSync(join(dir, path))), read: (path) => fileAt(repo, live, path) };
   }
 
   async #wayOf(projectId: string, key: string): Promise<Way | null> {
@@ -263,7 +264,7 @@ export class Previews {
       const top = await this.#folderOf(projectId, key);
       if (!top) throw new Trouble('This version is not there any more', '这个版本已经不在了，请刷新');
       const way = await this.#wayOf(projectId, key);
-      if (key === MAIN) await this.#checkOut(paths(projectId).repo, top);
+      if (key === MAIN) await this.#checkOut(paths(projectId).repo, top, liveRef(org));
       const at = projectPath(top, how.dir || '.', org.denied_paths);
       const root = 'error' in at ? '' : join(top, at.rel);
       if (!root || !existsSync(root) || relative(realpathSync(top), realpathSync(root)).startsWith('..')) throw new Trouble('This folder is not in the project', '项目里没有这个文件夹');
@@ -293,11 +294,11 @@ export class Previews {
     await this.#ready(run, { connect: '127.0.0.1', host: '127.0.0.1', port: (run.files.address() as AddressInfo).port, secure: false, path: '/' });
   }
 
-  async #checkOut(repo: string, dir: string): Promise<void> {
+  async #checkOut(repo: string, dir: string, live: string): Promise<void> {
     await git(repo, 'fetch', 'origin', '--prune').catch(() => undefined); // without a network: as it was last known
-    if (existsSync(dir)) return void (await git(dir, 'checkout', '--quiet', '--force', '--detach', 'origin/main'));
+    if (existsSync(dir)) return void (await git(dir, 'checkout', '--quiet', '--force', '--detach', live));
     await git(repo, 'worktree', 'prune');
-    await git(repo, 'worktree', 'add', '--quiet', '--detach', dir, 'origin/main');
+    await git(repo, 'worktree', 'add', '--quiet', '--detach', dir, live);
   }
 
   #launch(run: Run, org: Org): void {
@@ -478,7 +479,7 @@ export class Previews {
     return null;
   }
   async #stateOf(projectId: string, key: string): Promise<string | null> {
-    if (key === MAIN) return git(paths(projectId).repo, 'rev-parse', 'origin/main^{tree}').catch(() => null);
+    if (key === MAIN) return git(paths(projectId).repo, 'rev-parse', `${liveRef(currentOrg(projectId))}^{tree}`).catch(() => null);
     const dir = await this.#folderOf(projectId, key);
     return dir && stateOf(dir);
   }

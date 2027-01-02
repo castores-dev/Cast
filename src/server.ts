@@ -7,13 +7,15 @@ import { pictureType } from './pictures.ts';
 import { avatarImage, drawAvatar, listAvatars, MAX_WISH, saveAvatar } from './avatars.ts';
 import { attachmentsOf, checkUploads, getAttachment, saveAttachments, type Upload } from './attachments.ts';
 import { bus, emitChange, type Change } from './bus.ts';
-import { config, ROOT } from './config.ts';
+import { config, ROOT, VERSION, versionNow } from './config.ts';
 import type { Db } from './db/pool.ts';
 import { answerSchema, checkAnswer, formatIssues, type Answer } from './decisions.ts';
 import { applyOrg, orgDraft, orgTemplates, OrgChanged, planOrg, type Plan } from './org-edit.ts';
 import { DIRECTOR, MAX_LEVELS } from './org-tree.ts';
+import { liveRef } from './git.ts';
 import { mainNow, mainOrder } from './main-agent.ts';
-import { agentSettings, agentsOn, currentOrg, initProject, listOrgIds, loadOrg, mayStart, pauseLimits, roles, roleWords, runtimeUse, saveAgentSettings, savePermissions, saveSubscription, wordsIn, type Org } from './project.ts';
+import { shaOf } from './org-code.ts';
+import { agentSettings, agentsOn, currentOrg, initProject, listOrgIds, loadOrg, mayStart, paths, pauseLimits, roles, roleWords, runtimeUse, saveAgentSettings, savePermissions, saveSubscription, wordsIn, type Org } from './project.ts';
 import { notifierFromEnv, push } from './notify.ts';
 import { onlyOwnPages } from './origin.ts';
 import { occupancy } from './memory-budget.ts';
@@ -33,6 +35,7 @@ import { ceoSays, dropLater, keepForLater, laterIdeas, startLater } from './talk
 import { decisionIndex, feed, overview, pastTasks, reports } from './history.ts';
 import { addFolder, create, draftForPage, draftOf, dropDraft, foldersIn, headsFor, languages, lookAt, orgLike, placeOf, shortPath, type Kind } from './new-project.ts';
 import { Trouble } from './language.ts';
+import { branchesOf, changeBranch } from './switch-branch.ts';
 import { undoRelease } from './undo.ts';
 import { KITS } from './scan.ts';
 import { MAX_ANSWER, readyMade, suggest, type Pace } from './suggest.ts';
@@ -158,8 +161,10 @@ export function createApp(
   api.get('/system', async (_req, res) => {
     res.json({
       startedAt: system?.startedAt,
+      version: VERSION,
       commit: system?.commit,
       diskCommit: await system?.diskCommit().catch(() => null),
+      diskVersion: versionNow(),
       supervised: process.env.COORD_SUPERVISED === '1',
       ...(scheduler?.status() ?? { draining: false, running: 0 }),
     });
@@ -248,15 +253,20 @@ export function createApp(
 
   // ---- for the page at /desk/: all projects, the conversation, every decision there was, and who does what right now ----
   api.get('/overview', async (_req, res) => {
-    const place = (id: string) => {
-      try {
-        return placeOf(currentOrg(id).repo);
-      } catch {
-        return null; // its file does not load
-      }
-    };
-    res.json((await overview(db)).map((p) => ({ ...p, place: place(p.id) })));
+    res.json(await Promise.all((await overview(db)).map(async (p) => ({ ...p, place: await placeFor(p.id).catch(() => null) })))); // null: its file does not load
   });
+  // The branch is named only where the repository on the server is known to have it.
+  const seenThere = new Set<string>();
+  async function placeFor(id: string) {
+    const org = currentOrg(id);
+    const place = placeOf(org);
+    const key = [id, org.repo, org.branch].join(' ');
+    if (place.branch && !seenThere.has(key)) {
+      if (await shaOf(paths(id).repo, `refs/remotes/${liveRef(org)}`)) seenThere.add(key);
+      else Object.assign(place, { branch: null, url: null });
+    }
+    return { ...place, moving: scheduler?.movingTo(id) ?? null };
+  }
   api.get('/projects/:id/feed', async (req, res) => {
     res.json(await feed(db, req.params.id, { before: String(req.query.before ?? ''), decision: Number(req.query.decision) || undefined }));
   });
@@ -576,6 +586,14 @@ export function createApp(
   skillRoutes(api, step, db, scheduler);
 
   // The pages of the project, running (preview/index.ts).
+  // The branch that the team starts from and releases to (switch-branch.ts).
+  api.get('/projects/:id/branches', step((req) => branchesOf(String(req.params.id))));
+  api.post('/projects/:id/branch', step(async (req) => {
+    const [id, to] = [String(req.params.id), req.body?.to];
+    if (!fromPage(req, currentOrg(id))) throw new Error(ONLY_THERE);
+    await (scheduler ? scheduler.moveTo(id, to) : changeBranch(db, id, to));
+    return { current: currentOrg(id).branch, moving: scheduler?.movingTo(id) ?? null };
+  }));
   api.get('/projects/:id/preview', step((req) => previews.look(String(req.params.id), req.query.key ? String(req.query.key) : undefined)));
   api.get('/projects/:id/preview/run', step((req) => ({ run: previews.run(String(req.params.id), 'looking' in req.query) })));
   api.post('/projects/:id/preview', step((req) => {

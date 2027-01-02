@@ -114,6 +114,7 @@ const HAPPENED = {
   handover: (h) => esc([t('主 agent 改用 {name}', { name: subName(h.to) }), LEFT[h.why]?.().replace('{name}', subName(h.from))].filter(Boolean).join(' · ')),
   moved: (h) => `${esc([LEFT[h.why]().replace('{name}', subName(h.from)), t('任务改由 {name} 完成', { name: subName(h.to) })].join(' · '))}<button type="button" class="to" data-subs>${t('管理订阅')}</button>`,
   nobody: (h) => `${esc(t('没有可用于“{kind}”的订阅', { kind: KINDS[h.kind]?.() ?? h.kind }))}<button type="button" class="to" data-subs>${t('管理订阅')}</button>`,
+  branch: (h) => esc(h.error ? t('没有换到 {to}：{why}', { to: h.to, why: h.error[LANG] ?? h.error.en }) : t('分支已从 {from} 换到 {to}', h)),
   stopped: () => t('已停止'),
 };
 function chosenPictures(d) {
@@ -583,39 +584,66 @@ $('#talk').addEventListener('drop', (e) => {
   if (e.dataTransfer.files.length) attach(e.dataTransfer.files);
 });
 
-// ---- below the field: this computer, the folder of the project, the branch that releases go to ----
-// The other folders open below, so that they cover nothing.
-let choosing = false;
+// ---- below the field: this computer, the folder of the project and, where its repository is on a server, the branch that
+// the team starts from and releases to, with the way to GitHub ----
+// What there is to choose from opens below, so that it covers nothing.
+let choosing = null; // 'folder' or 'branch'
+let branches = null; // those of the project, once they are known
 function renderPlace() {
   const box = $('#place');
   const at = here()?.place;
   box.hidden = !at;
   if (!at) return;
-  const branch = `${ic('branch')}<span>${esc(at.branch)}</span>`;
+  if (choosing === 'branch' && !at.branch) choosing = null;
+  const opener = (what, name, title) => `<button type="button" data-choose="${what}" aria-expanded="${choosing === what}" title="${esc(title)}">${ic(what)}<span>${esc(name)}</span></button>`;
+  const hub = t('在 GitHub 打开 {repo}', { repo: at.shown });
   const row = (p) => `<li><button type="button" data-place="${esc(p.id)}"${p.id === project ? ' aria-current="true"' : ''}><b>${esc(p.place.name)}</b><small>${esc(p.place.shown)}</small></button></li>`;
-  setHtml(box, `<div><span lang="en">${ic('computer')}Local</span><button type="button" data-choose aria-expanded="${choosing}" title="${esc(at.shown)}">${ic('folder')}<span>${esc(at.name)}</span></button>${at.url ? `<a href="${esc(at.url)}" target="_blank" rel="noreferrer" title="${esc(at.shown)}">${branch}</a>` : `<span>${branch}</span>`}</div>${choosing ? `<ul>${projects.filter((p) => p.place && (!p.archived || p.id === project)).map(row).join('')}<li><button type="button" data-elsewhere>${ic('plus')}${t('选择其他文件夹')}</button></li></ul>` : ''}`);
+  const lists = {
+    folder: () => `${projects.filter((p) => p.place && (!p.archived || p.id === project)).map(row).join('')}<li><button type="button" data-elsewhere>${ic('plus')}${t('选择其他文件夹')}</button></li>`,
+    branch: () => `<li><p>${t('团队从这个分支开始工作，也上线到这个分支')}</p></li>${(branches ?? [at.branch]).map((b) => `<li><button type="button" data-branch="${esc(b)}"${b === at.branch ? ' aria-current="true"' : ''}><b>${esc(b)}</b></button></li>`).join('')}${branches?.length > 1 ? '' : `<li><p>${branches ? t('没有其他分支') : t('正在读取…')}</p></li>`}`,
+  };
+  setHtml(box, `<div><span lang="en">${ic('computer')}Local</span>${opener('folder', at.name, at.shown)}${at.branch ? opener('branch', at.branch, t('换分支')) : ''}${at.url ? `<a href="${esc(at.url)}" target="_blank" rel="noreferrer" title="${esc(hub)}" aria-label="${esc(hub)}">${ic('github')}</a>` : ''}</div>${
+    at.moving ? `<p role="status"><span>${esc(at.moving.waits ? t('等待 {n} 个 agent 完成当前步骤，然后换到 {branch}', { n: at.moving.waits, branch: at.moving.to }) : t('正在换到 {branch}', { branch: at.moving.to }))}</span><button type="button" class="to" data-branch="${esc(at.branch ?? '')}">${t('取消')}</button></p>` : ''
+  }${choosing ? `<ul>${lists[choosing]()}</ul>` : ''}`);
 }
-async function openPlaces(open) {
-  if (open === choosing || (!open && !(await slide($('#place ul'), false)))) return;
-  choosing = open;
+async function openPlaces(what) {
+  if (what === choosing || (choosing && !what && !(await slide($('#place ul'), false)))) return;
+  choosing = what;
+  branches = null;
   renderPlace();
-  if (open) slide($('#place ul'), true);
+  if (!what) return;
+  slide($('#place ul'), true);
+  if (what !== 'branch') return;
+  const of = project;
+  const { list } = await api(inProject('/branches'));
+  if (of !== project || choosing !== 'branch') return;
+  branches = list;
+  renderPlace();
+}
+async function changeBranch(to) {
+  await openPlaces(null);
+  const at = here()?.place;
+  if (to === at?.branch && !at.moving) return;
+  await api(inProject('/branch'), { to });
+  await loadProjects();
 }
 $('#place').addEventListener('click', (e) => {
-  const { place, choose: toggle, elsewhere } = e.target.closest('button')?.dataset ?? {};
-  if (toggle !== undefined) openPlaces(!choosing);
+  const { place, choose: what, elsewhere, branch } = e.target.closest('button')?.dataset ?? {};
+  if (what !== undefined) attempt(() => openPlaces(what === choosing ? null : what));
+  else if (branch !== undefined) attempt(() => changeBranch(branch));
   else if (place || elsewhere !== undefined) {
-    choosing = false;
+    choosing = null;
     renderPlace();
     if (!place) startProject('folder');
     else if (place !== project) attempt(() => openProject(place));
   }
 });
-document.addEventListener('click', (e) => $('#place').contains(e.target) || !e.target.isConnected || openPlaces(false));
+document.addEventListener('click', (e) => $('#place').contains(e.target) || !e.target.isConnected || openPlaces(null));
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || !choosing || e.isComposing) return;
-  openPlaces(false);
-  $('#place [data-choose]').focus();
+  const from = choosing;
+  openPlaces(null);
+  $(`#place [data-choose="${from}"]`).focus();
 });
 
 // ---- the line on top, and what keeps the team from working ----

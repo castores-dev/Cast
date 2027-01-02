@@ -19,7 +19,7 @@ import {
   raiseChoice,
   raiseOpen,
 } from './decisions.ts';
-import { bytesAt, fileAt, git, leadBranch, matching, pushBranch, summarizeBranch } from './git.ts';
+import { bytesAt, fileAt, git, leadBranch, liveRef, matching, pushBranch, summarizeBranch } from './git.ts';
 import { offerFullCompression } from './full-compression.ts';
 import { wordsFor } from './language.ts';
 import { MAX_ADJUST, occupancy, occupancyLine, openReview, percent, publishGate, sizeReport } from './memory-budget.ts';
@@ -55,6 +55,7 @@ import { privateIn, privateLines } from './private-data.ts';
 import { brokenWhy, canDo, isSignedIn, listSubscriptions, nameOf, vendorOf } from './subscriptions.ts';
 import { accountFor, currentOrg, loadOrg, mayStart, paths, runtimeUse, wordsIn, type Org } from './project.ts';
 import { SHORT_HINT, shortName } from './short-names.ts';
+import { systemName, VERSION } from './config.ts';
 import { answer, inWords, keepForLater, laterIdeas, say, takeTalk } from './talk.ts';
 import { judgementDue, lastJudgement, MAX_JUDGEMENT, mayRead, pastJudgements, renderTaskFile, taskFile, writeJudgement } from './task-file.ts';
 import { lookIntoLog, MAX_SHOWN } from './task-log.ts';
@@ -137,6 +138,7 @@ const ACK_ONLY = /^(收到|好的|好|明白|了解|知道了|ok|okay|thanks|tha
 const INBOX_FULL_CHARS = 6000; // past this, non-urgent messages arrive shortened
 const SHORTENED_CHARS = 200;
 const HEAD_CHARS = 150;
+const firstOf = (text: string, max: number): string => { const line = text.replace(/\s+/g, ' '); return line.length > max ? `${line.slice(0, max)}…` : line; };
 const NOBODY_AGAIN_MS = 6 * 3600_000;
 const DRAFT_PAGE_CHARS = 12_000; // Claude Code cuts a tool result off at about 25,000 tokens
 
@@ -216,7 +218,7 @@ export function buildMcpServer(db: Db, agent: Agent, ask?: Ask, hands: Hands | n
     return server;
   }
 
-  tool('read_project_state', '读取项目状态：和你打交道的 Agent、他们未完成的任务（说明截短）、未决的决策卡。完成的任务不在这里。', {}, async () => {
+  tool('read_project_state', '读取项目状态：和你打交道的 Agent、他们未完成的任务（说明截短）、未决的决策卡；还有 Cast 自己的版本号和电脑系统，写 Cast 的使用反馈时用。完成的任务不在这里。', {}, async () => {
     const [agents, tasks, decisions] = await Promise.all([
       listAgents(db, project),
       listTasks(db, project),
@@ -227,6 +229,7 @@ export function buildMcpServer(db: Db, agent: Agent, ask?: Ask, hands: Hands | n
     // of the levels further down only how much is still open
     const below = (id: number) => open.filter((t) => t.parent_task_id === id && !near(t.owner_name)).length;
     return ok({
+      cast: { version: VERSION, system: systemName() },
       agents: agents.filter((a) => near(a.name)).map((a) => ({ name: a.name, role: a.role, status: a.status })),
       tasks: open.filter((t) => near(t.owner_name)).map((t) => ({
         id: t.id,
@@ -873,6 +876,17 @@ export const asksToLook = (text: string): boolean => text.split(/[。！？!?；
 function registerDirectorTools(db: Db, agent: Agent, tool: ToolFn, previews: Previews | null): void {
   const project = agent.project_id;
 
+  // What has come in since it last looked may make out of date what it is about to tell the CEO. It hears so once for
+  // each of the two; after that the same may go out as it is.
+  const outOfDate = async (what: 'reply' | 'briefing'): Promise<Result | null> => {
+    const news = await unreadNews(db, agent.id);
+    const newest = news.at(-1)?.id;
+    if (newest === undefined || (await lastEvent(db, project, `${what}.held`, { newest }))) return null;
+    await logEvent(db, project, agent.id, `${what}.held`, { newest });
+    const heads = news.slice(-5).map((m) => `- ${m.from_name ?? 'coordinator'}：${firstOf(m.body, HEAD_CHARS)}`);
+    return fail(`还没有发出：有 ${news.length} 条你没读过的消息${news.length > 5 ? '，最新的 5 条' : ''}：\n${heads.join('\n')}\n和${what === 'reply' ? '这句话' : '这份汇报'}有关，就先用 get_inbox 看全文，改好再发；无关就原样再发一次。`);
+  };
+
   tool(
     'reply',
     '在对话里对 CEO 说话，他马上能看到。他说了什么、问了什么，都用它回答；有他要知道的结果也用它说。他只看得到你用 reply 说的话，看不到你的其他输出。第一句就是结论，只说三件事里有的：做好了什么、要他定什么、哪里卡住。需要他选择或批准的，提决策卡，不要写在这里。',
@@ -885,14 +899,8 @@ function registerDirectorTools(db: Db, agent: Agent, tool: ToolFn, previews: Pre
       if (task_id !== undefined && (await getTask(db, task_id))?.project_id !== project) return fail(`任务 ${task_id} 不存在`);
       const length = lengthOf(text);
       if (!detailed && length > MAX_REPLY) return fail(`没有发出：${length} 字，太长。压到 ${MAX_REPLY} 字以内，只留做好了什么、要他定什么、哪里卡住；过程和细节不用说，真要给他的放进文件`);
-      // what has come in since it last looked may make this out of date; said once, it may still go out as it is
-      const news = await unreadNews(db, agent.id);
-      const newest = news.at(-1)?.id;
-      if (newest !== undefined && !(await lastEvent(db, project, 'reply.held', { newest }))) {
-        await logEvent(db, project, agent.id, 'reply.held', { newest });
-        const heads = news.slice(-5).map((m) => `- ${m.from_name ?? 'coordinator'}：${m.body.replace(/\s+/g, ' ').slice(0, HEAD_CHARS)}${m.body.length > HEAD_CHARS ? '…' : ''}`);
-        return fail(`还没有发出：有 ${news.length} 条你没读过的消息${news.length > 5 ? '，最新的 5 条' : ''}：\n${heads.join('\n')}\n和这句话有关，就先用 get_inbox 看全文，改好再发；无关就原样再发一次。`);
-      }
+      const held = await outOfDate('reply');
+      if (held) return held;
       const at = preview === 'not_ready' || !(preview || asksToLook(text)) ? null : await previews?.standing(project);
       if (at && !at.checked)
         return fail(`没有发出：CEO 点「预览」会看到 ${at.who === 'main' ? '已上线的版本' : `${at.who ?? '主任'} 的版本（${at.key}）`}，它${at.failed ? '上次检查没有通过' : '改过以后还没有打开过'}。先用 check_preview 检查，有问题就修好再请他看；一时修不好，或者这句话不是请他看页面，写 preview: "not_ready"`);
@@ -913,7 +921,7 @@ function registerDirectorTools(db: Db, agent: Agent, tool: ToolFn, previews: Pre
       }
       const left = await answer(db, project, await currentRun(db, agent.id), answers, { text, taskId: task_id, files: sent });
       if (at) await logEvent(db, project, agent.id, 'preview.offered', { state: at.state });
-      return ok(left.length ? `已发给 CEO。他还有话你没有回应，处理完再结束这一轮：\n\n${inWords(left)}` : '已发给 CEO。');
+      return ok(left.length ? `已发给 CEO。他还有话你没有回应，处理完再结束这一轮（全文已经给过你）：\n${left.map((s) => `- 第 ${s.id} 句：${firstOf(s.text || '（只有附件）', HEAD_CHARS)}`).join('\n')}` : '已发给 CEO。');
     },
   );
 
@@ -979,6 +987,8 @@ function registerDirectorTools(db: Db, agent: Agent, tool: ToolFn, previews: Pre
       open_question: z.string().max(500).optional().describe('可选，最多一个开放问题的一句话摘要'),
     },
     async ({ progress_md, open_question }) => {
+      const held = await outOfDate('briefing');
+      if (held) return held;
       await publishBriefing(db, project, { progressMd: progress_md, openQuestion: open_question });
       return ok('汇报已更新。');
     },
@@ -1056,6 +1066,7 @@ function registerBranchTools(db: Db, agent: Agent, org: Org, tool: ToolFn, previ
   const p = paths(project);
   const branch = leadBranch(agent.name);
   const worktree = p.worktree(agent.name);
+  const to = org.branch; // where a release goes
 
   // for the card of a release: whether anybody has opened the page as it is now
   const lookedAt = async (sha: string, words: ReturnType<typeof wordsFor>): Promise<string[]> => {
@@ -1072,10 +1083,10 @@ function registerBranchTools(db: Db, agent: Agent, org: Org, tool: ToolFn, previ
     `把你的分支 ${branch} 推送到项目的远程仓库，不会上线。推送前先提交。`,
     {},
     async () => {
-      const s = await summarizeBranch(p.repo, worktree, branch);
+      const s = await summarizeBranch(p.repo, worktree, branch, liveRef(org));
       if (s.dirty.length) return fail(`还有未提交的改动：\n${s.dirty.join('\n')}`);
       const out = await pushBranch(worktree, branch);
-      return ok(`已推送 ${branch}（${s.commits.length} 个提交领先 main）到${await whereTo(worktree)}\n${out}`);
+      return ok(`已推送 ${branch}（${s.commits.length} 个提交领先 ${to}）到${await whereTo(worktree)}\n${out}`);
     },
   );
 
@@ -1104,7 +1115,7 @@ function registerBranchTools(db: Db, agent: Agent, org: Org, tool: ToolFn, previ
 
   tool(
     'request_deploy',
-    `申请把你的分支部署到 main（= 生产部署）。${loadOrg(project).permissions.release === 'auto' ? '交叉审查没有必须修的问题就自动上线。' : `会生成部署卡交给${isDirector ? '' : '总监，最终由 '}CEO 批准。`}分支必须已提交、已推送、能快进 main。`,
+    `申请把你的分支部署到 ${to}${to === 'main' ? '（= 生产部署）' : ''}。${loadOrg(project).permissions.release === 'auto' ? '交叉审查没有必须修的问题就自动上线。' : `会生成部署卡交给${isDirector ? '' : '总监，最终由 '}CEO 批准。`}分支必须已提交、已推送、能快进 ${to}。`,
     {
       summary: z.string().min(1).max(1500).describe('这次部署包含什么、为什么现在部署'),
       test_result: z.string().min(1).max(800).describe('你本地跑的测试/检查及结果'),
@@ -1114,24 +1125,24 @@ function registerBranchTools(db: Db, agent: Agent, org: Org, tool: ToolFn, previ
     },
     async ({ summary, test_result, rollback, adr_path, task_id }) => {
       const org = loadOrg(project);
-      const s = await summarizeBranch(p.repo, worktree, branch);
+      const s = await summarizeBranch(p.repo, worktree, branch, liveRef(org));
       if (s.dirty.length) return fail(`还有未提交的改动：\n${s.dirty.join('\n')}`);
-      if (!s.commits.length) return fail('分支没有领先 main 的提交，没什么可部署的');
+      if (!s.commits.length) return fail(`分支没有领先 ${to} 的提交，没什么可部署的`);
       const others = await borrowed(project, org, agent.name);
-      if (others.length) return fail(`你的分支还接在原来上级的代码后面，这些提交不是你的，不能跟着上线：\n${others.join('\n')}\n先结束本轮：下一轮开始前，协调器会把你自己的提交接到 main 上。`);
-      if (!s.fastForward && isDirector) return fail('main 有你分支里没有的提交。先结束本轮：下一轮开始前，协调器会把你的分支接到 main 后面，然后重新跑一遍测试再申请');
-      if (!s.fastForward) return fail('main 有你分支里没有的提交：先 git fetch && git rebase origin/main，测试通过后 push_branch 再申请');
+      if (others.length) return fail(`你的分支还接在原来上级的代码后面，这些提交不是你的，不能跟着上线：\n${others.join('\n')}\n先结束本轮：下一轮开始前，协调器会把你自己的提交接到 ${to} 上。`);
+      if (!s.fastForward && isDirector) return fail(`${to} 有你分支里没有的提交。先结束本轮：下一轮开始前，协调器会把你的分支接到 ${to} 后面，然后重新跑一遍测试再申请`);
+      if (!s.fastForward) return fail(`${to} 有你分支里没有的提交：先 git fetch && git rebase ${liveRef(org)}，测试通过后 push_branch 再申请`);
       const remote = await git(p.repo, 'rev-parse', `origin/${branch}`).catch(() => '');
       if (remote !== s.sha) return fail('远程仓库里的分支和本地不一致：先 push_branch，有 CI 的等它通过，再申请');
       const hits = matching(s.files, org.protected_paths);
       const words = wordsFor(org.language);
-      const base = await git(p.repo, 'rev-parse', 'origin/main');
+      const base = await git(p.repo, 'rev-parse', liveRef(org));
       const found = await privateIn(p.repo, base, s.sha);
       const risky = found.items.some((x) => x.kind === 'key' || x.kind === 'id');
       const repo = await repoOf(p.repo);
       const context = [
         summary,
-        `${words('**Goes to:** ', '**上线到**：')}${repo === null ? words('the folder of the project on this computer. It is not put on the internet, nor on GitHub.', '这台电脑上的项目文件夹。不会发布到网上，也不会出现在 GitHub 上。') : words(`${repo}, branch main. Whoever can open that repository sees it; a site that is published from main changes with it.`, `${repo} 的 main 分支。能打开这个仓库的人都能看到；从 main 自动发布的网站会一起更新。`)}`,
+        `${words('**Goes to:** ', '**上线到**：')}${repo === null ? words('the folder of the project on this computer. It is not put on the internet, nor on GitHub.', '这台电脑上的项目文件夹。不会发布到网上，也不会出现在 GitHub 上。') : words(`${repo}, branch ${to}. Whoever can open that repository sees it; a site that is published from ${to} changes with it.`, `${repo} 的 ${to} 分支。能打开这个仓库的人都能看到；从 ${to} 自动发布的网站会一起更新。`)}`,
         ...privateLines(found, words),
         `${words('**Tests:** ', '**测试**：')}${test_result}`,
         ...(await lookedAt(s.sha, words)),
@@ -1145,7 +1156,7 @@ function registerBranchTools(db: Db, agent: Agent, org: Org, tool: ToolFn, previ
         raisedBy: agent.id,
         level: 'ceo',
         kind: 'deploy',
-        title: `${words('Release', '部署')} ${branch} → main${adr_path ? words(` (${adr_path})`, `（${adr_path}）`) : ''}`,
+        title: `${words('Release', '部署')} ${branch} → ${to}${adr_path ? words(` (${adr_path})`, `（${adr_path}）`) : ''}`,
         context,
         taskId: task_id,
         card: {
@@ -1153,9 +1164,9 @@ function registerBranchTools(db: Db, agent: Agent, org: Org, tool: ToolFn, previ
           questions: [
             {
               id: 'deploy',
-              question: repo === null ? words(`Put this version (${s.sha.slice(0, 8)}) into the folder of the project?`, `把这一版（${s.sha.slice(0, 8)}）放进项目文件夹？`) : words(`Move main to ${s.sha.slice(0, 8)}?`, `把这一版（${s.sha.slice(0, 8)}）推送到 main 并上线？`),
+              question: repo === null ? words(`Put this version (${s.sha.slice(0, 8)}) into the folder of the project?`, `把这一版（${s.sha.slice(0, 8)}）放进项目文件夹？`) : words(`Move ${to} to ${s.sha.slice(0, 8)}?`, `把这一版（${s.sha.slice(0, 8)}）推送到 ${to} 并上线？`),
               options: [
-                { id: 'go', label: words('Approve', '批准部署'), pros: [words('The next step can start', '按计划推进下一步')], cons: [repo === null ? words('The files there change at once', '那里的文件会马上换成这一版') : words('Live at once if the project deploys from main', '上线即生效')], cost: '—', reversible: true },
+                { id: 'go', label: words('Approve', '批准部署'), pros: [words('The next step can start', '按计划推进下一步')], cons: [repo === null ? words('The files there change at once', '那里的文件会马上换成这一版') : words(`Live at once if the project deploys from ${to}`, '上线即生效')], cost: '—', reversible: true },
                 { id: 'hold', label: words('Not yet', '暂不部署'), pros: [words('Time to look at the branch', '可以先看看分支')], cons: [words('The steps after it wait', '后续步骤等待')], cost: '—', reversible: true },
               ],
               recommendation: risky ? 'hold' : 'go',
@@ -1164,7 +1175,7 @@ function registerBranchTools(db: Db, agent: Agent, org: Org, tool: ToolFn, previ
           ],
           protected_hits: hits,
         },
-        action: { type: 'deploy', branch, sha: s.sha, base, ...(found.items.length && { asks: true }) },
+        action: { type: 'deploy', branch, into: to, sha: s.sha, base, ...(found.items.length && { asks: true }) },
       });
       const reviewed = await reviewRelease(db, agent, d.id, s.sha, branch, adr_path);
       if (reviewed.text) await appendDecisionContext(db, d.id, reviewed.text);
@@ -1180,7 +1191,7 @@ function registerBranchTools(db: Db, agent: Agent, org: Org, tool: ToolFn, previ
         taskId: task_id,
         body: words(`${agent.name} asks for a release (card #${d.id}, ${auto ? 'automatic by the settings' : 'handed to the CEO directly'}). If you see it differently, tell the CEO.`, `${agent.name} 申请部署（部署卡 #${d.id}，${auto ? '按设置自动上线' : '已直接交给 CEO'}）。有不同意见可以给 CEO 留言。`),
       });
-      if (gone) return gone.error ? fail(`推送失败：${gone.error}`) : ok(`已上线：main → ${s.sha.slice(0, 8)}（项目设置为自动上线）。确认上线后再开始下一步。`);
+      if (gone) return gone.error ? fail(`推送失败：${gone.error}`) : ok(`已上线：${to} → ${s.sha.slice(0, 8)}（项目设置为自动上线）。确认上线后再开始下一步。`);
       const told = found.items.length ? `\n这次上线会公开：${found.items.slice(0, 8).map((x) => `${x.path}:${x.line}（${x.shown}）`).join('、')}。CEO 没有明确同意公开的，去掉后重新申请${auto ? '；这张卡由 CEO 决定，不会自动上线' : ''}。` : '';
       if (auto && !told) return ok(reviewed.clear === false ? `部署卡 #${d.id} 还有必须修的问题，已交给 CEO 决定。` : `已生成部署卡 #${d.id}，正在交叉审查：没有必须修的问题就自动上线，结果会通知你。这之前不要再往 ${branch} 提交与本次部署无关的改动。`);
       return ok(`已生成部署卡 #${d.id}，直接交给 CEO 审批。审批前不要再往 ${branch} 提交与本次部署无关的改动。${told}`);
@@ -1408,7 +1419,7 @@ function registerWorkerTools(db: Db, agent: Agent, tool: ToolFn, hands: Hands | 
       });
       const warn = branches && !from && dirty ? '\n注意：你的工作区有未提交的改动，Worker 看不到它们（它从你最后一次提交开始）。' : '';
       const why = way.skipped.length ? `；${whyNot(way.skipped)}` : '';
-      return ok(`已派出 Worker #${id}（${vendorOf(runtime)}，${round?.recheck ? '复查' : KIND[kind]}，上下文 ${pack.text.length} 字${from ? `，从 ${from.slice(0, 8)} 开始` : ''}${why}），${way.waits ? '等额度恢复后开始' : '排队中'}。结果会发到你的收件箱。${warn}`);
+      return ok(`已派出 Worker #${id}（${vendorOf(runtime)}，${round?.recheck ? '复查' : KIND[kind]}，上下文 ${pack.text.length} 字${pack.named.length ? `，放不下、由它自己读的：${pack.named.join('、')}` : ''}${from ? `，从 ${from.slice(0, 8)} 开始` : ''}${why}），${way.waits ? '等额度恢复后开始' : '排队中'}。结果会发到你的收件箱。${warn}`);
     },
   );
 

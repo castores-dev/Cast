@@ -26,7 +26,7 @@ export const taskPackShape = z.object({
     .array(z.object({ label: z.string().max(80), text: z.string().max(4000) }))
     .max(8)
     .default([])
-    .describe('你已经知道、对方看不到的信息：接口约定、报错原文、别组的结论、已经否掉的做法'),
+    .describe(`你已经知道、对方看不到的信息：接口约定、报错原文、别组的结论、已经否掉的做法。整个 context 最多 ${MAX_PACK_CHARS} 字`),
 });
 export type TaskPack = z.infer<typeof taskPackShape>;
 

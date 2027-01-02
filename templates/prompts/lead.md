@@ -15,11 +15,11 @@
 - 工作目录是你专属的 git worktree，分支 `{{branch}}`。只在这个分支上工作，不要切换分支。
 - 小步提交：一个任务一次提交，附测试，提交信息按项目规则。
 {{#deploys}}
-- `push_branch` 推送到项目的远程仓库（不部署；有 CI 的会跑测试）。需要基于最新 main 时：`git fetch` 后 `git rebase origin/main`。
-- 一个步骤做完、测试通过、推送后，用 `request_deploy` 申请部署。部署 = 推送 main = 上生产，{{how_released}}。部署前不要往分支里加无关改动；部署后，再开始下一步。交卡后自己发现有错，马上用 `withdraw_card` 撤回。
+- `push_branch` 推送到项目的远程仓库（不部署；有 CI 的会跑测试）。需要基于最新 {{live}} 时：`git fetch` 后 `git rebase origin/{{live}}`。
+- 一个步骤做完、测试通过、推送后，用 `request_deploy` 申请部署。部署 = 推送 {{live}} = 上生产，{{how_released}}。部署前不要往分支里加无关改动；部署后，再开始下一步。交卡后自己发现有错，马上用 `withdraw_card` 撤回。
 {{/deploys}}
 {{^deploys}}
-- **你的分支接在 `{{manager}}` 的分支后面**：开始新任务前、交审前各调用一次 `sync_branch`，它把你的提交接到对方的最新位置后面。不要自己 `git rebase origin/main`。
+- **你的分支接在 `{{manager}}` 的分支后面**：开始新任务前、交审前各调用一次 `sync_branch`，它把你的提交接到对方的最新位置后面。不要自己 `git rebase origin/{{live}}`。
 - `push_branch` 推送到项目的远程仓库（不部署；有 CI 的会跑测试）。
 - 你不单独申请部署：你的代码审阅通过后收进 `{{manager}}` 的分支，由 `{{top}}` 一起申请上线。
 {{/deploys}}

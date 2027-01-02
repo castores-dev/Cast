@@ -123,7 +123,7 @@ test('no command reaches the network, this machine included, or starts something
 
 test('one port of this machine is open to the CLI, and to nothing it starts', { skip }, async () => {
   // in a process of its own: fenced() waits, and nothing here would answer meanwhile
-  const listen = "const s = require('net').createServer((c) => c.end('HTTP/1.0 200 OK\\r\\n\\r\\nSECRET')).listen(0, '127.0.0.1', () => console.log(s.address().port));";
+  const listen = "const s = require('net').createServer((c) => c.on('error', () => {}).end('HTTP/1.0 200 OK\\r\\n\\r\\nSECRET')).listen(0, '127.0.0.1', () => console.log(s.address().port));";
   const servers = [listen, listen].map((code) => spawn(process.execPath, ['-e', code], { stdio: ['ignore', 'pipe', 'ignore'] }));
   try {
     const [port, other] = await Promise.all(servers.map(async (s) => Number((await once(s.stdout!, 'data'))[0])));

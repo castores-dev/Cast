@@ -662,9 +662,11 @@ PAGES.general = {
   html() {
     const s = system;
     const next = s?.diskCommit && s.diskCommit !== s.commit ? s.diskCommit : '';
+    const now = s && [s.version, s.commit].filter(Boolean).join(' · ');
+    const change = next && (s.diskVersion && s.diskVersion !== s.version ? `${s.version} → ${s.diskVersion}` : `${now} → ${next}`);
     const version = !s ? setting(t('版本'), '', t('正在读取…'))
-      : s.draining ? setting(`${t('版本')} <code>${esc(s.commit)}</code>`, btn('restart', t('立即重启'), 'now'), t('等待 {n} 个 agent 完成当前步骤', { n: s.running }))
-        : setting(`${t('版本')} <code>${esc(s.commit ?? '')}${next ? ` → ${esc(next)}` : ''}</code>`, next ? btn('restart', t('更新并重启'), '', 'main') : btn('restart', t('重启')));
+      : s.draining ? setting(`${t('版本')} <code>${esc(now)}</code>`, btn('restart', t('立即重启'), 'now'), t('等待 {n} 个 agent 完成当前步骤', { n: s.running }))
+        : setting(`${t('版本')} <code>${esc(change || now)}</code>`, next ? btn('restart', t('更新并重启'), '', 'main') : btn('restart', t('重启')));
     return heading(t('通用'))
       + setting(t('外观'), pickOne('theme', [['auto', t('跟随系统')], ['light', t('浅色')], ['dark', t('深色')]], theme(), t('外观')))
       + setting(t('语言'), pickOne('language', Object.entries(LANGUAGES), LANG, t('语言')))

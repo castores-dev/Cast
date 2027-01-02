@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { bus, emitChange, type Change } from './bus.ts';
 import { config } from './config.ts';
 import type { Db } from './db/pool.ts';
 import { answerDecision, defaultAnswer } from './decisions.ts';
-import { git, noPushTo } from './git.ts';
-import { reviewUnderWay, wordsFor } from './language.ts';
+import { git, liveRef, noPushTo } from './git.ts';
+import { reviewUnderWay, Trouble, wordsFor } from './language.ts';
 import { mainNow, mainSettings, whyHandedOver } from './main-agent.ts';
 import { settleBranch, syncBranch } from './org-code.ts';
 import { DIRECTOR } from './org-tree.ts';
@@ -36,6 +36,7 @@ import { askAboutSkills } from './skill-care.ts';
 import { lookForTrials, trialStep, type Means } from './skill-trials.ts';
 import { weighStep } from './skill-weight.ts';
 import { clearFolders, kitFor, newsOf, noteUses, skillsHome, withoutFor, type Ran } from './skills.ts';
+import { changeBranch, mayChange } from './switch-branch.ts';
 import { keepFacts } from './task-file.ts';
 import { projectEnv } from './test-queue.ts';
 import {
@@ -171,18 +172,30 @@ export function workerPermissions(w: Worker, lead: Agent | null, org: Org): { al
 // Where a one-shot agent puts what it throws away: a folder of its own among the temporary files, which goes with it. To
 // delete something themselves is refused to many. Where the system's own folder for them has a long path, as on macOS,
 // Claude Code would not use one in there.
-function tempFor(id: number): { env: Record<string, string>; clear: () => void } {
+//
+// On Windows the emptied folder itself stays for a week: Git Bash takes the temporary folder of the first program that
+// starts it as its /tmp, for every other one as well, and keeps it until the last of them has ended.
+const EMPTY_DAYS = 7;
+export function tempFor(id: number, windows = process.platform === 'win32'): { env: Record<string, string>; clear: () => void } {
   const base = process.platform !== 'win32' && existsSync('/tmp') ? '/tmp' : tmpdir();
-  const dir = mkdtempSync(join(realpathSync.native(base), `cast-w${id}-`));
+  const all = realpathSync.native(base);
+  const dir = mkdtempSync(join(all, `cast-w${id}-`));
   const named = dir.replaceAll('\\', '/'); // a backslash is no part of a path in Bash, which runs the commands on Windows, too
   return {
-    env: { TMPDIR: named, ...(process.platform === 'win32' && { TEMP: dir, TMP: dir }) },
+    env: { TMPDIR: named, ...(windows && { TEMP: dir, TMP: dir }) },
     clear: () => {
-      try {
-        rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
-      } catch {
-        // Windows keeps what a program still has open
-      }
+      const attempt = (what: () => void) => {
+        try {
+          what();
+        } catch {
+          // Windows keeps what a program still has open
+        }
+      };
+      if (!windows) return attempt(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
+      const inside = existsSync(dir) ? readdirSync(dir) : [];
+      for (const f of inside) attempt(() => rmSync(join(dir, f), { recursive: true, force: true, maxRetries: 3 }));
+      for (const old of readdirSync(all).filter((n) => /^cast-w\d+-/.test(n)).map((n) => join(all, n)))
+        attempt(() => Date.now() - statSync(old).mtimeMs > EMPTY_DAYS * 86_400_000 && rmdirSync(old)); // only if it is empty
     },
   };
 }
@@ -249,6 +262,8 @@ export class Scheduler {
   private readonly ended = new Set<number>(); // workers that are to stop for good
   private readonly silenced = new Set<number>(); // agents whose turn the CEO has stopped
   private draining = false;
+  private readonly moving = new Map<string, string>(); // projects that go on to another branch: nobody starts there until they have
+  beforeMove: (projectId: string) => Promise<void> = async () => {}; // what else holds on to the files of a project
   readonly portraits = new Portraits();
   private trial: { id: number; abort: AbortController; done: Promise<void> } | null = null; // a step of a comparison (skill-trials.ts)
   private readonly looked = new Map<string, number>(); // when each subscription was looked at
@@ -364,6 +379,42 @@ export class Scheduler {
       await Promise.all([...this.running.values(), ...this.workerRuns.values()].map((r) => r.done));
   }
 
+  // The user changes the branch of a project (switch-branch.ts). Whoever is at work finishes their turn first; naming the
+  // branch that it is on takes the change back.
+  async moveTo(projectId: string, to: string): Promise<void> {
+    if (to === currentOrg(projectId).branch) this.moving.delete(projectId);
+    else {
+      await mayChange(this.db, projectId, to);
+      this.moving.set(projectId, to);
+    }
+    emitChange({ projectId, type: 'project' });
+    await this.ticking;
+    await this.tick();
+  }
+  movingTo(projectId: string): { to: string; waits: number } | null {
+    const to = this.moving.get(projectId);
+    return to === undefined ? null : { to, waits: this.busyIn(projectId) };
+  }
+  private busyIn(projectId: string): number {
+    return [...this.running.values(), ...this.workerRuns.values()].filter((r) => r.projectId === projectId).length;
+  }
+  private async move(): Promise<void> {
+    for (const [projectId, to] of this.moving) {
+      if (this.busyIn(projectId)) continue;
+      const from = currentOrg(projectId).branch;
+      try {
+        await this.beforeMove(projectId);
+        await changeBranch(this.db, projectId, to);
+      } catch (e: any) {
+        console.error(`[branch] ${projectId} stays on ${from}:`, e?.message ?? e);
+        const why = String(e?.stderr?.trim() || e?.message || e).slice(0, 300);
+        await say(this.db, projectId, { who: 'system', payload: { what: 'branch', from, to, error: { en: e instanceof Trouble ? e.en : why, zh: why } } });
+      }
+      if (this.moving.get(projectId) === to) this.moving.delete(projectId); // else they have chosen again meanwhile
+      emitChange({ projectId, type: 'project' });
+    }
+  }
+
   status(): { draining: boolean; running: number } {
     return { draining: this.draining, running: this.running.size + this.workerRuns.size };
   }
@@ -397,9 +448,10 @@ export class Scheduler {
         // somebody may have signed in or out, or changed the plan: that decides who gets the work
         if (this.asked && Date.now() - this.asked.at > ACCOUNTS_AGAIN_MS) void this.accounts();
       }
+      if (!this.draining) await this.move();
       const quota = new Map((await listQuota(this.db)).map((q) => [q.runtime, q]));
       for (const woken of this.draining ? [] : await wokenAgents(this.db)) {
-        if (this.running.has(woken.id)) continue;
+        if (this.running.has(woken.id) || this.moving.has(woken.project_id)) continue;
         const org = loadOrg(woken.project_id);
         const main = woken.role === 'director';
         // the CEO talks to the main agent: it never waits for the others to finish
@@ -830,14 +882,14 @@ export class Scheduler {
     void noteUses(this.db, ran).catch((e) => console.error(`[skills] ${ran.kind} ${ran.id}:`, e?.message ?? e));
   }
 
-  // Puts the main agent's branch onto main as it is now. Returns what it has to know about it, null = nothing.
+  // Puts the main agent's branch onto what is live now. Returns what it has to know about it, null = nothing.
   private async followMain(projectId: string, org: Org): Promise<string | null> {
     // a sub agent that reads or tests there must not have the files changed under it
     if ([...this.workerRuns.values()].some((r) => r.projectId === projectId && r.reads === DIRECTOR)) return null;
-    const r = await syncBranch(projectId, org, DIRECTOR).catch((e) => void console.error(`[org] could not move the main agent's branch to main:`, e));
+    const r = await syncBranch(projectId, org, DIRECTOR).catch((e) => void console.error(`[org] could not move the main agent's branch to ${org.branch}:`, e));
     if (!r) return null;
-    if ('conflict' in r) return `你的分支接不到最新的 main 上，有冲突，分支没有动：${r.conflict.join('、')}。派一个子 agent（kind: code，base: origin/main）把你分支上的改动搬到最新的 main 上并解决冲突`;
-    return r.moved && r.own ? `main 有了新提交，你的分支已经接到它后面，带着你还没上线的 ${r.own} 个提交：申请上线前要重新跑一遍测试` : null;
+    if ('conflict' in r) return `你的分支接不到最新的 ${org.branch} 上，有冲突，分支没有动：${r.conflict.join('、')}。派一个子 agent（kind: code，base: ${liveRef(org)}）把你分支上的改动搬到最新的 ${org.branch} 上并解决冲突`;
+    return r.moved && r.own ? `${org.branch} 有了新提交，你的分支已经接到它后面，带着你还没上线的 ${r.own} 个提交：申请上线前要重新跑一遍测试` : null;
   }
 
   // ---- one-shot workers ---------------------------------------------------------
@@ -846,7 +898,7 @@ export class Scheduler {
     const runningFor = (leadId: number | null, projectId: string) =>
       [...this.workerRuns.values()].filter((r) => r.leadId === leadId && r.projectId === projectId).length;
     for (const w of await queuedWorkers(this.db)) {
-      if (this.workerRuns.has(w.id)) continue;
+      if (this.workerRuns.has(w.id) || this.moving.has(w.project_id)) continue;
       const org = loadOrg(w.project_id);
       const lead = w.lead_id ? ((await getAgent(this.db, w.lead_id)) ?? null) : null;
       const what = kindOf(w) === 'review' ? 'review' : 'work';

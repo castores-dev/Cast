@@ -287,7 +287,7 @@ async function refreshSystem() {
     return;
   }
   const update = system.diskCommit && system.diskCommit !== system.commit;
-  const version = `<span title="${t('版本，启动于 {time}', { time: fmtTime(system.startedAt) })}">${esc(system.commit)}</span>`;
+  const version = `<span title="${t('版本，启动于 {time}', { time: fmtTime(system.startedAt) })}">${esc([system.version, system.commit].filter(Boolean).join(' · '))}</span>`;
   showSystem(update ? `<button type="button" class="btn primary" id="update">${t('有新版本 · 平滑重启')}</button><span>${version} → ${esc(system.diskCommit)}</span>` : version, { busy: update, ready: true });
   if (update) $('#update').onclick = () => restart(false);
   // a subscription's window reset while the page was open: nothing else would tell

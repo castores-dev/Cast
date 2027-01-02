@@ -117,7 +117,7 @@ test('a folder on this computer: look, team, off, and a release arrives in the f
     await git(tree, ...gitIdentity, 'commit', '-qam', text.trim());
     return git(tree, 'rev-parse', 'HEAD');
   };
-  await deployCommit(paths('My-Shop').repo, await change('two\n'));
+  await deployCommit(paths('My-Shop').repo, await change('two\n'), 'main');
   assert.equal(textIn(join(at, 'web', 'page.ts')), 'two\n');
   assert.equal(sh(at, 'status', '--porcelain'), '');
   assert.equal(execFileSync('git', ['config', '--local', '--list'], { cwd: at, encoding: 'utf8' }).includes('denycurrentbranch'), false, 'the settings of the folder stay as they are');
@@ -125,11 +125,11 @@ test('a folder on this computer: look, team, off, and a release arrives in the f
   // somebody is working in it: nothing of theirs is written over
   const next = await change('three\n');
   writeFileSync(join(at, 'README.md'), 'mine, not committed\n');
-  await assert.rejects(deployCommit(paths('My-Shop').repo, next), /没提交的改动/);
+  await assert.rejects(deployCommit(paths('My-Shop').repo, next, 'main'), /没提交的改动/);
   assert.equal(readFileSync(join(at, 'README.md'), 'utf8'), 'mine, not committed\n');
   assert.equal(textIn(join(at, 'web', 'page.ts')), 'two\n');
   sh(at, 'checkout', '--', 'README.md');
-  await deployCommit(paths('My-Shop').repo, next);
+  await deployCommit(paths('My-Shop').repo, next, 'main');
   assert.equal(textIn(join(at, 'web', 'page.ts')), 'three\n');
 });
 

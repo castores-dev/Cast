@@ -139,13 +139,14 @@ export function addFolder(at: string, name: string): { path: string; shown: stri
   return { path, shown: shortPath(path) };
 }
 
-// Where a project is, for the page: the name of its folder, the address in short, and the branch that releases go to.
-export function placeOf(repo: string): { name: string; shown: string; branch: string; url: string | null } {
-  const branch = 'main';
-  if (isAbsolute(repo) || /^[.~]/.test(repo)) return { name: nameIn(repo), shown: shortPath(repo), branch, url: null };
+// Where a project is, for the page: the name of its folder and the address in short. `branch`, where the repository is on
+// a server: the one that releases go to; `url`: its page on GitHub.
+export type Somewhere = { name: string; shown: string; branch: string | null; url: string | null };
+export function placeOf({ repo, branch }: { repo: string; branch: string }): Somewhere {
+  if (isAbsolute(repo) || /^[.~]/.test(repo) || repo.startsWith('file:')) return { name: nameIn(repo), shown: shortPath(repo), branch: null, url: null };
   const [, host, path] = /^(?:\w+:\/\/)?(?:[^@/]*@)?([^/:]*)(?::\d+(?=\/))?[/:]*(.*?)(?:\.git)?\/*$/.exec(repo) ?? [, '', repo];
   const onGitHub = /^(www\.)?github\.com$/i.test(host);
-  return { name: nameIn(repo), shown: onGitHub ? path : `${host}/${path}`, branch, url: onGitHub ? `https://github.com/${path}/tree/${branch}` : null };
+  return { name: nameIn(repo), shown: onGitHub ? path : `${host}/${path}`, branch, url: onGitHub ? `https://github.com/${path}/tree/${branch.split('/').map(encodeURIComponent).join('/')}` : null };
 }
 
 // ---- a copy to look at -------------------------------------------------------------------

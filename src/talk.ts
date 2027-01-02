@@ -15,6 +15,7 @@ export type Happened =
   | { what: 'handover'; from: string; to: string; why: 'limit' | 'off' | 'signed-out' | 'broken' | 'choice' } // the main agent goes on with another subscription
   | { what: 'moved'; from: string; to: string; why: 'signed-out' | 'broken' } // a tool does not do the work it was given, and another one does it
   | { what: 'nobody'; kind: string } // no subscription can do this kind of work
+  | { what: 'branch'; from: string; to: string; error?: { en: string; zh: string } } // the project went on to another branch; error: it did not, and why
   | { what: 'stopped' }; // the CEO stopped the main agent's turn
 
 export async function say(db: Db, projectId: string, s: { who: 'agent' | 'system'; text?: string; taskId?: number | null; runId?: number | null; payload?: Happened; files?: Upload[] }): Promise<number> {

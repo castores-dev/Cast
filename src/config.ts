@@ -1,9 +1,21 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, version } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+// The number of the release, as it is on the disk now; VERSION: of what is running.
+export const versionNow = (): string => {
+  try {
+    return String(JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version);
+  } catch {
+    return ''; // it is being updated
+  }
+};
+export const VERSION = versionNow();
+// The system in words; on Windows its own name for itself tells 10 from 11.
+export const systemName = (): string => ({ darwin: 'macOS', win32: version() }[process.platform as string] ?? 'Linux');
 
 // Exit code that tells the supervisor (src/supervisor.ts) to start a fresh process on the new code.
 export const RESTART_EXIT_CODE = 75;

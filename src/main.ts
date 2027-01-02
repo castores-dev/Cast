@@ -1,6 +1,6 @@
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
-import { config, RESTART_EXIT_CODE, ROOT } from './config.ts';
+import { config, RESTART_EXIT_CODE, ROOT, VERSION } from './config.ts';
 import { migrate } from './db/migrate.ts';
 import { createPool, waitForDb } from './db/pool.ts';
 import { importLegacyMemoryFiles } from './memory.ts';
@@ -32,6 +32,7 @@ const notifier = notifierFromEnv();
 if (!notifier) console.log('push notifications are off (set NOTIFY in .env)');
 const scheduler = new Scheduler(db, runtimeFor, { mcpUrl: mcpUrl(), notifier });
 const previews: Previews = new Previews(db, { closed: () => [(door.address() as AddressInfo).port] });
+scheduler.beforeMove = (projectId) => previews.stop(projectId);
 const door = createToolsDoor(db, scheduler, previews).listen(0, '127.0.0.1');
 await once(door, 'listening');
 scheduler.toolsUrl = `http://127.0.0.1:${(door.address() as AddressInfo).port}/mcp`;
@@ -68,7 +69,7 @@ const system = {
 };
 const app = createApp(db, scheduler, system, { previews });
 const server = app.listen(config.port, config.host, () => {
-  console.log(`Cast ${commit}: http://${config.host}:${config.port}`);
+  console.log(`Cast ${VERSION} (${commit}): http://${config.host}:${config.port}`);
   // Who is signed in and can do what decides who gets the work, so ask before anyone starts; it brings usage numbers, too.
   void Promise.race([scheduler.accounts().catch(() => undefined), new Promise((r) => setTimeout(r, 10_000))]).then(() => stopping || scheduler.start());
 });

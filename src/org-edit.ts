@@ -409,7 +409,7 @@ async function move(db: Db, projectId: string, now: Org, target: Org, facts: Fac
       `${l.title}（${l.name}）改为归${to}管${tasks.length ? '，任务跟着他走，不再挂在你的任务下面' : ''}`,
     ));
   const code = l.reports_to === DIRECTOR
-    ? words('Your branch now stands on main directly; the coordinator moves it before your next turn', '你的分支以后直接接在 main 后面，协调器会在你下一轮开始前搬好')
+    ? words(`Your branch now stands on ${target.branch} directly; the coordinator moves it before your next turn`, `你的分支以后直接接在 ${target.branch} 后面，协调器会在你下一轮开始前搬好`)
     : words('Commit what you have, then call sync_branch once to put your branch on that of your new superior', '先提交手上的改动，再调用一次 sync_branch，把分支接到新上级后面');
   news.tell(l.name, words(
     `You now report to ${to} (${l.reports_to}), who hands you work, reviews it and answers your decision cards. Your tasks stay as they are. ${code}`,
