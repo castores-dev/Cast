@@ -16,11 +16,13 @@ import { stepsIn, type LogStep } from './task-log.ts';
 // The skills that the command line tools bring along. A vendor has a reason to put one in, so all of them are on. One
 // goes only for a single project, and Cast suggests that only once three things are known: agents of the project had it
 // in many turns and none has opened it, or finished tasks came out just as well without it (skill-trials.ts); and a
-// session does get smaller without it (skill-weight.ts). The first is in the logs of what has been done already, so
-// nobody has to wait for it. The user decides, and can have it back at any time.
+// session does get smaller without it (skill-weight.ts). And not before the project has been worked on for a week with
+// it: what is done on the first day says little about where the product goes. The user decides, and can have it back at
+// any time.
 
 export const WINDOW_DAYS = 30; // what is looked at, and how long an answer of the user counts
 export const ENOUGH_TURNS = 100; // in which it was there
+export const SETTLED_DAYS = 7; // from the first of them to the latest: a project that is left alone gets no older
 const DAY = 86_400_000;
 
 // 'anthropic-skills:docs' and 'docs' are the same one: tools leave out what stands before the colon where it is clear
@@ -68,7 +70,7 @@ export async function ownSkills(db: Db, now = new Date()): Promise<OwnSet[]> {
     db.query('SELECT * FROM own_skills ORDER BY name'),
     db.query('SELECT vendor, name, project_id AS project, count(*)::int AS n, count(*) FILTER (WHERE at > $1)::int AS recent, max(at) AS last FROM own_skill_uses GROUP BY 1, 2, 3 ORDER BY n DESC', [from]),
     db.query('SELECT * FROM own_skill_choices'),
-    db.query(`SELECT project_id AS project, runtime, names, count(*)::int AS n FROM (${TURNS}) t WHERE at > $1 GROUP BY 1, 2, 3`, [from]),
+    db.query(`SELECT project_id AS project, runtime, names, count(*)::int AS n, min(at) AS first, max(at) AS last FROM (${TURNS}) t WHERE at > $1 GROUP BY 1, 2, 3`, [from]),
     db.query(`SELECT DISTINCT ON (vendor, name, project_id) * FROM skill_trials WHERE name IS NOT NULL AND status <> 'dropped' ORDER BY vendor, name, project_id, id DESC`),
     activeProjects(db),
   ]);
@@ -79,7 +81,12 @@ export async function ownSkills(db: Db, now = new Date()): Promise<OwnSet[]> {
     if (!seen.length) return [];
     const there = new Set(seen.flatMap((l) => l.names));
     const its = turns.rows.filter((t) => vendorOf(t.runtime) === vendor);
-    const count = (project: string, name?: string) => its.reduce((n, t) => n + (t.project === project && (name === undefined || t.names.some((x: string) => isSame(x, name))) ? t.n : 0), 0);
+    const withIt = (project: string, name?: string) => its.filter((t) => t.project === project && (name === undefined || t.names.some((x: string) => isSame(x, name))));
+    const count = (project: string, name?: string) => withIt(project, name).reduce((n, t) => n + t.n, 0);
+    const settled = (project: string, name: string) => {
+      const turns = withIt(project, name);
+      return turns.length > 0 && Math.max(...turns.map((t) => +t.last)) - Math.min(...turns.map((t) => +t.first)) >= SETTLED_DAYS * DAY;
+    };
     const skills = all.rows.filter((s) => s.vendor === vendor && there.has(s.name)).map((s): OwnOne => {
       const mine = (x: { vendor: string; name: string }) => x.vendor === vendor && x.name === s.name;
       const used = uses.rows.filter(mine);
@@ -88,7 +95,7 @@ export async function ownSkills(db: Db, now = new Date()): Promise<OwnSet[]> {
       const had = projects.map((p) => ({ project: p.id, n: count(p.id, s.name) }));
       const tried = trials.rows.filter(mine).map((r) => ({ ...trialOf(r), project: String(r.project_id) }));
       const idle = had.flatMap(({ project, n }): Unneeded[] => {
-        if (off.includes(project) || said.some((c) => c.project_id === project && c.at > from)) return [];
+        if (off.includes(project) || said.some((c) => c.project_id === project && c.at > from) || !settled(project, s.name)) return [];
         const why = n >= ENOUGH_TURNS && !used.some((u) => u.project === project && u.recent) ? 'idle' : against(tried.find((t) => t.project === project));
         return why ? [{ project, why }] : [];
       });

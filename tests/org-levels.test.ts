@@ -386,7 +386,7 @@ test('somebody new under a lead starts from that lead’s branch', async () => {
 test('a task takes along what to read and what to answer', async () => {
   const top = await task('director', 'backend', '对账');
   const give = (more: object) => ({ owner: 'payments', title: '对账接口', brief: '每天一次', acceptance: '有测试', parent_task_id: top, ...more });
-  await refused('backend', 'create_task', give({ context: { files: [{ path: 'src/nothing.ts' }] } }), /src\/nothing\.ts 不存在，或者还没有提交/);
+  await refused('backend', 'create_task', give({ context: { files: [{ path: 'src/nothing.ts' }] } }), /找不到 src\/nothing\.ts：coord\/backend、coord\/payments 这几个分支上都没有/);
   await refused('backend', 'create_task', give({ context: { files: [{ path: '../x' }] } }), /不在你的工作目录里/);
   await refused('backend', 'create_task', give({ context: { files: [{ path: 'config/.env' }] } }), /禁止读取/);
   await refused('backend', 'create_task', give({ context: { memory: ['nope'] } }), /没有主题 nope/);
@@ -413,6 +413,12 @@ test('a task takes along what to read and what to answer', async () => {
   await good('payments', 'sync_branch');
   commit('payments', 'src/server/payments/check.ts', 'c = 1\n', 'payments: check');
   assert.match(await good('backend', 'update_task', { task_id: id, status: 'done' }), /payments 的分支上还有 1 个提交没收进你的分支/);
+
+  // a file that only the one who hands out the task has: how to read it goes along
+  commit('director', 'docs/rules.md', 'cents\n', 'director: rules');
+  await inboxes('web');
+  await good('director', 'create_task', { owner: 'web', title: '金额', brief: 'b', acceptance: 'a', context: { files: [{ path: 'docs/rules.md' }] } });
+  assert.match((await inboxes('web')).web, /`docs\/rules\.md`.*只在 coord\/director 分支上：用 `git show coord\/director:docs\/rules\.md` 看/);
 
   // the director can hand things along the same way
   const plain = await good('director', 'create_task', { owner: 'web', title: '页面', brief: 'b', acceptance: 'a', context: { files: [{ path: 'news.txt' }] }, questions: ['好了吗？'] });

@@ -6,6 +6,7 @@ import { askPermission, notToAsk } from './ask-permission.ts';
 import { emitChange } from './bus.ts';
 import type { Db } from './db/pool.ts';
 import {
+  ALLOW,
   answerDecision,
   answerSchema,
   checkAnswer,
@@ -31,7 +32,7 @@ import { getQuota } from './quota.ts';
 import { fileIn, PICTURE, pictureIn, shownType } from './pictures.ts';
 import { MAX_COMMAND } from './preview/how.ts';
 import type { Opened, Previews } from './preview/index.ts';
-import { nextRound, releaseByItself, replaceCards, reviewRelease } from './reviews.ts';
+import { nextRound, releaseByItself, replaceCards, reviewRelease, withdrawCard } from './reviews.ts';
 import { KIND, route, runSettings, whyNot, type Route } from './routing.ts';
 import type { Ask } from './runtimes/types.ts';
 import {
@@ -71,6 +72,7 @@ import {
   getAgent,
   getAgentByName,
   getMessage,
+  ideasWaitingOn,
   isRepeat,
   getDecision,
   getDirector,
@@ -86,6 +88,7 @@ import {
   sendMessage,
   takeInbox,
   triageIdea,
+  unreadNews,
   updateTask,
   type Agent,
   type Task,
@@ -133,15 +136,16 @@ const MESSAGE_CAPS: Record<string, number> = { question: 1500, report: 800, note
 const ACK_ONLY = /^(收到|好的|好|明白|了解|知道了|ok|okay|thanks|thank you|谢谢|没问题)[。.!！~～]*$/i;
 const INBOX_FULL_CHARS = 6000; // past this, non-urgent messages arrive shortened
 const SHORTENED_CHARS = 200;
+const HEAD_CHARS = 150;
 const NOBODY_AGAIN_MS = 6 * 3600_000;
 const DRAFT_PAGE_CHARS = 12_000; // Claude Code cuts a tool result off at about 25,000 tokens
 
-// L2 compression: urgent messages always in full; when the backlog is large the rest show their
+// L2 compression: urgent messages and what one-shot agents hand in, which has its own limit, always in full; when the backlog is large the rest show their
 // opening lines and an id for get_message.
 export function compressInbox(msgs: { id: number; from_name: string | null; kind: string; task_id: number | null; priority?: string; body: string }[]) {
   const total = msgs.reduce((n, m) => n + m.body.length, 0);
   return msgs.map((m) => {
-    const shorten = total > INBOX_FULL_CHARS && m.priority !== 'urgent' && m.body.length > SHORTENED_CHARS;
+    const shorten = total > INBOX_FULL_CHARS && m.priority !== 'urgent' && !(m.from_name === null && m.kind === 'report') && m.body.length > SHORTENED_CHARS;
     return {
       id: m.id,
       from: m.from_name ?? 'coordinator',
@@ -397,11 +401,11 @@ export function buildMcpServer(db: Db, agent: Agent, ask?: Ask, hands: Hands | n
 
   if (previews) tool(
     'check_preview',
-    `请 CEO 看页面之前用：真的启动一次，分别按电脑和手机的宽度打开首页，截图，记下报错，再停掉。代码改过就要重新检查。${isDirector ? '不写 version 就检查 CEO 点「预览」会看到的那一版。' : '检查的是你工作目录里现在的版本。'}`,
-    isDirector ? { version: z.string().regex(/^[aw]\d{1,15}$/).optional().describe('要检查别的版本时写它的编号，例如 a3（主任）或 w12（Worker）') } : {},
-    async ({ version }: { version?: string }) => {
+    `请 CEO 看页面之前用：真的启动一次，分别按电脑和手机的宽度打开首页和 pages 里的页面，截图，记下报错，再停掉。代码改过就要重新检查。${isDirector ? '不写 version 就检查 CEO 点「预览」会看到的那一版。' : '检查的是你工作目录里现在的版本。'}`,
+    (isDirector ? checkShape : { pages: checkShape.pages }) as typeof checkShape,
+    async ({ version, pages }) => {
       const now = isDirector && !version ? (await previews.standing(project))?.key : undefined;
-      const opened = await previews.check(project, version ?? (now && now !== 'main' ? now : `a${agent.id}`), agent.id);
+      const opened = await previews.check(project, version ?? (now && now !== 'main' ? now : `a${agent.id}`), agent.id, undefined, pages);
       if (typeof opened === 'string') return fail(NOT_OPENED[opened]);
       return opened.ok ? ok(openedAs(opened)) : fail(openedAs(opened));
     },
@@ -461,14 +465,35 @@ export function buildMcpServer(db: Db, agent: Agent, ask?: Ask, hands: Hands | n
     },
   );
 
+  tool(
+    'withdraw_card',
+    '撤回你自己提的、还没有答复的卡：决策卡、开放问题、部署卡都可以。提了之后发现有错、情况变了、不用再问了，就马上撤回，不要留着卡请人别点。改好后再提新的；同一个分支交了新的部署卡，旧的会自动撤回，不用先撤。',
+    { decision_id: z.number().int(), reason: z.string().trim().min(1).max(200).describe('一句话，会显示在撤回的卡上') },
+    async ({ decision_id, reason }) => {
+      const d = await getDecision(db, decision_id);
+      if (!d || d.project_id !== project) return fail(`没有决策卡 #${decision_id}`);
+      if (d.raised_by !== agent.id) return fail(`决策卡 #${decision_id} 不是你提的`);
+      if (d.action && d.action.type !== 'deploy' && d.action.type !== ALLOW) return fail('这张卡是 Cast 自己提的，不能撤回');
+      const ideas = await ideasWaitingOn(db, d.id);
+      if (d.status !== 'open' || !(await withdrawCard(db, hands, d, agent.name, reason))) return fail(`决策卡 #${decision_id} 已经答复过了，撤不回来${d.kind === 'deploy' ? '。已经上线的，要改就改好后再申请一次；要退回去，CEO 可以在 设置 → 改动 里撤回上线' : ''}`);
+      const holder = d.level === 'ceo' ? null : d.waiting_on ? await getAgent(db, d.waiting_on) : await getDirector(db, project);
+      if (holder && holder.id !== agent.id) await sendMessage(db, { projectId: project, from: agent.id, to: holder.id, kind: 'note', taskId: d.task_id, body: wordsIn(project)(`I have taken back decision card #${d.id} “${d.title}”: ${reason}`, `决策卡 #${d.id}「${d.title}」我撤回了：${reason}`) });
+      return ok(`已撤回决策卡 #${d.id}。${ideas.length ? `在等它的想法：${ideas.map((i) => `#${i}`).join('、')}，用 triage_idea 更新。` : ''}`);
+    },
+  );
+
   if (isDirector || reportsOf(org, agent.name).length) registerManagerTools(db, agent, org, tool, hands);
   if (isDirector) registerDirectorTools(db, agent, tool, previews);
   else if (reportsOf(org, agent.name).length) registerTakeOverTools(db, agent, org, tool);
-  registerBranchTools(db, agent, org, tool, previews);
+  registerBranchTools(db, agent, org, tool, previews, hands);
   registerWorkerTools(db, agent, tool, hands);
   return server;
 }
 
+const checkShape = {
+  pages: z.array(z.string().max(300).regex(/^\/(?![/\\])[^\s\\]*$/, '写站内地址，从 / 开始')).max(4).optional().describe('首页以外还要看的页面，例如 ["/about", "/jobs/3"]：改了哪几页就写哪几页'),
+  version: z.string().regex(/^[aw]\d{1,15}$/).optional().describe('要检查别的版本时写它的编号，例如 a3（主任）或 w12（Worker）'),
+};
 const NOT_OPENED = {
   none: '还不知道怎么启动这个项目的页面：先用 set_preview 登记',
   ask: '这个项目只运行指定的命令，启动命令不在清单里：用 ask_permission 申请，或者等 CEO 在预览里点过「启动」',
@@ -477,18 +502,23 @@ const NOT_OPENED = {
 const WHY_NOT: Record<string, string> = { ended: '程序一启动就退出了', silent: '程序在运行，但等不到网页', slow: '5 分钟还没启动好', gone: 'Cast 正在停止，稍后再试', page: '页面打开了，但有错误' };
 // What a check has found, for the agent that asked for it.
 function openedAs(c: Opened): string {
-  const of = (kind: string) => c.heard.filter((h) => h.kind === kind).map((h) => h.text);
+  const of = (kind: string, tell = (text: string) => text) => c.heard.filter((h) => h.kind === kind).map((h) => `${tell(h.text)}${h.page ? `（${h.page}）` : ''}`);
+  const size = (text: string) => (text.startsWith('phone') ? '手机' : '电脑');
+  const pageOf = (f: string) => c.pages[Number(/^page-(\d+)-/.exec(basename(f))?.[1] ?? 1) - 1];
+  const many = c.pages.length > 1;
+  const blank = c.heard.filter((h) => h.kind === 'empty').map((h) => h.page ?? '首页');
+  const long = of('long', (l) => `${size(l)}宽度共 ${l.split(' ')[1]} 屏`);
   const list = (title: string, all: string[]) => (all.length ? [`${title}：\n${all.map((x) => `- ${x}`).join('\n')}`] : []);
   return [
-    c.ok ? `页面打开过了，${c.pictures.length ? '首页没有脚本错误' : '首页有回应；这台电脑没能截图，没有看到页面的样子'}。` : `页面还不能给 CEO 看：${WHY_NOT[c.why ?? ''] ?? '没能打开'}。`,
-    ...(of('empty').length ? ['首页是空白的。'] : []),
+    c.ok ? `页面打开过了，${c.pictures.length ? `${many ? `${c.pages.length} 个页面都` : '首页'}没有脚本错误` : `${many ? `${c.pages.length} 个页面都` : '首页'}有回应；这台电脑没能截图，没有看到页面的样子`}。` : `页面还不能给 CEO 看：${WHY_NOT[c.why ?? ''] ?? '没能打开'}。`,
+    ...(blank.length ? [`${blank.join('、')}是空白的。`] : []),
     ...list('脚本错误', of('error')),
     ...list('加载失败', of('answer')),
     ...list('控制台里的错误', of('console')),
-    ...list('横向超出屏幕', of('wide').map((w) => `${w.startsWith('phone') ? '手机' : '电脑'}宽度下超出 ${w.split(' ')[1]} 像素`)),
+    ...list('横向超出屏幕', of('wide', (w) => `${size(w)}宽度下超出 ${w.split(' ')[1]} 像素`)),
     ...(c.why && c.why !== 'page' ? [`启动命令：${c.command}${c.dir ? `（在 ${c.dir}/ 里）` : ''}\n输出的最后几行：\n${c.lines.slice(-25).join('\n') || '（没有输出）'}`] : []),
     ...(c.why && c.fenced ? [`检查时只能读写项目里的文件。${c.unsure ? 'CEO 在预览里启动过这条命令，也许只是检查时的限制造成的。是这样的话可以请他看，但要说明这一版没有检查过。' : ''}`] : []),
-    ...(c.pictures.length ? [`截图（从上到下每屏一张，逐张打开看：文字、数字、图片、每种语言对不对${of('long').length ? `；页面更长，${of('long').map((l) => `${l.startsWith('phone') ? '手机' : '电脑'}宽度共 ${l.split(' ')[1]} 屏`).join('，')}，没有截完` : ''}）：\n${c.pictures.map((f) => `- ${f}`).join('\n')}`] : []),
+    ...(c.pictures.length ? [`截图（从上到下每屏一张，逐张打开看：文字、数字、图片、每种语言对不对${long.length ? `；页面更长，${long.join('，')}，没有截完` : ''}）：\n${c.pictures.map((f) => `- ${many ? `${pageOf(f)}：` : ''}${f}`).join('\n')}`] : []),
   ].join('\n\n');
 }
 
@@ -539,9 +569,14 @@ function registerManagerTools(db: Db, agent: Agent, org: Org, tool: ToolFn, hand
       // so that from any task of the director's one can follow the work down to the last level
       if (!isDirector && (parent?.owner_agent_id !== agent.id || ['done', 'cancelled'].includes(parent.status)))
         return fail('parent_task_id 要填你自己手上还没完成的任务：派下去的活都是它的一部分');
-      const places = [trunkOf(org, owner), leadBranch(owner)]; // where the owner can find a file
-      const inReach = async (path: string) =>
-        (await Promise.all(places.map((rev) => git(paths(project).repo, 'cat-file', '-e', `${rev}:${path}`).then(() => true, () => false)))).includes(true);
+      // in the worktree of the owner now or from the start of the next turn on; else on the branch of whoever hands it out
+      const [trunk, target, mine] = [trunkOf(org, owner), leadBranch(owner), leadBranch(agent.name)];
+      const has = (rev: string, path: string) => git(paths(project).repo, 'cat-file', '-e', `${rev}:${path}`).then(() => true, () => false);
+      const inReach = async (path: string) => {
+        if ((await has(trunk, path)) || (await has(target, path))) return { how: '' };
+        if (await has(mine, path)) return { how: `（还没有上线，只在 ${mine} 分支上：用 \`git show ${mine}:${path}\` 看）` };
+        return { error: `找不到 ${path}：${[...new Set([trunk, target, mine])].join('、')} 这几个分支上都没有。刚写好的先提交；路径从项目根目录写起` };
+      };
       const topics = context?.memory.length ? ((await loadMemory(project))?.topics ?? []).map((m) => m.name) : [];
       const pack = context ? await renderPack(context, paths(project).repo, org.denied_paths, topics, inReach) : { text: '' };
       if ('error' in pack) return fail(pack.error);
@@ -826,6 +861,15 @@ export const lengthOf = (text: string): number => {
 };
 const MAX_REPLY = 300;
 
+// Whether a message asks the CEO to look at the page, in one of its clauses; only to speak of the preview is no such
+// thing. What is unclear goes out: whoever asks for a look says so with `preview`, too.
+const LOOK = [
+  /(点开?|打开|点击|进入?|去|看看?|请看).{0,6}预览/, /预览.{0,12}(看一?下|看看|请看|能看|可以看|看得到|看到|确认|验收)/, /预览.{0,6}(准备好|好了|更新了|已更新)/,
+  /\b(open|click|press|hit|see|check|view|look at|have a look)\b.{0,30}\bpreview\b/i, /\bpreview\b.{0,20}\b(is|it's) (now )?(ready|up|updated|live)\b/i,
+];
+const NOT_NOW = /以后|将来|下次|之后|不要|先别|还不能|还没|没有|不受|不影响|功能|检查|\b(later|not|never|don't|can't|isn't|feature|unaffected|once|after)\b/i;
+export const asksToLook = (text: string): boolean => text.split(/[。！？!?；;，,：\n]|\.\s/).some((s) => LOOK.some((r) => r.test(s)) && !NOT_NOW.test(s));
+
 function registerDirectorTools(db: Db, agent: Agent, tool: ToolFn, previews: Previews | null): void {
   const project = agent.project_id;
 
@@ -835,15 +879,23 @@ function registerDirectorTools(db: Db, agent: Agent, tool: ToolFn, previews: Pre
     { text: z.string().min(1).max(4000).describe(`Markdown。先说结论，再说必要的细节，${MAX_REPLY} 字以内`), task_id: z.number().int().optional().describe('说的是哪个任务'),
       answers: z.array(z.number().int()).describe('回应的是 CEO 的第几句（他每句话前面写着），可以一次回应几句；他没有问、你主动说的写 []'),
       files: z.array(z.string().min(1).max(500)).max(MAX_FILES).optional().describe('直接放进对话给他看的东西：图片、表格（csv）、文档、音视频、单个网页文件。写你工作目录里的路径，或 "#12"（子 agent 12 画好的图片）；"preview" 是 check_preview 刚截的图'),
-      preview: z.enum(['ready', 'not_ready']).optional().describe('提到预览时写：ready = 请他看，要先用 check_preview 打开过现在这一版；not_ready = 这一版还不能看，或者只是提到'),
+      preview: z.enum(['ready', 'not_ready']).optional().describe('请他看页面时写 ready：要先用 check_preview 打开过现在这一版。页面还不能看写 not_ready。只是提到预览不用写'),
       detailed: z.boolean().optional().describe('他明确要详细说明时才写 true') },
     async ({ text, task_id, answers, files, preview, detailed }) => {
       if (task_id !== undefined && (await getTask(db, task_id))?.project_id !== project) return fail(`任务 ${task_id} 不存在`);
       const length = lengthOf(text);
       if (!detailed && length > MAX_REPLY) return fail(`没有发出：${length} 字，太长。压到 ${MAX_REPLY} 字以内，只留做好了什么、要他定什么、哪里卡住；过程和细节不用说，真要给他的放进文件`);
-      const at = preview === 'not_ready' || !(preview || /预览|\bpreview\b/i.test(text)) ? null : await previews?.standing(project);
+      // what has come in since it last looked may make this out of date; said once, it may still go out as it is
+      const news = await unreadNews(db, agent.id);
+      const newest = news.at(-1)?.id;
+      if (newest !== undefined && !(await lastEvent(db, project, 'reply.held', { newest }))) {
+        await logEvent(db, project, agent.id, 'reply.held', { newest });
+        const heads = news.slice(-5).map((m) => `- ${m.from_name ?? 'coordinator'}：${m.body.replace(/\s+/g, ' ').slice(0, HEAD_CHARS)}${m.body.length > HEAD_CHARS ? '…' : ''}`);
+        return fail(`还没有发出：有 ${news.length} 条你没读过的消息${news.length > 5 ? '，最新的 5 条' : ''}：\n${heads.join('\n')}\n和这句话有关，就先用 get_inbox 看全文，改好再发；无关就原样再发一次。`);
+      }
+      const at = preview === 'not_ready' || !(preview || asksToLook(text)) ? null : await previews?.standing(project);
       if (at && !at.checked)
-        return fail(`没有发出：CEO 点「预览」会看到 ${at.who === 'main' ? '已上线的版本' : `${at.who ?? '主任'} 的版本（${at.key}）`}，它${at.failed ? '上次检查没有通过' : '改过以后还没有打开过'}。先用 check_preview 检查，有问题就修好再请他看；一时修不好，写 preview: "not_ready" 并说明哪里卡住`);
+        return fail(`没有发出：CEO 点「预览」会看到 ${at.who === 'main' ? '已上线的版本' : `${at.who ?? '主任'} 的版本（${at.key}）`}，它${at.failed ? '上次检查没有通过' : '改过以后还没有打开过'}。先用 check_preview 检查，有问题就修好再请他看；一时修不好，或者这句话不是请他看页面，写 preview: "not_ready"`);
       if (at && !answers.length && (await lastEvent(db, project, 'preview.offered', { state: at.state })))
         return fail('没有发出：同一版已经请他看过了，之后没有改动。不要再催，等他回话；有别的事就只说那件事');
       const sent: Upload[] = [];
@@ -980,18 +1032,25 @@ function registerDirectorTools(db: Db, agent: Agent, tool: ToolFn, previews: Pre
   );
 }
 
+// The repository of a project as people know it, like github.com/name/project; null: a folder on this computer.
+export function repoName(url: string): string | null {
+  if (!url || /^(file:|[./~\\]|[A-Za-z]:[\\/])/.test(url)) return null;
+  const [, host, path] = /^(?:[a-z+]+:\/\/)?(?:[^/@]*@)?([^/:]+)(?::\d+(?=\/))?[/:]\/?(.*?)(?:\.git)?\/*$/.exec(url) ?? [];
+  return host ? `${host}/${path}` : '远程仓库';
+}
+const repoOf = async (dir: string) => repoName((await git(dir, 'remote', 'get-url', 'origin').catch(() => '')).trim());
+
 // Where a push has gone: what happens to it there is not the same everywhere.
 async function whereTo(worktree: string): Promise<string> {
-  const url = (await git(worktree, 'remote', 'get-url', 'origin').catch(() => '')).trim();
-  if (!url || /^(file:|[./~\\]|[A-Za-z]:[\\/])/.test(url)) return '这台电脑上的仓库。没有 CI，测试要自己跑。';
-  const host = /(?:@|:\/\/(?:[^/@]*@)?)([^/:]+)/.exec(url)?.[1] ?? '远程仓库';
+  const host = (await repoOf(worktree))?.split('/')[0];
+  if (!host) return '这台电脑上的仓库。没有 CI，测试要自己跑。';
   const ci = ['.github/workflows', '.gitlab-ci.yml', '.gitea/workflows'].some((f) => existsSync(join(worktree, f)));
   return ` ${host}。${ci ? 'CI 会跑测试，等它通过。' : '项目里没有 CI 配置，测试要自己跑。'}`;
 }
 
 // ---- for whoever has a branch: how it gets out of there --------------------------------
 
-function registerBranchTools(db: Db, agent: Agent, org: Org, tool: ToolFn, previews: Previews | null): void {
+function registerBranchTools(db: Db, agent: Agent, org: Org, tool: ToolFn, previews: Previews | null, hands: Hands | null): void {
   const project = agent.project_id;
   const isDirector = agent.role === 'director';
   const p = paths(project);
@@ -1069,8 +1128,10 @@ function registerBranchTools(db: Db, agent: Agent, org: Org, tool: ToolFn, previ
       const base = await git(p.repo, 'rev-parse', 'origin/main');
       const found = await privateIn(p.repo, base, s.sha);
       const risky = found.items.some((x) => x.kind === 'key' || x.kind === 'id');
+      const repo = await repoOf(p.repo);
       const context = [
         summary,
+        `${words('**Goes to:** ', '**上线到**：')}${repo === null ? words('the folder of the project on this computer. It is not put on the internet, nor on GitHub.', '这台电脑上的项目文件夹。不会发布到网上，也不会出现在 GitHub 上。') : words(`${repo}, branch main. Whoever can open that repository sees it; a site that is published from main changes with it.`, `${repo} 的 main 分支。能打开这个仓库的人都能看到；从 main 自动发布的网站会一起更新。`)}`,
         ...privateLines(found, words),
         `${words('**Tests:** ', '**测试**：')}${test_result}`,
         ...(await lookedAt(s.sha, words)),
@@ -1092,9 +1153,9 @@ function registerBranchTools(db: Db, agent: Agent, org: Org, tool: ToolFn, previ
           questions: [
             {
               id: 'deploy',
-              question: words(`Move main to ${s.sha.slice(0, 8)}?`, `把 ${s.sha.slice(0, 8)} 推送到 main 并触发生产部署？`),
+              question: repo === null ? words(`Put this version (${s.sha.slice(0, 8)}) into the folder of the project?`, `把这一版（${s.sha.slice(0, 8)}）放进项目文件夹？`) : words(`Move main to ${s.sha.slice(0, 8)}?`, `把这一版（${s.sha.slice(0, 8)}）推送到 main 并上线？`),
               options: [
-                { id: 'go', label: words('Approve', '批准部署'), pros: [words('The next step can start', '按计划推进下一步')], cons: [words('Live at once if the project deploys from main', '上线即生效')], cost: '—', reversible: true },
+                { id: 'go', label: words('Approve', '批准部署'), pros: [words('The next step can start', '按计划推进下一步')], cons: [repo === null ? words('The files there change at once', '那里的文件会马上换成这一版') : words('Live at once if the project deploys from main', '上线即生效')], cost: '—', reversible: true },
                 { id: 'hold', label: words('Not yet', '暂不部署'), pros: [words('Time to look at the branch', '可以先看看分支')], cons: [words('The steps after it wait', '后续步骤等待')], cost: '—', reversible: true },
               ],
               recommendation: risky ? 'hold' : 'go',
@@ -1107,7 +1168,7 @@ function registerBranchTools(db: Db, agent: Agent, org: Org, tool: ToolFn, previ
       });
       const reviewed = await reviewRelease(db, agent, d.id, s.sha, branch, adr_path);
       if (reviewed.text) await appendDecisionContext(db, d.id, reviewed.text);
-      await replaceCards(db, d, branch);
+      await replaceCards(db, hands, d, branch);
       const auto = org.permissions.release === 'auto';
       const gone = reviewed.clear ? await releaseByItself(db, d.id) : null;
       const director = await getDirector(db, project);
@@ -1286,7 +1347,7 @@ function registerWorkerTools(db: Db, agent: Agent, tool: ToolFn, hands: Hands | 
         saveAs = at.rel;
       }
 
-      const round = kind === 'review' && args.task_id ? await nextRound(db, agent, args.task_id) : undefined;
+      const round = kind === 'review' && args.task_id ? await nextRound(db, agent, args.task_id, worktree) : undefined;
       if (round && 'spent' in round) return fail(`任务 #${args.task_id} 已经审查过，也复查过了（Worker #${round.spent}），不再审查。剩下的自己逐条核对，改完跑测试；上线前还有一次交叉审查。新开的一大块工作，另建一个任务`);
 
       let way: Route;
@@ -1341,7 +1402,7 @@ function registerWorkerTools(db: Db, agent: Agent, tool: ToolFn, hands: Hands | 
         title: args.title,
         short: shortName(args.short),
         // base_branch: what its changes are compared with, too
-        spec: { ...args, kind, write: kind === 'code', save_as: saveAs, pictures, route: way, ...(kind === 'review' && { author: agent.runtime }), base_branch: from || branch, ...(round && { round: round.round, recheck: round.recheck }), prompt: renderWorkerPrompt({ ...args, kind, brief: [round?.note, args.brief].filter(Boolean).join('\n\n') }, pack.text, workspaceNote) + look },
+        spec: { ...args, kind, write: kind === 'code', save_as: saveAs, pictures, route: way, ...(kind === 'review' && { author: agent.runtime }), base_branch: from || branch, ...(round && { round: round.round, recheck: round.recheck, seen: await git(worktree, 'rev-parse', 'HEAD') }), prompt: renderWorkerPrompt({ ...args, kind, brief: [round?.note, args.brief].filter(Boolean).join('\n\n') }, pack.text, workspaceNote) + look },
         taskId: args.task_id,
         ...(branches && { branchOf: agent.name }),
       });
@@ -1388,24 +1449,26 @@ function registerWorkerTools(db: Db, agent: Agent, tool: ToolFn, hands: Hands | 
       if (w.result?.uncommitted?.length) return fail('它还有未提交的改动，没法合并：用 discard_worker 丢掉，或者重新派一个');
       const dirty = (await git(worktree, 'status', '--porcelain')).trim();
       if (dirty) return fail('你的工作区有未提交的改动：先提交或收好再合并');
-      // Started from a commit this branch does not have: merging would drag that commit's history in.
+      // Started from a commit this branch does not have: merging would drag that commit's history in, so only what the
+      // worker itself has committed is taken over.
       const from = w.spec.base ? w.spec.base_branch! : null;
-      if (from && !(await git(worktree, 'merge-base', '--is-ancestor', from, 'HEAD').then(() => true, () => false))) {
+      const apart = from !== null && !(await git(worktree, 'merge-base', '--is-ancestor', from, 'HEAD').then(() => true, () => false));
+      const own = apart ? (await git(worktree, 'rev-list', '--reverse', '--no-merges', `${from}..${w.branch}`)).split('\n').filter(Boolean) : [];
+      try {
+        if (!apart) await git(worktree, 'merge', '--no-edit', w.branch);
+        else if (own.length) await git(worktree, 'cherry-pick', '--keep-redundant-commits', ...own);
+      } catch (e: any) {
+        await git(worktree, apart ? 'cherry-pick' : 'merge', '--abort').catch(() => undefined);
+        if (!apart) return fail(`合并冲突，已放弃合并：${String(e?.message ?? e).slice(0, 500)}`);
         const extra = (await git(worktree, 'log', '--format=%h', `HEAD..${from}`)).split('\n').length;
         return fail(
-          `Worker #${w.id} 是从 ${from.slice(0, 8)} 开始的，你的分支里还没有它：现在合并会把它之前的 ${extra} 个提交也带进来。` +
-            `先用 git rebase ${from.slice(0, 8)} 把你的分支接到它后面，再合并。`,
+          `没有合并，你的分支没有动。Worker #${w.id} 是从 ${from.slice(0, 8)} 开始的，你的分支里没有它；只拿 Worker 自己的 ${own.length} 个提交过来有冲突，它们用到了 ${from.slice(0, 8)} 之前的 ${extra} 个提交里的内容。` +
+            `要那些提交的话，先用 git rebase ${from.slice(0, 8)} 把你的分支接到它后面，再合并；不要的话，从你的分支重新派一个。`,
         );
-      }
-      try {
-        await git(worktree, 'merge', '--no-edit', w.branch);
-      } catch (e: any) {
-        await git(worktree, 'merge', '--abort').catch(() => undefined);
-        return fail(`合并冲突，已放弃合并：${String(e?.message ?? e).slice(0, 500)}`);
       }
       await removeWorktree(p.repo, w.worktree, w.branch);
       await updateWorker(db, w.id, { result: { ...w.result, merged: true } });
-      return ok(`已合并 Worker #${w.id} 到 ${branch}，它的工作区已清理。`);
+      return ok(`已合并 Worker #${w.id} 到 ${branch}，它的工作区已清理。${apart ? `它是从 ${from.slice(0, 8)} 开始的：只收了它自己的 ${own.length} 个提交，没有带进 ${from.slice(0, 8)} 和之前的。` : ''}`);
     },
   );
 

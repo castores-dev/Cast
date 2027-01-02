@@ -3,17 +3,29 @@ import { test } from 'node:test';
 import { setupEnv } from './helpers.ts';
 
 setupEnv();
-const { compressInbox } = await import('../src/tools.ts');
+const { asksToLook, compressInbox, repoName } = await import('../src/tools.ts');
 const { nextRotation, restedRotation } = await import('../src/scheduler.ts');
 
 test('a large inbox keeps urgent messages whole and shortens the rest', () => {
   const msg = (id: number, priority: string, body: string) => ({ id, from_name: 'web', kind: 'report', task_id: null, priority, body });
   const small = compressInbox([msg(1, 'normal', 'x'.repeat(500))]);
   assert.equal(small[0].body.length, 500, 'small inboxes arrive whole');
+  const handed = { ...msg(4, 'normal', 'w'.repeat(3000)), from_name: null };
+  assert.equal(compressInbox([handed, msg(5, 'normal', 'n'.repeat(3000))])[0].body.length, 3000, 'what a one-shot agent hands in has a limit of its own');
   const big = compressInbox([msg(1, 'urgent', 'u'.repeat(3000)), msg(2, 'normal', 'n'.repeat(3000)), msg(3, 'info', 'i'.repeat(3000))]);
   assert.equal(big[0].body.length, 3000);
   assert.match(big[1].body, /全文用 get_message\(2\)/);
   assert.ok(big[2].body.length < 260);
+});
+
+test('a message that asks for a look at the page is told from one that only speaks of the preview', () => {
+  for (const text of ['首页做好了，没有报错，点「预览」就能看到。', '请在预览里看一下首页。', '预览已更新，请确认。', 'The page is done. Open the preview to see it.']) assert.equal(asksToLook(text), true, text);
+  for (const text of ['以后要试一下预览功能。', '请先不要批准上线：发现一个问题。预览不受影响，仍是原来的版本。', '预览还没准备好。', 'We can add a preview feature later.']) assert.equal(asksToLook(text), false, text);
+});
+
+test('a repository is named without what signs in to it; a folder on this computer has no name', () => {
+  for (const url of ['https://github.com/a/b.git', 'https://user:secret@github.com/a/b', 'git@github.com:a/b.git', 'ssh://git@github.com:22/a/b/']) assert.equal(repoName(url), 'github.com/a/b', url);
+  for (const url of ['', '/home/me/x', 'C:\\Users\\me\\x', 'D:/x', '../x', 'file:///x']) assert.equal(repoName(url), null, url);
 });
 
 test('rotation: a session in use goes on to twice the threshold where there is room, a rested one starts over at it', () => {

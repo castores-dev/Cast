@@ -61,7 +61,7 @@ function pastHtml(d) {
     const got = a.answers?.[q.id] ?? {};
     return `${questions.length > 1 || q.question !== d.title ? `<h3>${inline(q.question)}</h3>` : ''}<ul${pictured(q) ? ' class="pics"' : ''}>${q.options.map((o) => `<li${got.option === o.id ? ' class="on"' : ''}>${hasPicture(o) ? `<button type="button" ${optionView(o)}><img src="${shotOf(o)}" alt=""></button>` : ''}<b>${esc(o.label)}</b>${got.option === o.id ? `<em>${t('已选择')}</em> ` : ''}${esc(meaning(o.cost))}</li>`).join('')}${got.other ? `<li class="on"><b>${esc(got.other)}</b></li>` : ''}</ul>`;
   }).join('');
-  const inside = `<div class="in"><div class="md">${md(d.context)}</div>${d.kind === 'deploy' ? `<p><button type="button" class="to" data-changes="d${d.id}">${t('查看改动')}</button></p>` : ''}${list || `<h3>${inline(d.card.question ?? '')}</h3>`}${!questions.length && a.text ? `<p>${esc(a.text)}</p>` : ''}${a.rework !== undefined ? `<p>${t('要求补充：')}${esc(a.rework)}</p>` : ''}${filesHtml(a.files)}</div>`;
+  const inside = `<div class="in"><div class="md">${md(d.context)}</div>${d.kind === 'deploy' ? `<p><button type="button" class="to" data-changes="d${d.id}">${t('查看改动')}</button></p>` : ''}${list || `<h3>${inline(d.card.question ?? '')}</h3>`}${a.text && (!questions.length || d.status === 'withdrawn') ? `<p>${esc(a.text)}</p>` : ''}${a.rework !== undefined ? `<p>${t('要求补充：')}${esc(a.rework)}</p>` : ''}${filesHtml(a.files)}</div>`;
   return `<section class="was" data-decision="${d.id}"><button type="button" data-open="d${d.id}" aria-expanded="true"><span>${esc(d.title)}</span><b>${esc(label ? (chosen && d.status === 'defaulted' ? `${chosen} · ${label}` : label) : chosen)}</b></button>${inside}</section>`;
 }
 // what was decided, in as few words as the card has for it

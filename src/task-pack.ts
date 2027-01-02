@@ -37,21 +37,23 @@ export const answersShape = z
   .optional()
   .describe('任务里列了「交回时要回答」的，交审时按顺序逐条回答，一条对一问');
 
-// The package as text for the brief. `exists`: whether the person who gets it can find that path.
+// The package as text for the brief. `find`: how the person who gets it reaches that path ('' = it is in their worktree),
+// or why they cannot.
 export async function renderPack(
   pack: TaskPack,
   root: string,
   denied: string[],
   topics: string[],
-  exists: (path: string) => Promise<boolean>,
+  find: (path: string) => Promise<{ how: string } | { error: string }>,
 ): Promise<{ text: string } | { error: string }> {
   const parts: string[] = [];
   const files: string[] = [];
   for (const f of pack.files) {
     const at = projectPath(root, f.path, denied);
     if ('error' in at) return at;
-    if (!(await exists(at.rel))) return { error: `${f.path} 不存在，或者还没有提交` };
-    files.push(`- \`${at.rel}\`${f.lines ? ` 第 ${f.lines} 行` : ''}${f.why ? ` — ${f.why}` : ''}`);
+    const there = await find(at.rel);
+    if ('error' in there) return there;
+    files.push(`- \`${at.rel}\`${f.lines ? ` 第 ${f.lines} 行` : ''}${there.how}${f.why ? ` — ${f.why}` : ''}`);
   }
   const unknown = pack.memory.filter((n) => !topics.includes(n));
   if (unknown.length) return { error: `共同记忆里没有主题 ${unknown.join('、')}。现有：${topics.join('、') || '（还没有主题文件）'}` };

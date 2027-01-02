@@ -1,15 +1,16 @@
 import { applyCeoAnswer } from './actions.ts';
 import type { Db } from './db/pool.ts';
 import { emitChange } from './bus.ts';
+import type { Hands } from './change-task.ts';
 import { git } from './git.ts';
 import { reviewUnderWay, wordsFor } from './language.ts';
-import { currentOrg, accountFor, loadOrg, mayStart, paths } from './project.ts';
+import { currentOrg, accountFor, loadOrg, mayStart, paths, wordsIn } from './project.ts';
 import { getQuota } from './quota.ts';
 import { reviewSettings, route, whyNot, type Route } from './routing.ts';
 import { appendDecisionContext, closeDecision, getDecision, getDirector, sendMessage, type Agent, type Decision } from './store.ts';
 import { brokenWhy, isSignedIn, nameOf, sameMaker } from './subscriptions.ts';
 import { keepForLater } from './talk.ts';
-import { createWorker, MAX_CONTEXT_CHARS, renderWorkerPrompt, type Finding, type Worker, type WorkerResult, type WorkerSpec } from './workers.ts';
+import { createWorker, MAX_CONTEXT_CHARS, renderWorkerPrompt, updateWorker, type Finding, type Worker, type WorkerResult, type WorkerSpec } from './workers.ts';
 
 // Reviews. A finding counts if it has to be fixed before the release and there are steps that set it off (workers.ts);
 // the rest is kept for later. What was found is looked at once more when it has been fixed, and only that: a reviewer
@@ -132,6 +133,7 @@ export async function releaseReviewed(db: Db, w: Worker, result: WorkerResult | 
   const org = currentOrg(w.project_id);
   const words = wordsFor(org.language);
   const id = w.decision_id!;
+  if ((await getDecision(db, id))?.status === 'withdrawn') return;
   const found = result?.must_fix ?? [];
   const text = result ? said(words, w.runtime, result) : `\n\n${words(`**The review was not finished** (${nameOf(w.runtime)}): `, `**交叉审查没有完成**（${nameOf(w.runtime)}）：`)}${(error ?? '').slice(0, 300)}`;
   if (found.length) await adviseAgainst(db, id, words(`${found.length} to fix first`, `有 ${found.length} 条上线前必须修的问题`), found.map((f) => f.problem));
@@ -160,14 +162,21 @@ async function adviseAgainst(db: Db, id: number, why: string, problems: string[]
   emitChange({ projectId: d.project_id, type: 'decision' });
 }
 
-// The new card stands for what became of the findings: the one that they were on is not to be approved any more.
-export async function replaceCards(db: Db, d: Decision, branch: string): Promise<void> {
-  const { rows } = await db.query(
-    `SELECT d.id FROM decisions d JOIN workers w ON w.decision_id = d.id AND w.purpose = 'review'
-      WHERE d.project_id = $1 AND d.id < $2 AND d.kind = 'deploy' AND d.status = 'open' AND d.action->>'branch' = $3 AND jsonb_array_length(coalesce(w.result->'must_fix', '[]')) > 0`,
-    [d.project_id, d.id, branch],
-  );
-  for (const old of rows) await closeDecision(db, old.id, 'withdrawn', null, 'cast');
+// A card that is taken back needs no review any more.
+export async function withdrawCard(db: Db, hands: Hands | null, d: Decision, by: string, why?: string): Promise<boolean> {
+  if (!(await closeDecision(db, d.id, 'withdrawn', why ? { text: why } : null, by))) return false;
+  const { rows } = await db.query(`SELECT id, status FROM workers WHERE decision_id = $1 AND purpose = 'review' AND status IN ('queued', 'running')`, [d.id]);
+  for (const w of rows) {
+    if (hands) await hands.endWorker(w.id);
+    else if (w.status === 'queued') await updateWorker(db, w.id, { status: 'killed', finished_at: new Date() });
+  }
+  return true;
+}
+
+// A branch has one card at a time: the new one holds everything that the one before it does.
+export async function replaceCards(db: Db, hands: Hands | null, d: Decision, branch: string): Promise<void> {
+  const { rows } = await db.query(`SELECT * FROM decisions WHERE project_id = $1 AND id < $2 AND kind = 'deploy' AND status = 'open' AND action->>'branch' = $3`, [d.project_id, d.id, branch]);
+  for (const old of rows) await withdrawCard(db, hands, old, 'cast', wordsIn(d.project_id)('a newer card took its place', '已有更新的部署卡'));
 }
 
 export const underReview = async (db: Db, decisionId: number): Promise<boolean> =>
@@ -175,10 +184,19 @@ export const underReview = async (db: Db, decisionId: number): Promise<boolean> 
 
 // ---- that an agent asks for ------------------------------------------------------------
 
+// What has been committed since a review, without what came from main or is the same change put somewhere else. null: it
+// cannot be told any more.
+async function since(worktree: string, sha: string | undefined): Promise<string[] | null> {
+  if (!sha) return null;
+  const all = await git(worktree, 'log', '--reverse', '--cherry-pick', '--right-only', '--no-merges', '--format=%h %s', `${sha}...HEAD`, '^origin/main').catch(() => null);
+  return all === null ? null : lines(all);
+}
+
 export type Round = { round: number; recheck: boolean; note: string };
 // The reviews of a task come in rounds: what is handed out before anything has come back belongs to the same one. After
-// the first the next one only looks at what is new, and once a second look has found something there are no more.
-export async function nextRound(db: Db, agent: Agent, taskId: number): Promise<Round | { spent: number }> {
+// the first the next one only looks at what is new, and once a second look has found something there are no more. What is
+// new goes by the commits: code that was written on after the last review has been seen by nobody, whatever it is for.
+export async function nextRound(db: Db, agent: Agent, taskId: number, worktree: string): Promise<Round | { spent: number }> {
   const { rows } = await db.query(
     `SELECT id, spec, result FROM workers WHERE project_id = $1 AND task_id = $2 AND purpose = 'task' AND spec->>'kind' = 'review' AND status = 'done' AND result ? 'must_fix'
         AND finished_at < coalesce((SELECT max(started_at) FROM runs WHERE agent_id = $3 AND status = 'running'), now()) ORDER BY id`,
@@ -189,8 +207,12 @@ export async function nextRound(db: Db, agent: Agent, taskId: number): Promise<R
   const last = rows.filter((r) => (r.spec.round ?? 1) === round) as Past[];
   const found = last.flatMap((r) => r.result.must_fix ?? []);
   if (found.length && last.some((r) => r.spec.recheck)) return { spent: last.at(-1)!.id };
+  const seen = last.at(-1)!.spec.seen;
+  const fresh = await since(worktree, seen);
+  const unseen = fresh === null ? '那之后的改动，和上级的说明里写着还没有审查过的部分' : fresh.length ? `上次审查之后的提交，还没有人看过（\`git diff ${seen!.slice(0, 8)} HEAD\`）` : '上级的说明里写着还没有审查过的部分';
+  const list = fresh?.length ? `：\n${fresh.slice(0, 30).map((c) => `- ${c}`).join('\n')}${fresh.length > 30 ? `\n- …共 ${fresh.length} 个` : ''}` : '。';
   const note = found.length
-    ? `这是**复查**，只做这一次。上一轮审查提了下面几条必须修的问题。只看两件事：每一条是否修好（或者上级说明的不修的理由是否成立）；修它们的改动有没有带来新的必须修的问题。没有改过的代码不用再看。\n${listed(found)}`
-    : '这个任务已经审查过，没有必须修的问题。只看那之后的改动。';
+    ? `这是**复查**，只做这一次。看两件事：\n\n**一、上一轮提的必须修的问题**，每一条是否修好（或者上级说明的不修的理由是否成立）：\n${listed(found)}\n\n**二、${unseen}**${list}\n修上面问题的改动，看有没有带来新的必须修的问题；其他新写的代码，按第一次审查完整地看。两样都没有碰到的旧代码不用再看。`
+    : `这个任务已经审查过，没有必须修的问题。这次看${unseen}，按第一次审查完整地看；旧代码不用再看${list}`;
   return { round: round + 1, recheck: found.length > 0, note };
 }

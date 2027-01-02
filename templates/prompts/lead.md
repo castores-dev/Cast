@@ -16,7 +16,7 @@
 - 小步提交：一个任务一次提交，附测试，提交信息按项目规则。
 {{#deploys}}
 - `push_branch` 推送到项目的远程仓库（不部署；有 CI 的会跑测试）。需要基于最新 main 时：`git fetch` 后 `git rebase origin/main`。
-- 一个步骤做完、测试通过、推送后，用 `request_deploy` 申请部署。部署 = 推送 main = 上生产，{{how_released}}。部署前不要往分支里加无关改动；部署后，再开始下一步。
+- 一个步骤做完、测试通过、推送后，用 `request_deploy` 申请部署。部署 = 推送 main = 上生产，{{how_released}}。部署前不要往分支里加无关改动；部署后，再开始下一步。交卡后自己发现有错，马上用 `withdraw_card` 撤回。
 {{/deploys}}
 {{^deploys}}
 - **你的分支接在 `{{manager}}` 的分支后面**：开始新任务前、交审前各调用一次 `sync_branch`，它把你的提交接到对方的最新位置后面。不要自己 `git rebase origin/main`。
@@ -50,7 +50,7 @@
 3. **只要必要的回报**：`return.questions` 只问你接下来做决定真正需要的；`summary_chars` 给小一点（通常 300–500 就够）。
 4. **写清任务类型 `kind`**。用哪个订阅由协调器按类型和 CEO 排的订阅顺序来选，你不用管是哪一家：
    - `code`：改代码。它会在独立分支上改，做完你审核后用 `merge_worker` 合进你的分支；不要的用 `discard_worker`。
-   - `review`：审查代码，写上 `task_id`。一个任务审查一次；有必须修的，一次修好再复查一次，只看修过的地方，之后不再审查。小问题不值得为它再派审查。
+   - `review`：审查代码，写上 `task_id`。一个任务审查一次；有必须修的，一次修好再复查一次（看修好没有，和上次审查之后的全部提交），之后不再审查。小问题不值得为它再派审查。
    - `research`：在项目里调研、查代码、回答问题。
    - `search`：联网查资料。由单独的 Worker 去查，它看不到项目，要的信息写进 `brief` 和 `context.snippets`。你自己不能联网时也可以派。
    - `image`：生成一张图片，用 `save_as` 写放在哪个路径。协调器把图片提交到 Worker 的分支，你看过再 `merge_worker`。

@@ -16,6 +16,7 @@ const Preview = (() => {
   let size = stored.get('desk-view') === 'phone' ? 'phone' : 'computer';
   let shown = null; // which run the frame has
   let path = '/'; // where the user is in it
+  let pointing = false; // the next click in it says what is meant, and does nothing else
   let seen = Date.now(); // when the dashboard was last in sight
 
   const alive = (r) => ['starting', 'ready'].includes(r?.status);
@@ -33,6 +34,7 @@ const Preview = (() => {
     return `<button type="button" class="which" data-view="list" aria-expanded="${listing}"${got?.versions.length ? '' : ' disabled'}><span>${esc(nameOfVersion(v) || t('预览'))}</span></button><span></span>`
       + (ready && framed && !phone.matches ? `<div class="pick" role="group" aria-label="${t('宽度')}">${[['computer', t('电脑')], ['phone', t('手机')]].map(([id, label]) => `<button type="button" data-view="size" data-v="${id}" title="${label}" aria-label="${label}" ${pressed(size === id)}>${ic(id)}</button>`).join('')}</div>` : '')
       + (ready ? tool('again', 'again', t('刷新')) : '')
+      + (ready && framed ? tool('point', 'point', t('指出位置'), pressed(pointing)) : '')
       + (ready && got.pictures ? tool('picture', 'camera', t('截图'), busy === 'picture' ? 'disabled' : '') : '')
       + (ready ? tool('out', 'out', t('在新标签页打开')) : '')
       + (narrow.matches ? '' : tool('full', 'full', app.classList.contains('full') ? t('还原') : t('放大'), pressed(app.classList.contains('full'))))
@@ -138,6 +140,7 @@ const Preview = (() => {
     showIndex(!app.classList.contains('wide'));
     listing = false;
     shown = null;
+    pointing = false;
     frame.src = 'about:blank';
     toEnd();
   }
@@ -153,40 +156,85 @@ const Preview = (() => {
     addEventListener('message', hear);
     frame.contentWindow.postMessage({ cast: 'state?' }, originOf(got.run));
   });
+  // `box`: what the user has pointed at; it gets a line around it
+  async function shoot({ path, x, y, local, session }, box) {
+    const [width, height] = framed ? [frame.clientWidth, frame.clientHeight] : [WIDE, 800];
+    const { png } = await api(inProject('/preview/picture'), { path, x, y, local, session, width, height });
+    let blob = await (await fetch(`data:image/png;base64,${png}`)).blob();
+    if (box) {
+      const image = await createImageBitmap(blob);
+      const canvas = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height });
+      const c = canvas.getContext('2d');
+      c.drawImage(image, 0, 0);
+      const s = image.width / width;
+      Object.assign(c, { strokeStyle: '#e0662b', lineWidth: 3 * s });
+      c.strokeRect((box.x - 3) * s, (box.y - 3) * s, (box.width + 6) * s, (box.height + 6) * s);
+      blob = await new Promise((done) => canvas.toBlob(done, 'image/png'));
+    }
+    const name = `${t('预览')} ${nameOfVersion(version())} ${path}`.replace(/[\s/\\:*?"<>|#&=]+/g, ' ').trim().slice(0, 80);
+    return new File([blob], `${name}.png`, { type: 'image/png' });
+  }
+  function toField() {
+    if (narrow.matches) close();
+    app.classList.remove('full');
+  }
   async function picture() {
     busy = 'picture';
     draw();
     try {
-      const { cast, ...m } = framed ? await moment() : { path, x: 0, y: 0, local: {}, session: {} };
-      const [width, height] = framed ? [frame.clientWidth, frame.clientHeight] : [WIDE, 800];
-      const { png } = await api(inProject('/preview/picture'), { ...m, width, height });
-      const name = `${t('预览')} ${nameOfVersion(version())} ${m.path}`.replace(/[\s/\\:*?"<>|#&=]+/g, ' ').trim().slice(0, 80);
-      const file = new File([await (await fetch(`data:image/png;base64,${png}`)).blob()], `${name}.png`, { type: 'image/png' });
-      if (narrow.matches) close();
-      app.classList.remove('full');
+      const file = await shoot(framed ? await moment() : { path, x: 0, y: 0, local: {}, session: {} });
+      toField();
       await attach([file]);
     } finally {
       busy = '';
       draw();
     }
   }
+  function point() {
+    pointing = !pointing;
+    frame.contentWindow.postMessage({ cast: 'point?', on: pointing }, originOf(got.run));
+    if (pointing) frame.focus();
+  }
+  // What was pointed at goes into the field, with a picture of it, for the user to say what is to change.
+  async function pointed(m) {
+    pointing = false;
+    if (!m.place) return draw();
+    busy = 'picture';
+    draw();
+    const at = `${nameOfVersion(version())} ${m.path}`.trim();
+    try {
+      const file = got.pictures ? await shoot(m, m.box).catch((e) => void toast(e.message)) : null;
+      toField();
+      write(`${t('预览')} ${at}\n${m.text ? `“${m.text.slice(0, 60)}” ` : ''}\`${String(m.place).replaceAll('`', '')}\`\n`);
+      if (file) await attach([file]);
+    } finally {
+      busy = '';
+      draw();
+    }
+  }
+  function write(text) {
+    field.value = [field.value.trim(), text].filter(Boolean).join('\n\n');
+    stored.set(`desk-draft-${project}`, field.value);
+    field.focus();
+  }
   // Puts what happened into the field, for the user to send.
   function handOver() {
     const r = mine();
     const wrong = r?.lines.findIndex((l) => /error/i.test(l)) ?? -1; // what follows it is mostly where it was
     const text = r ? `${t('预览无法启动，请修复')}\n${r.command}\n${(wrong < 0 ? r.lines.slice(-12) : r.lines.slice(wrong, wrong + 12)).join('\n')}` : t('请登记预览的启动命令');
-    if (narrow.matches) close();
-    app.classList.remove('full');
-    field.value = [field.value.trim(), text].filter(Boolean).join('\n\n');
-    stored.set(`desk-draft-${project}`, field.value);
+    toField();
     draw();
-    field.focus();
+    write(text);
   }
   const ACTS = {
     list: () => (listing = !listing),
     version: (key) => choose(key),
     size: (v) => stored.set('desk-view', (size = v)),
-    again: () => (frame.src = originOf(got.run) + path),
+    again: () => {
+      pointing = false;
+      frame.src = originOf(got.run) + path;
+    },
+    point,
     picture,
     out: () => void window.open(originOf(got.run) + path, '_blank', 'noopener'),
     full: () => app.classList.toggle('full'),
@@ -211,6 +259,7 @@ const Preview = (() => {
   });
   body.addEventListener('input', (e) => (typed = e.target.value));
   root.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && pointing) return void (point(), draw());
     if (e.key !== 'Escape' || !listing || e.isComposing) return;
     e.stopPropagation();
     listing = false;
@@ -218,7 +267,13 @@ const Preview = (() => {
     $('.which', head).focus();
   });
   addEventListener('message', (e) => {
-    if (e.source === frame.contentWindow && got?.run?.port && e.origin === originOf(got.run) && e.data?.cast === 'at') path = String(e.data.path);
+    if (e.source === frame.contentWindow && got?.run?.port && e.origin === originOf(got.run)) {
+      if (e.data?.cast === 'at') {
+        path = String(e.data.path);
+        if (pointing) frame.contentWindow.postMessage({ cast: 'point?', on: true }, e.origin); // a page of its own has come
+      }
+      if (e.data?.cast === 'point' && pointing) attempt(() => pointed(e.data));
+    }
   });
   $('#view-open').addEventListener('click', () => (root.hidden ? open() : close()));
   narrow.addEventListener('change', draw);

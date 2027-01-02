@@ -47,7 +47,7 @@ export function elevatedEnv(codexHome: string, own?: string): Record<string, str
   return {
     CODEX_HOME: codexHome, // would be looked for in USERPROFILE
     USERPROFILE: empty,
-    ...(own && { TEMP: own, TMP: own }),
+    ...(own && { TEMP: own, TMP: own, TMPDIR: own.replaceAll('\\', '/') }),
     CODEX_WINDOWS_SANDBOX_PROXY_PORTS: (setup?.proxy_ports ?? []).join(','),
     CODEX_NETWORK_ALLOW_LOCAL_BINDING: setup?.allow_local_binding ? '1' : '0',
   };

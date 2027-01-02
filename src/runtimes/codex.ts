@@ -218,7 +218,8 @@ export class CodexRuntime implements Runtime {
     if (req.kind !== 'search') readable.push(...[this.home('skills'), this.home('plugins', 'cache')].filter((d) => existsSync(d)));
     if (req.token && !write) readable.push(':slash_tmp'); // ':minimal' lets a run write there
     const commits = write && COMMITS && history ? commitPaths(history) : { write: [], keep: [] };
-    if (temp) commits.write.push(temp);
+    const scratch = temp ?? (onWindows ? req.env?.TEMP : req.env?.TMPDIR); // a folder of its own among the temporary files
+    if (scratch) commits.write.push(scratch);
     const room = inside && !free ? req.room : undefined;
     if (room) {
       mkdirSync(room.cache, { recursive: true });

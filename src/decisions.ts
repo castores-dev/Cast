@@ -26,7 +26,7 @@ const option = z.object({
   label: z.string().min(1).max(80),
   pros: z.array(z.string().min(1)).min(1),
   cons: z.array(z.string().min(1)).min(1),
-  cost: z.string().min(1).describe('Effort / money / time, e.g. "0.5 天"'),
+  cost: z.string().min(1).describe('Effort / money / time, e.g. "0.5 天". Never a guess: if it cannot be told yet, say so and what it depends on, e.g. "暂时无法估计，取决于接口是否收费"'),
   reversible: z.boolean(),
   picture: z
     .string()

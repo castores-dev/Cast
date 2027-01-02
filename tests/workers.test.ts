@@ -62,6 +62,11 @@ test('only the requested result comes back, clipped to the lead’s limits', () 
   assert.equal(r.issues.length, 5);
   assert.equal(r.answers[0].answer, 'yes');
 
+  assert.equal(r.cut, true);
+  const long = parseWorkerResult('```json\n' + JSON.stringify({ status: 'done', summary: 's', answers: [{ question: 'Q?', answer: 'a'.repeat(1001) }] }) + '\n```', spec);
+  assert.deepEqual([long.cut, long.answers[0].answer.length], [true, 1001], 'clipped, and it says so');
+  assert.equal(parseWorkerResult('```json\n{"status":"done","summary":"s"}\n```', spec).cut, undefined);
+
   const messy = parseWorkerResult('I did things but forgot the format', spec);
   assert.equal(messy.unparsed, true);
   assert.equal(messy.status, 'partial');
@@ -235,6 +240,16 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: Boole
 
   const claude = await run(with_({}), 'claude-opus-5-6', 'API Error: 402 x');
   assert.deepEqual([claude.asked, claude.costUsd, claude.limited, (await with_({}).account()).can?.search], ['claude-opus-5-6', 1, false, true], 'at Anthropic nothing changes');
+});
+
+test('the temporary folder of a run is what Claude Code gives its commands', { skip: process.platform === 'win32' }, async () => {
+  const { ClaudeCodeRuntime } = await import('../src/runtimes/claude.ts');
+  const dir = mkdtempSync(join(tmpdir(), 'temp-'));
+  const [bin, role] = ['cli', 'role.md'].map((f) => join(dir, f));
+  writeFileSync(role, 'role');
+  writeFileSync(bin, `#!/usr/bin/env node\nconsole.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: [process.env.TMPDIR, process.env.CLAUDE_CODE_TMPDIR].join(' ') }));`, { mode: 0o755 });
+  const out = await new ClaudeCodeRuntime(bin).run({ name: 'web', cwd: dir, prompt: 'p', roleFile: role, sessionId: null, mcpConfigPath: role, settingsPath: role, permissionMode: 'dontAsk', model: 'opus', effort: null, maxTurns: 1, logPath: join(dir, 'log'), signal: new AbortController().signal, env: { TMPDIR: '/tmp/own' } } as any);
+  assert.equal(out.resultText, '/tmp/own /tmp/own');
 });
 
 test('a further account: every call of the CLI is pointed at its own directory', async () => {

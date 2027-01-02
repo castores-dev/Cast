@@ -7,10 +7,12 @@ import { keepSkill, liveSkills, removeSkill, type Skill } from './skills.ts';
 import { activeProjects, closeDecision, getDirector, insertDecision, type Decision } from './store.ts';
 
 // Which skills are not worth their place any more: finished tasks came out just as well without them (skill-trials.ts),
-// or, where that could not be found out, nobody has read them for a month. Cast only says so, on the page and on a card.
+// or, where that could not be found out, nobody has read them for a month. None of it counts in the first week after the
+// user has added one: what a project will need is not known by then. Cast only says so, on the page and on a card.
 // The user removes them, and can bring them back.
 
 const IDLE_DAYS = 30;
+const SETTLED_DAYS = 7;
 const ENOUGH_TURNS = 20; // in that time: where hardly anything was done, nobody can have missed it
 const DAY = 86_400_000;
 
@@ -38,7 +40,8 @@ export async function caredFor(db: Db, now = new Date()): Promise<Cared[]> {
     const since = Math.max(...[s.added_at, s.kept_at, last].map((d) => d?.getTime() ?? 0));
     const days = Math.floor((now.getTime() - since) / DAY);
     const busy = turns.rows.filter((t) => s.project_id === null || t.project === s.project_id).length >= ENOUGH_TURNS;
-    const judged = trial && (!s.kept_at || trial.at > s.kept_at) ? against(trial) : null;
+    const settled = now.getTime() - s.added_at.getTime() >= SETTLED_DAYS * DAY;
+    const judged = settled && trial && (!s.kept_at || trial.at > s.kept_at) ? against(trial) : null;
     const why: Why | null = !s.enabled ? null
       : judged ? { what: judged }
       : days >= IDLE_DAYS && busy ? { what: 'idle', days }

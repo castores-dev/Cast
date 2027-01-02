@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { bus, emitChange, type Change } from './bus.ts';
@@ -166,6 +166,25 @@ export function workerPermissions(w: Worker, lead: Agent | null, org: Org): { al
   if (leadCfg?.allow_network) allow.push('WebFetch', 'WebSearch');
   else deny.push('WebFetch', 'WebSearch');
   return { allow, deny };
+}
+
+// Where a one-shot agent puts what it throws away: a folder of its own among the temporary files, which goes with it. To
+// delete something themselves is refused to many. Where the system's own folder for them has a long path, as on macOS,
+// Claude Code would not use one in there.
+function tempFor(id: number): { env: Record<string, string>; clear: () => void } {
+  const base = process.platform !== 'win32' && existsSync('/tmp') ? '/tmp' : tmpdir();
+  const dir = mkdtempSync(join(realpathSync.native(base), `cast-w${id}-`));
+  const named = dir.replaceAll('\\', '/'); // a backslash is no part of a path in Bash, which runs the commands on Windows, too
+  return {
+    env: { TMPDIR: named, ...(process.platform === 'win32' && { TEMP: dir, TMP: dir }) },
+    clear: () => {
+      try {
+        rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+      } catch {
+        // Windows keeps what a program still has open
+      }
+    },
+  };
 }
 
 // As long as the CEO approves the releases, nothing that an agent starts can push to the project's repository.
@@ -885,6 +904,7 @@ export class Scheduler {
     const finalPath = join(p.runs, `w-${w.id}.final.txt`);
     const timeout = setTimeout(() => abort.abort(), org.limits.run_timeout_minutes * 60_000);
     const kind = kindOf(w);
+    const scratch = tempFor(w.id);
     try {
       const dir = join(p.base, 'workers', `w-${w.id}`);
       mkdirSync(dir, { recursive: true });
@@ -928,7 +948,7 @@ export class Scheduler {
         name,
         kind,
         cwd,
-        env: kind === 'search' ? {} : { ...projectEnv(org), ...(await releasesOnlyHere(org)) },
+        env: kind === 'search' ? {} : { ...projectEnv(org), ...(await releasesOnlyHere(org)), ...scratch.env },
         access: org.permissions.access,
         room: { cache: paths(org.id).cache, read: [paths(org.id).worktree('')] },
         prompt,
@@ -1021,6 +1041,7 @@ export class Scheduler {
       await this.workerFinished(w, null, String(e?.message ?? e)).catch(() => undefined);
       console.error(`[scheduler] worker ${w.id} failed:`, e);
     } finally {
+      scratch.clear();
       clearTimeout(timeout);
     }
   }

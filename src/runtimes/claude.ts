@@ -42,6 +42,9 @@ export function readClaudeSkills(commands: any, usage: any): OwnSkill[] | undefi
     }));
 }
 
+// Its sandbox gives commands a temporary folder that all runs share, unless it is told of another one, with a short path.
+const ownTemp = (dir?: string): Record<string, string> => (dir && !onWindows ? { CLAUDE_CODE_TMPDIR: dir } : {});
+
 // What keeps the commands of a run to its project (tried 2027-01-01 with 2.1.358): Claude Code's own sandbox. macOS
 // brings along what it needs; on Linux it is bubblewrap and socat, and without them commands run as they are. There is
 // none on Windows: what holds there are the rules for Claude Code's own tools for files (scheduler.ts).
@@ -80,7 +83,7 @@ export class ClaudeCodeRuntime implements Runtime {
       writeFileSync(req.settingsPath, JSON.stringify(settings, null, 2));
     }
     if (box) mkdirSync(box.cache, { recursive: true });
-    const { env, there, model } = this.setup({ ...(box && { ...cacheEnv(box.cache), NODE_USE_ENV_PROXY: '1' }), ...req.env }); // the way out is a proxy
+    const { env, there, model } = this.setup({ ...(box && { ...cacheEnv(box.cache), NODE_USE_ENV_PROXY: '1' }), ...ownTemp(req.env?.TMPDIR), ...req.env }); // the way out is a proxy
     const args = [
       '-p',
       '--output-format', 'stream-json',

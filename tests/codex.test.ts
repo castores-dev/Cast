@@ -80,6 +80,13 @@ test('a project without limits has it in no sandbox, online, and free to write',
   }
 });
 
+test('a run may write to the temporary folder that it is given, and a review to nothing else of its own', { skip: process.platform === 'win32' }, async () => {
+  const env = { SEEN: join(dir, 'seen.json'), TMPDIR: '/tmp/own' };
+  for (const permissionMode of ['acceptEdits', 'dontAsk'] as const) assert.match((await run({ permissionMode, env })).rights, /"\/tmp\/own"="write"/);
+  assert.match((await run({ permissionMode: 'dontAsk', env })).rights, /":workspace_roots"=\{"\."="read"/);
+  assert.doesNotMatch((await run()).rights, /\/tmp\/own/);
+});
+
 test('this project only: any command and the network, and on macOS no file outside of it', async () => {
   const room = { cache: join(dir, 'cache'), read: [join(dir, 'others')] };
   const { args, rights } = await run({ access: 'project', room });

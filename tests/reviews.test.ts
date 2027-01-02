@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import type { RunRequest } from '../src/runtimes/types.ts';
-import { gitIdentity, makeRemote, setupEnv, sh, waitFor, writeOrg } from './helpers.ts';
+import { gitIdentity, makeRemote, setupEnv, sh, stopped, waitFor, writeOrg } from './helpers.ts';
 
 // What counts in a review, how often there is one, and what a card says while there is none yet.
 const dir = setupEnv();
@@ -156,6 +156,41 @@ test('a release is reviewed, what was found is looked at once more, and that is 
   assert.equal(prompts.length, 4);
 });
 
+test('whoever has raised a card can take it back, and a newer one of the same branch takes its place', async () => {
+  fake.script('reviewer', async (_t, req) => stopped(req.signal).then(() => ({ isError: true, error: 'killed' })));
+  const first = await release('a.js', 'a\n');
+  await waitFor(async () => prompts.length === 1, 'the review runs');
+  assert.match((await cardOf(first)).context, /\*\*上线到\*\*：这台电脑上的项目文件夹。不会发布到网上，也不会出现在 GitHub 上。/);
+  assert.match((await cardOf(first)).card.questions[0].question, /放进项目文件夹？$/);
+
+  assert.match(await tell('withdraw_card', { decision_id: first, reason: '链接写错了' }), new RegExp(`已撤回决策卡 #${first}`));
+  const gone = await cardOf(first);
+  assert.deepEqual([gone.status, gone.answer, gone.answered_by], ['withdrawn', { text: '链接写错了' }, 'web']);
+  const review = async (id: number) => (await db.query(`SELECT status FROM workers WHERE decision_id = $1`, [id])).rows.map((r) => r.status);
+  assert.deepEqual(await review(first), ['killed'], 'nobody goes on reading it');
+  const late = await fetch(`${base}/api/decisions/${first}/answer`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answers: { deploy: { option: 'go' } }, unreviewed: true }) });
+  assert.equal(late.status, 404, 'nor can it be approved any more');
+  assert.match(await tell('withdraw_card', { decision_id: first, reason: 'x' }), /已经答复过了，撤不回来/);
+
+  // the next one: what came before it is in it, findings or none
+  fake.script('reviewer', async () => ({ resultText: json({}) }), async () => ({ resultText: json({}) }));
+  const second = await release('a.js', 'b\n');
+  await reviewed(second);
+  assert.match(prompts[1], /\+b/);
+  assert.doesNotMatch(prompts[1], /\*\*复查/, 'a review that was broken off is none');
+  const third = await release('b.js', 'b\n');
+  await reviewed(third);
+  assert.deepEqual([(await cardOf(second)).status, (await cardOf(second)).answer, (await cardOf(third)).status], ['withdrawn', { text: '已有更新的部署卡' }, 'open']);
+
+  // only one's own, and not what Cast itself asks
+  const director = (await store.getAgentByName(db, 'demo', 'director'))!;
+  const other = await store.insertDecision(db, { projectId: 'demo', raisedBy: director.id, level: 'ceo', kind: 'open', title: '颜色', context: '', card: { question: '颜色？' } } as any);
+  assert.match(await tell('withdraw_card', { decision_id: other.id, reason: 'x' }), /不是你提的/);
+  const system = await store.insertDecision(db, { projectId: 'demo', raisedBy: (await lead()).id, level: 'ceo', kind: 'choice', title: '压缩', context: '', card: { questions: [] }, action: { type: 'compress' } } as any);
+  assert.match(await tell('withdraw_card', { decision_id: system.id, reason: 'x' }), /Cast 自己提的/);
+  await tell('withdraw_card', { decision_id: third, reason: '不上了' });
+});
+
 test('a card that was approved while the review was still running: whoever asked for it is told to fix it at once', async () => {
   let go = () => {};
   const held = new Promise<void>((r) => (go = r));
@@ -171,13 +206,16 @@ test('a card that was approved while the review was still running: whoever asked
 test('a task: one review, one more look at the fixes, and no third', async () => {
   const { id } = await store.createTask(db, { projectId: 'demo', title: '下单', brief: 'b', acceptance: 'a', ownerAgentId: (await lead()).id, createdBy: null });
   const ask = (title: string) => tell('spawn_worker', { kind: 'review', title, brief: '看下单', acceptance: 'a', task_id: id });
+  const commit = (name: string, message: string) => (writeFileSync(join(tree(), name), `${message}\n`), sh(tree(), 'add', '.'), sh(tree(), ...gitIdentity, 'commit', '-qm', message));
   const done = (n: number) => waitFor(async () => (await db.query(`SELECT 1 FROM workers WHERE task_id = $1 AND status = 'done'`, [id])).rowCount === n, `${n} done`);
   fake.script('worker', async () => ({ resultText: json({ must_fix: [bug] }) }), async () => ({ resultText: json({ must_fix: [bug] }) }));
   assert.match(await ask('审查'), /已派出 Worker #\d+（codex，审查/);
   await done(1);
+  commit('order.js', 'web: no second order');
+  commit('refund.js', 'web: refunds');
   assert.match(await ask('再审'), /已派出 Worker #\d+（codex，复查/);
   await done(2);
-  assert.match(prompts[1], /\*\*复查\*\*，只做这一次[\s\S]*order\.js:12[\s\S]*看下单/);
+  assert.match(prompts[1], /\*\*复查\*\*，只做这一次[\s\S]*order\.js:12[\s\S]*还没有人看过（`git diff [0-9a-f]{8} HEAD`）[\s\S]*web: no second order\n- [0-9a-f]+ web: refunds\n[\s\S]*按第一次审查完整地看[\s\S]*看下单/, 'what is new counts, whatever it is for');
   assert.match(await ask('三审'), /已经审查过，也复查过了（Worker #\d+），不再审查/);
   const bodies = (await db.query(`SELECT body FROM messages WHERE kind = 'report' AND task_id = $1 ORDER BY id`, [id])).rows.map((r) => r.body);
   assert.match(bodies[0], /必须修（1）：\n- order\.js:12 重复下单\n  触发：断网后再点一次提交[\s\S]*派一次复查/);

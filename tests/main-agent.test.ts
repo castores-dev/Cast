@@ -78,6 +78,7 @@ beforeEach(async () => {
   fake.handlers.clear();
   await idle();
   write();
+  await db.query('UPDATE messages SET read_at = now() WHERE read_at IS NULL'); // what nobody has read holds a reply back
   await db.query('DELETE FROM runtime_quota; DELETE FROM idea_attachments; DELETE FROM talk; DELETE FROM ideas');
   await store.setAgentRuntime(db, 'solo', 'director', 'claude', null);
   const list = join(config.accountsDir, 'subscriptions.json');
@@ -210,6 +211,27 @@ test('what it reads during a run and passes over goes to it once more, and only 
   await db.query('UPDATE talk SET run_id = $2, answered_at = NULL, seen_at = now() WHERE id = $1', [id, run]);
   await store.recoverStaleRuns(db);
   assert.equal((await db.query('SELECT seen_at FROM talk WHERE id = $1', [id])).rows[0].seen_at, null);
+});
+
+test('what others have sent in the meantime holds a reply back, once', async () => {
+  const said: string[] = [];
+  fake.script('director', async (t) => {
+    const me = await main();
+    const send = (body: string, more: object = {}) => store.sendMessage(db, { projectId: 'solo', from: null, to: me.id, kind: 'report', body, priority: 'normal', ...more });
+    await send('just so you know', { priority: 'info' });
+    await send('my own', { from: me.id });
+    said.push((await answer(t, '还在测试。')).text);
+    await send('Worker #9 finished: 3 tests fail');
+    said.push((await t.call('reply', { text: '测试都通过了。', answers: [] })).text);
+    said.push((await t.call('reply', { text: '有 3 个测试没过，在修。', answers: [] })).text);
+    await send('Worker #10 finished');
+    await t.call('get_inbox');
+    said.push((await t.call('reply', { text: '修好了。', answers: [] })).text);
+  });
+  await tell('测试怎么样');
+  await idle();
+  assert.match(said[1], /还没有发出：有 1 条你没读过的消息：\n- coordinator：Worker #9 finished: 3 tests fail\n/);
+  assert.deepEqual(await spoken(), ['ceo: 测试怎么样', 'agent: 还在测试。', 'agent: 有 3 个测试没过，在修。', 'agent: 修好了。']);
 });
 
 test('pictures and files go with the message, and on with the work', async () => {

@@ -7,7 +7,7 @@ Object.assign(EN, {
   '搜索项目': 'Search projects', '没有匹配的项目': 'No matching projects', '归档': 'Archive', '已归档': 'Archived', '撤销': 'Undo', '{name} 已归档': '{name} is archived', '{name} 已恢复': '{name} is restored',
   '归档 {name}？正在运行的步骤会立即中断，进度保留，恢复后接着做。': 'Archive {name}? Steps that are running stop at once. Progress is kept and work continues when you restore it.',
   '全部项目': 'All projects', '已暂停': 'Paused', '{n} 项待确认': '{n} to confirm', '{n} 个 agent 运行中': 'Agents running: {n}', '运行中': 'Running', '待确认': 'To confirm', '{name} 已停用': '{name} is off', '{time} 继续': 'Continues {time}',
-  '撤回上线': 'Undo release', '已撤回': 'Undone', '撤回这次上线？项目会恢复到这次上线前的内容，之后的其他改动保留。': 'Undo this release? The project goes back to what it was before it. Other changes made since then stay.',
+  '撤回上线': 'Undo release', '已撤回上线': 'Undone', '撤回这次上线？项目会恢复到这次上线前的内容，之后的其他改动保留。': 'Undo this release? The project goes back to what it was before it. Other changes made since then stay.',
   '消息 #{n}': 'Message #{n}', '重启后继续': 'Goes on after a restart',
   '读取': 'Reading', '修改': 'Editing', '搜索': 'Searching', '查阅': 'Looking up', '与团队同步': 'Syncing with the team', '撰写说明': 'Writing', '使用': 'Use', '运行': 'Run',
   '未安装': 'Not installed', '未登录': 'Not signed in', '已停用': 'Off', '已到上限': 'Limit reached', '未提供用量': 'No usage reported', '无法启动': 'Does not start', '未设置': 'Not set up',
@@ -25,7 +25,7 @@ Object.assign(EN, {
   // beside it
   '进展': 'Progress', '收起进展': 'Hide progress', '展开进展': 'Show progress', '进行中': 'In progress', '另有 {n} 个': '{n} more', '受阻': 'Blocked', '等待上线': 'Waiting to go live', '未开始': 'Not started', '最近完成': 'Recently done', '最近汇报': 'Latest report', '已定的决策': 'Decisions taken',
   // the pages of the project
-  '预览': 'Preview', '宽度': 'Width', '电脑': 'Computer', '手机': 'Phone', '刷新': 'Reload', '在新标签页打开': 'Open in a new tab', '还原': 'Restore', '放大': 'Enlarge', '正在启动…': 'Starting…', '启动': 'Start', '重试': 'Try again',
+  '预览': 'Preview', '指出位置': 'Point at something', '宽度': 'Width', '电脑': 'Computer', '手机': 'Phone', '刷新': 'Reload', '在新标签页打开': 'Open in a new tab', '还原': 'Restore', '放大': 'Enlarge', '正在启动…': 'Starting…', '启动': 'Start', '重试': 'Try again',
   '未检测到网页': 'No page has come up', '程序已退出': 'The program has ended', '未识别到启动命令': 'No start command found', '启动命令': 'Start command', '交给主 agent': 'Give it to the main agent', '预览无法启动，请修复': 'The preview does not start. Please fix it', '请登记预览的启动命令': 'Please register the start command of the preview',
   // decisions
   '搜索决策': 'Search decisions', '没有匹配的决策': 'No matching decisions', '暂无决策': 'No decisions yet', '显示更早的决策': 'Show earlier decisions',

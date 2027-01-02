@@ -341,6 +341,14 @@ export async function isRepeat(db: Db, from: number, to: number, body: string, m
   return rows.length > 0;
 }
 
+// What others have sent and the agent has not read yet, but for what is only a note.
+export async function unreadNews(db: Db, agentId: number): Promise<{ id: number; from_name: string | null; body: string }[]> {
+  return (await db.query(
+    `SELECT m.id, f.name AS from_name, m.body FROM messages m LEFT JOIN agents f ON f.id = m.from_agent WHERE m.to_agent = $1 AND m.from_agent IS DISTINCT FROM $1 AND m.read_at IS NULL AND m.priority <> 'info' ORDER BY m.id`,
+    [agentId],
+  )).rows;
+}
+
 export async function takeInbox(db: Db, agentId: number): Promise<(Message & { from_name: string | null })[]> {
   const { rows } = await db.query(
     `UPDATE messages m SET read_at = now()

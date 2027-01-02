@@ -153,7 +153,24 @@ test('a page that has changed is opened again, and one with errors is not shown'
   assert.match((await use('check_preview')).text, /电脑宽度共 12 屏，手机宽度共 11 屏，没有截完/);
   put('index.html', page().replace('<h1>Hello</h1>', ''));
   commit('nothing');
-  assert.match((await use('check_preview')).text, /空白/);
+  assert.match((await use('check_preview')).text, /首页是空白的/);
+});
+
+test('further pages are opened with the first one, and each says what is wrong with it', { skip: canShoot() ? false : 'no browser here' }, async () => {
+  put('index.html', page());
+  writeFileSync(join(tree, 'two.html'), page().replace('<h1>Hello</h1>', '<h1 style="height:3000px;width:500px">Two</h1>'));
+  put('server.js', readFileSync(join(tree, 'server.js'), 'utf8').replace("if (q.url !== '/')", "if (q.url === '/two') return s.writeHead(200, { 'Content-Type': 'text/html' }).end(fs.readFileSync('two.html')); if (q.url !== '/')"));
+  commit('two pages');
+  const both = await use('check_preview', { pages: ['/two', '/'] });
+  assert.equal(both.isError, false, both.text);
+  assert.match(both.text, /2 个页面都没有脚本错误[\s\S]*手机宽度下超出 118 像素（\/two）[\s\S]*电脑宽度共 4 屏（\/two）/);
+  assert.deepEqual([...both.text.matchAll(/^- (\S+?)：.*?([\w-]+\.png)$/gm)].map((m) => [m[1], m[2]]), [
+    ['/', 'computer.png'], ['/', 'phone.png'], ...['computer', 'computer-2', 'computer-3', 'phone', 'phone-2', 'phone-3'].map((n) => ['/two', `page-2-${n}.png`]),
+  ]);
+  const gone = await use('check_preview', { pages: ['/nowhere'] });
+  assert.equal(gone.isError, true);
+  assert.match(gone.text, /404 \/nowhere/);
+  assert.match((await use('check_preview', { pages: ['//elsewhere.example'] })).text, /从 \/ 开始/);
 });
 
 test('a check runs beside the preview, and leaves nothing behind', async () => {

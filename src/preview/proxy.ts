@@ -22,7 +22,8 @@ export type Target = {
 export type Moment = { path: string; x: number; y: number; local: Record<string, string>; session: Record<string, string>; cookie: string; hear?: (what: Heard) => void };
 // What goes wrong in a page while it is looked at: a script that fails, an answer that is an error, what it writes to
 // the console as one, nothing to see, wider than the window (in pixels); `long`: more screens than there are pictures.
-export type Heard = { kind: 'error' | 'answer' | 'console' | 'empty' | 'wide' | 'long'; text: string };
+// `page`: on which one, where it is not the first.
+export type Heard = { kind: 'error' | 'answer' | 'console' | 'empty' | 'wide' | 'long'; text: string; page?: string };
 
 const OWN = '/__cast/';
 const MARK = 'cast_shot';

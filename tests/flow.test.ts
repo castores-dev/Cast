@@ -645,9 +645,12 @@ test('a lead hands a worker a chosen context, gets back only what it asked for, 
   // 2. the worker sees only that context, commits on its own branch, answers in the agreed format
   let workerPrompt = '';
   let workerCwd = '';
+  let scratch = '';
   fake.script('worker', async (_t, req) => {
     workerPrompt = req.prompt;
     workerCwd = req.cwd;
+    scratch = req.env!.TMPDIR;
+    writeFileSync(join(scratch, 'try.py'), 'print(1)');
     const file = join(req.cwd, 'big.py');
     writeFileSync(file, readFileSync(file, 'utf8').replace(/^x5 = 5$/m, 'x5 = 50'));
     sh(req.cwd, 'add', '.');
@@ -673,6 +676,8 @@ test('a lead hands a worker a chosen context, gets back only what it asked for, 
     assert.doesNotMatch(workerPrompt, /x100 = 100/, 'nothing else of the file');
     assert.match(workerPrompt, /只改这一行/);
     assert.notEqual(workerCwd, p.worktree('web'), 'writes happen in the worker’s own worktree');
+    assert.match(scratch, new RegExp(`/cast-w${id}-\\w+$`));
+    assert.ok(!existsSync(scratch), 'what it has thrown away goes with it');
     assert.deepEqual((await db.query('SELECT branch FROM born WHERE id = $1', [id])).rows, [{ branch: `coord/web-w${id}` }], 'it has its branch from the start');
 
     // the lead's message is compact: clipped summary, the answer, the files, no process
@@ -701,7 +706,7 @@ test('a lead hands a worker a chosen context, gets back only what it asked for, 
   }
 });
 
-test('a worker can start from a commit that is not on the lead’s branch; merging waits until the lead is on it', async () => {
+test('a worker can start from a commit that is not on the lead’s branch; only its own commits are taken over, or nothing', async () => {
   const s = new Scheduler(db, () => fake, { mcpUrl: `${base}/mcp`, tickMs: 100 });
   const web = (await store.getAgentByName(db, 'demo', 'web'))!;
   const p = paths('demo');
@@ -722,21 +727,25 @@ test('a worker can start from a commit that is not on the lead’s branch; mergi
     said.push((await t.call('spawn_worker', { ...order, write: true, base: 'no-such-commit' })).text);
     said.push((await t.call('spawn_worker', { ...order, write: false, base: from })).text);
     said.push((await t.call('spawn_worker', { ...order, write: true, base: from.slice(0, 10) })).text);
+    said.push((await t.call('spawn_worker', { ...order, title: '加 z', write: true, base: from.slice(0, 10) })).text);
   });
   let prompt = '';
-  fake.script('worker', async (_t, req) => {
-    prompt = req.prompt;
-    writeFileSync(join(req.cwd, 'side.py'), '\n\ny = 2\n');
+  const change = async (_t: unknown, req: any) => {
+    const apart = req.prompt.includes('加 z');
+    if (!apart) prompt = req.prompt;
+    writeFileSync(join(req.cwd, apart ? 'z.py' : 'side.py'), apart ? 'z = 1\n' : '\n\ny = 2\n');
     sh(req.cwd, 'add', '.');
-    sh(req.cwd, ...gitIdentity, 'commit', '-m', 'web: y = 2');
+    sh(req.cwd, ...gitIdentity, 'commit', '-m', apart ? 'web: z' : 'web: y = 2');
     return { resultText: '```json\n' + JSON.stringify({ status: 'done', summary: '改好了' }) + '\n```' };
-  });
+  };
+  fake.script('worker', change, change);
   let inbox = '';
   fake.script('web', async (t) => void (inbox = (await t.call('get_inbox')).text));
   s.start();
   try {
     await store.requestWake(db, web.id, '派活');
     await waitFor(async () => inbox.includes('Worker #'), 'the worker result', 20000);
+    await waitFor(async () => !(await db.query(`SELECT 1 FROM workers WHERE status IN ('queued', 'running')`)).rowCount, 'both are done', 20000);
     assert.match(said[0], /找不到提交 no-such-commit/);
     assert.match(said[1], /base 只用于 write: true/);
     assert.match(said[2], new RegExp(`已派出 Worker #\\d+.*从 ${from.slice(0, 8)} 开始`));
@@ -746,7 +755,10 @@ test('a worker can start from a commit that is not on the lead’s branch; mergi
     let diff = '';
     let early = '';
     let merged = '';
+    let alone = '';
     fake.script('web', async (t, req) => {
+      alone = (await t.call('merge_worker', { worker_id: Number(said[3].match(/#(\d+)/)![1]) })).text;
+      alone += existsSync(join(req.cwd, 'z.py')) && !existsSync(join(req.cwd, 'side.py')) ? ' alone' : ' not alone';
       diff = (await t.call('worker_detail', { worker_id: id, part: 'diff', max_chars: 2000 })).text;
       early = (await t.call('merge_worker', { worker_id: id })).text;
       sh(req.cwd, ...gitIdentity, 'rebase', from);
@@ -755,7 +767,8 @@ test('a worker can start from a commit that is not on the lead’s branch; mergi
     await store.requestWake(db, web.id, '审核合并');
     await waitFor(async () => merged, 'merged');
     assert.match(diff, /-y = 1\n\+y = 2/, 'only the worker’s own change');
-    assert.match(early, new RegExp(`1 个提交[\\s\\S]*git rebase ${from.slice(0, 8)}`));
+    assert.match(early, new RegExp(`你的分支没有动[\\s\\S]*之前的 1 个提交[\\s\\S]*git rebase ${from.slice(0, 8)}`), 'what it changed is not there');
+    assert.match(alone, /已合并 Worker[\s\S]* alone$/, 'its own commit, and nothing of what it began from');
     assert.match(merged, /已合并 Worker/);
     assert.match(readFileSync(join(p.worktree('web'), 'side.py'), 'utf8'), /y = 2/);
   } finally {

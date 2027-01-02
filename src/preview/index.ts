@@ -54,6 +54,7 @@ type Run = {
 export type Opened = {
   ok: boolean; key: string; command: string | null; dir: string; state: string;
   why: Why | 'page' | null; lines: string[]; heard: Heard[]; pictures: string[]; fenced: boolean;
+  pages: string[]; // the first is the one it opens with
   unsure: boolean; // it does not start in the sandbox, and the CEO has started it outside
 };
 // How things stand with the version that the CEO gets to see
@@ -70,6 +71,7 @@ const STOP_MS = 10_000;
 const CHECK_MS = 5 * 60_000; // the first time everything may have to be installed
 const SIZES = [['computer', 1280, 800], ['phone', 390, 844]] as const;
 const SCREENS = 5; // of a long page, at each size
+const SCREENS_MORE = 3; // of each further page
 const LOCAL = /\b(https?):\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]|(?:[\w-]+\.)+localhost)(?![\w-]|\.\w)(?::(\d{1,5}))?(\/[\w\-.~%!$&*+,;=:@/?#]*)?/gi;
 
 export function addressesIn(line: string): (Target & { path: string })[] {
@@ -483,12 +485,13 @@ export class Previews {
 
   // `how`: as an agent proposes to start it; else as it is known to be started. Says why not, where it is not for Cast
   // to start it: no way to start it is known, or the project does not let an agent run it.
-  check(projectId: string, key: string, by: number, how?: How): Promise<Opened | 'none' | 'ask' | 'never'> {
-    const next = (this.#checking.get(projectId) ?? Promise.resolve()).then(() => this.#check(projectId, key, by, how));
+  // `more`: pages to open besides the first.
+  check(projectId: string, key: string, by: number, how?: How, more: string[] = []): Promise<Opened | 'none' | 'ask' | 'never'> {
+    const next = (this.#checking.get(projectId) ?? Promise.resolve()).then(() => this.#check(projectId, key, by, how, more));
     this.#checking.set(projectId, next.catch(() => undefined));
     return next;
   }
-  async #check(projectId: string, key: string, by: number, how?: How): Promise<Opened | 'none' | 'ask' | 'never'> {
+  async #check(projectId: string, key: string, by: number, how: How | undefined, more: string[]): Promise<Opened | 'none' | 'ask' | 'never'> {
     const org = currentOrg(projectId);
     const at = how ? null : await this.#toShow(projectId, key);
     if (!how && !at) return 'none';
@@ -516,10 +519,12 @@ export class Previews {
       const open = this.#runs.get(projectId);
       const proxy = run.proxy ?? (open?.key === key && open.command === command ? open.proxy : null);
       const heard: Heard[] = [];
-      const pictures = proxy ? await this.#look(proxy, run.proxy ? run.path : open!.path, join(attachmentsDir(projectId), 'preview', key), heard) : [];
-      const bad = heard.some((h) => h.kind === 'error' || h.kind === 'empty' || (h.kind === 'answer' && h.text.endsWith(` ${run.proxy ? run.path : open!.path}`)));
+      const first = run.proxy ? run.path : (open?.path ?? '/');
+      const pages = [...new Set([first, ...more])];
+      const pictures = proxy ? await this.#look(proxy, pages, join(attachmentsDir(projectId), 'preview', key), heard) : [];
+      const bad = heard.some((h) => h.kind === 'error' || h.kind === 'empty' || (h.kind === 'answer' && h.text.endsWith(` ${h.page ?? first}`)));
       const lines = (run.rest.trim() ? [...run.lines, run.rest] : run.lines).slice(-SHOWN_LINES);
-      const done: Opened = { ok: proxy !== null && !bad, key, command, dir: way.dir, state: (await this.#stateOf(projectId, key)) ?? '', why: proxy ? (bad ? 'page' : null) : run.why, lines, heard, pictures, fenced: hold === 'fence', unsure: !proxy && hold === 'fence' && way.approved };
+      const done: Opened = { ok: proxy !== null && !bad, key, command, dir: way.dir, state: (await this.#stateOf(projectId, key)) ?? '', why: proxy ? (bad ? 'page' : null) : run.why, lines, heard, pictures, pages, fenced: hold === 'fence', unsure: !proxy && hold === 'fence' && way.approved };
       await logEvent(this.#db, projectId, by, 'preview.checked', { state: done.state, ok: done.ok, key, command, dir: way.dir, why: done.why, pictures, unsure: done.unsure });
       return done;
     } finally {
@@ -528,22 +533,29 @@ export class Previews {
       rmSync(scratch, { recursive: true, force: true, maxRetries: 3 });
     }
   }
-  // The page as a computer and as a phone shows it. Each thing that is wrong counts once.
-  async #look(proxy: Proxy, path: string, to: string, heard: Heard[]): Promise<string[]> {
-    const files: string[] = [];
+  // The pages as a computer and as a phone shows them. Each thing that is wrong counts once.
+  async #look(proxy: Proxy, pages: string[], to: string, heard: Heard[]): Promise<string[]> {
     rmSync(to, { recursive: true, force: true, maxRetries: 3 }); // a shorter page leaves none of the longer one
     mkdirSync(to, { recursive: true });
+    const files: string[] = [];
+    for (const [i, path] of pages.entries()) files.push(...(await this.#lookAt(proxy, path, to, heard, i)));
+    return files;
+  }
+  async #lookAt(proxy: Proxy, path: string, to: string, heard: Heard[], nth: number): Promise<string[]> {
+    const files: string[] = [];
+    const [screens, page] = nth ? [SCREENS_MORE, { page: path }] : [SCREENS, {}];
     for (const [name, width, height] of this.#shoot === shoot && !canShoot() ? [] : SIZES) {
       const hear = (h: Heard) => {
         if (h.kind === 'wide') h = { ...h, text: `${name} ${h.text}` };
-        if (heard.length < 20 && !heard.some((x) => x.kind === h.kind && x.text === h.text)) heard.push(h);
+        const ofPage = h.kind === 'wide' || h.kind === 'empty';
+        if (heard.length < 20 && !heard.some((x) => x.kind === h.kind && x.text === h.text && (!ofPage || x.page === page.page))) heard.push({ ...h, ...page });
       };
-      const shot = () => this.#shot(() => proxy.during({ path, x: 0, y: 0, local: {}, session: {}, cookie: '', hear }, (url) => this.#shoot(url, width, height, SCREENS)));
+      const shot = () => this.#shot(() => proxy.during({ path, x: 0, y: 0, local: {}, session: {}, cookie: '', hear }, (url) => this.#shoot(url, width, height, screens)));
       const got = await shot().catch(shot).catch((e) => void console.error('[preview] no picture:', e));
       if (!got) continue;
-      if (got.all > SCREENS) heard.push({ kind: 'long', text: `${name} ${got.all}` });
+      if (got.all > screens) heard.push({ kind: 'long', text: `${name} ${got.all}`, ...page });
       for (const [i, png] of got.pictures.entries()) {
-        const file = join(to, `${name}${i ? `-${i + 1}` : ''}.png`);
+        const file = join(to, `${nth ? `page-${nth + 1}-` : ''}${name}${i ? `-${i + 1}` : ''}.png`);
         writeFileSync(file, png);
         files.push(file);
       }
@@ -551,7 +563,7 @@ export class Previews {
     if (files.length) return files;
     // without a browser: whether the page answers at all
     const status = await fetch(`http://127.0.0.1:${proxy.port}${path}`, { headers: { accept: 'text/html' } }).then((r) => (void r.body?.cancel(), r.status), () => 0);
-    if (!status || status >= 400) heard.push({ kind: 'answer', text: `${status || 502} ${path}` });
+    if (!status || status >= 400) heard.push({ kind: 'answer', text: `${status || 502} ${path}`, ...page });
     return [];
   }
 }

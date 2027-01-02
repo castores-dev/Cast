@@ -214,6 +214,11 @@ async function finished(n: number): Promise<{ task: number; worker: number }[]> 
 const opening = (step: object) => JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't', ...step }] } });
 const plenty = () => db.query(`INSERT INTO runtime_quota (runtime, five_hour_util, seven_day_util, seven_day_resets_at) SELECT r, 0.1, 0.1, now() + interval '1 day' FROM unnest(ARRAY['claude', 'codex']) r ON CONFLICT (runtime) DO UPDATE SET limited = false, five_hour_util = 0.1, seven_day_util = 0.1, seven_day_resets_at = excluded.seven_day_resets_at`);
 
+const aWeekLater = async () => {
+  await db.query(`UPDATE skills SET added_at = added_at - interval '7 days'`);
+  await askAboutSkills(db);
+};
+
 test('finished tasks are done again with and without it, and judged blind', async () => {
   const { id } = await skills.addSkill(db, pack('mine'), 'demo');
   const [skill] = await skills.liveSkills(db);
@@ -252,7 +257,9 @@ test('finished tasks are done again with and without it, and judged blind', asyn
   assert.deepEqual(seen, Array(4).fill(['with', 'without', 'judge']).flat());
   const [s] = await caredFor(db);
   assert.deepEqual([s.trial!.status, s.trial!.tally, s.trial!.done, s.trial!.of], ['done', { better: 1, same: 1, worse: 2 }, 12, 12]);
-  assert.deepEqual(s.why, { what: 'worse' });
+  assert.deepEqual([s.why, (await db.query(`SELECT 1 FROM decisions WHERE status = 'open'`)).rowCount], [null, 0], 'in its first week it may still be needed');
+  await aWeekLater();
+  assert.deepEqual((await caredFor(db))[0].why, { what: 'worse' });
   const { rows: [card] } = await db.query(`SELECT * FROM decisions WHERE status = 'open'`);
   assert.match(card.context, /更好 1，一样 1，更差 2/);
   assert.equal((await call(`/skills/${id}/keep`, {})).status, 200);
@@ -287,6 +294,7 @@ test('a new skill is tried by itself, on tasks that it is meant for; where nobod
   assert.deepEqual([trial.reason, trial.runtime, trial.model, trial.tasks.map((t: any) => t.task).sort()], ['new', 'claude', 'big-1', tasks.slice(0, 4).map((t) => t.task)]);
   for (let i = 0; i < 4; i++) await trialStep(db, means);
   assert.deepEqual([asked, ran], [1, Array(4).fill('trial')], 'one run a task is enough');
+  await aWeekLater();
   const [s] = await caredFor(db);
   assert.deepEqual([s.trial!.status, s.trial!.tally, s.trial!.unread, s.why], ['done', { better: 0, same: 4, worse: 0 }, 4, { what: 'same' }]);
   assert.match((await db.query(`SELECT context FROM decisions WHERE status = 'open'`)).rows[0].context, /其中 4 个任务，agent 带着它也没有打开/);
@@ -306,6 +314,7 @@ test('a new skill is tried by itself, on tasks that it is meant for; where nobod
 test('one that a tool brings along is tried in the project that uses it, and suggested for switching off there', async () => {
   await own.noteOwn(db, 'claude', [theirs('api', { tokens: 400 }), theirs('charts', { tokens: 100 })]);
   for (const { worker } of await finished(4)) await own.noteOwnUses(db, { kind: 'worker', id: worker, projectId: 'demo', runtime: 'claude', model: 'big-1' }, '', stepsIn([opening({ name: 'Skill', input: { skill: 'api' } }), opening({ name: 'Skill', input: { skill: 'charts' } })].join('\n')));
+  await had(2);
   await plenty();
   await lookForTrials(db);
   await lookForTrials(db);
@@ -427,11 +436,11 @@ test('a link to GitHub: one skill, or a choice of several', async () => {
 // ---- the skills that the command line tools bring along ----
 
 const theirs = (name: string, o: object = {}) => ({ name, description: `About ${name}`, origin: 'vendor' as const, path: null, ...o });
-// `n` turns of this tool in the project, in which all of its skills were there
-const had = async (n: number, project = 'demo', runtime = 'claude') => {
+// `n` turns of this tool in the project, in which all of its skills were there: one `first` days ago, the rest two
+const had = async (n: number, project = 'demo', runtime = 'claude', first = 10) => {
   const lead = (await store.getAgentByName(db, project, 'web'))!;
   await db.query(`WITH w AS (INSERT INTO workers (project_id, lead_id, purpose, runtime, title, spec, status, started_at, finished_at) SELECT $1, $2, 'task', $3, 'x', '{}', 'done', now() - interval '2 days', now() FROM generate_series(1, $4) RETURNING id)
-    INSERT INTO skill_turns (project_id, worker_id, runtime, model, names, at) SELECT $1, id, $3, 'big-1', (SELECT array_agg(name) FROM own_skills), now() - interval '2 days' FROM w`, [project, lead.id, runtime, n]);
+    INSERT INTO skill_turns (project_id, worker_id, runtime, model, names, at) SELECT $1, id, $3, 'big-1', (SELECT array_agg(name) FROM own_skills), now() - interval '1 day' * CASE WHEN row_number() OVER () = 1 THEN $5::int ELSE 2 END FROM w`, [project, lead.id, runtime, n, first]);
 };
 const weighed = () => db.query('UPDATE own_skills SET frees = 50');
 
@@ -462,6 +471,19 @@ test('what a tool brings along is on, until it has been seen that a project does
   assert.deepEqual(await own.offFor(db, 'demo', 'codex', []), []);
   await call('/skills/own', { project: 'demo', vendor: 'claude', names: ['charts'], off: false });
   assert.deepEqual((await own.ownSkills(db))[0].skills.map((s) => [s.off, s.unneeded]), [[[], []], [[], []], [['demo'], []]], 'the clock starts again');
+});
+
+test('nothing is suggested before a project has been worked on for a week', async () => {
+  await db.query('DELETE FROM workers');
+  await own.noteOwn(db, 'claude', [theirs('api')]);
+  await weighed();
+  await had(150, 'demo', 'claude', 8);
+  const asked = async (now = new Date()) => (await own.askAboutOwn(db, now), (await db.query('SELECT 1 FROM decisions')).rowCount);
+  assert.equal(await asked(), 0, 'six days');
+  assert.deepEqual((await own.ownSkills(db))[0].skills[0].idle, [], 'nor is it measured what that would save');
+  assert.equal(await asked(new Date(Date.now() + 15 * 86_400_000)), 0, 'nobody has gone on with it since');
+  await db.query(`UPDATE skill_turns SET at = now() WHERE worker_id = (SELECT max(worker_id) FROM skill_turns)`);
+  assert.equal(await asked(), 1, 'it goes on, and still nobody has opened it');
 });
 
 test('a card goes when nothing is left on it, and keeping them is an answer for a month', async () => {
