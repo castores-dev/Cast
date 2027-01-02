@@ -199,12 +199,16 @@ function workerLook(w) {
 }
 
 // ---- subscriptions, whichever vendors they are with ----
-// while the first project is being set up there is no state yet, only what every new project starts from
-const subscription = (id) => (state ?? setup?.basics)?.subscriptions?.find((s) => s.id === id);
-const subName = (id) => subscription(id)?.name ?? state?.runtimes?.[id]?.label ?? id;
+// Before the first project there is no state yet, only what every new project starts from: { kits, folder, system, runtimes,
+// subscriptions, quota, permissions }.
+let basics = null;
+const ground = () => state ?? basics;
+const loadBasics = async () => (basics = await api('/new-project'));
+const subscription = (id) => ground()?.subscriptions?.find((s) => s.id === id);
+const subName = (id) => subscription(id)?.name ?? ground()?.runtimes?.[id]?.label ?? id;
 // The windows a subscription is counted in: two, one or none, as its vendor has them. `kind` is what the limit is saved under.
 function windowsOf(s) {
-  const q = state.quota.find((x) => x.runtime === s.id);
+  const q = ground().quota.find((x) => x.runtime === s.id);
   if (!q || (q.five_hour_util == null && q.seven_day_util == null)) return [];
   return [
     q.five_hour_util != null && { kind: 'five_hour', name: t('{n} 小时', { n: 5 }), used: q.five_hour_util, reset: q.five_hour_resets_at },
@@ -214,12 +218,12 @@ function windowsOf(s) {
 // What keeps it from starting: for everybody, or only where a project holds its agents in.
 const troubleOf = (s) => {
   const a = accounts?.[s.id];
-  const { access } = state.permissions;
+  const { access } = ground().permissions;
   return a?.trouble || s.broken ? { trouble: a?.trouble || s.broken } : (access !== 'full' && a?.installed && (access === 'listed' || !a.held?.listed) && a.held) || {};
 };
 // why nothing starts on it right now, in a word or two; '' = it is in use
 function restingWhy(s) {
-  const q = state.quota.find((x) => x.runtime === s.id);
+  const q = ground().quota.find((x) => x.runtime === s.id);
   if (accounts?.[s.id] && !accounts[s.id].installed) return t('未安装');
   const { trouble, fix } = troubleOf(s);
   if (trouble) return fix ? t('未设置') : t('无法启动');

@@ -81,7 +81,7 @@ export async function reviewRelease(db: Db, agent: Agent, decisionId: number, sh
   if (diff.length > MAX_CONTEXT_CHARS - 5000) diff = `${diff.slice(0, MAX_CONTEXT_CHARS - 5000)}\n…（diff 太长，后面截断了；需要时自己用 git diff 看）`;
   const range = from ? `${from.slice(0, 8)} ${sha.slice(0, 8)}` : `${live}...${sha.slice(0, 8)}`;
   const what = !last
-    ? '审查下面这次将要部署到生产的改动。重点找：bug、安全问题、违反项目铁律（见 CLAUDE.md）。'
+    ? '审查下面这次将要部署到生产的改动。重点找：bug、安全问题、违反项目铁律（见 AGENTS.md 或 CLAUDE.md）。'
     : mustFix.length
       ? `这是**复查**，只做这一次。上一次审查提了下面几条上线前必须修的问题，作者已经改过。只看两件事：每一条是否修好；从那次到现在的改动有没有带来新的必须修的问题。没有改过的代码不用再看。\n${listed(mustFix)}\n`
       : '这个分支之前审查过，没有上线前必须修的问题。只看下面这些之后的改动。';

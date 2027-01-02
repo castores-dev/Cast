@@ -5,9 +5,10 @@ import { delimiter, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { config, ROOT } from '../../src/config.ts';
 import { say } from '../../src/language.ts';
+import { installedTools } from '../../src/runtimes/here.ts';
 
 // Starts the coordinator in the background whenever this user logs on to the Mac (a launchd agent,
-// so it can use the login keychain, where Claude Code keeps its login). Run again to update it.
+// so it can use the login keychain, where some of the tools keep their login). Run again to update it.
 //   node scripts/mac/autostart.ts install | remove
 const agentFile = (label: string) => join(homedir(), 'Library', 'LaunchAgents', `${label}.plist`);
 // the first name is from before the rename: a Mac that has it keeps it, so that it never starts two
@@ -78,10 +79,11 @@ async function main(command: string | undefined): Promise<void> {
   }
 
   const path = cleanPath(process.env.PATH ?? '');
-  for (const bin of ['node', 'git', 'docker', config.claudeBin]) {
+  for (const bin of ['node', 'git', 'docker']) {
     const found = spawnSync('/usr/bin/which', [bin], { env: { ...process.env, PATH: path } }).status === 0;
     if (!found) fail(say(`${bin} was not found. Make it work in this terminal first`, `找不到 ${bin}。先在这个终端里让它能运行，再装自启`));
   }
+  if (!installedTools(path).length) fail(say('No coding agent was found, such as Claude Code, Codex or OpenCode. Make one work in this terminal first', '没有找到编程 Agent，例如 Claude Code、Codex 或 OpenCode。先让其中一个能在这个终端里运行，再装自启'));
   if (!existsSync(join(ROOT, '.env'))) fail(say('There is no .env yet: run npm run setup', '还没有 .env，先运行 npm run setup'));
   if (!loaded() && (await answers())) fail(say('It is running in another terminal. Stop it there with Ctrl+C, then run this again', '协调器已经在另一个终端里运行。先在那里按 Ctrl+C 停掉，再运行一次'));
 

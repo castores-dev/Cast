@@ -140,7 +140,7 @@ function drawSeen() {
   const { look: d, busy } = setup;
   const u = d.unseen ?? { files: 0, commits: 0 };
   const lines = busy && d.done
-    ? [t('正在想怎么分工…'), t('大约 10 秒，会用一点 Claude 额度。')]
+    ? [t('正在想怎么分工…'), t('大约 10 秒，会用一点额度。')]
     : !d.done
       ? [t('正在拷一份 {name} 来看…', { name: d.name }), t('大的项目要几分钟。可以先回答下面的问题。')]
       : d.isNew
@@ -185,8 +185,8 @@ async function suggestTeam() {
 function teamStepHtml() {
   const { s, look: d, name, wishes } = setup;
   const why = s.by === 'model' ? s.why
-    : s.because === 'quota' ? t('Claude 的额度现在留给你自己用，所以没有请模型来想，先给你最省的一人团队。可以直接用，也可以自己改。')
-      : t('没能请模型来想（可能还没登录 Claude，或者没有网络），先给你最省的一人团队。可以直接用，也可以自己改。');
+    : s.because === 'quota' ? t('现在没有可以用的额度，所以没有请模型来想，先给你最省的一人团队。可以直接用，也可以自己改。')
+      : t('没能请模型来想（可能还没有登录任何 CLI，或者没有网络），先给你最省的一人团队。可以直接用，也可以自己改。');
   const release = d.folder
     ? [t('放进 {folder}', { folder: `<code>${esc(d.to)}</code>` }), d.isNew ? t('这是一个普通的文件夹，你随时可以打开看。') : t('里面有你没提交的改动时不会覆盖，会停下来告诉你。')]
     : [t('推送到 {repo} 的 main 分支', { repo: `<code>${esc(d.to)}</code>` }), t('如果你的网站会从 main 自动发布，那一刻它就上线了。')];

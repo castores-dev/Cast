@@ -19,7 +19,7 @@ import { quizFor } from './memory-quiz.ts';
 import { push, remindOverdueDecisions, sentRecently, type Notifier } from './notify.ts';
 import { tidyLogs } from './old-logs.ts';
 import { askAboutOwn, catchUpOnTurns, noteOwn } from './own-skills.ts';
-import { limitsFor, accountFor, currentOrg, loadOrg, mayStart, paths, runtimeUse, wordsIn, type Org } from './project.ts';
+import { limitsFor, currentOrg, loadOrg, mayStart, paths, runtimeUse, wordsIn, type Org } from './project.ts';
 import { commitPicture } from './pictures.ts';
 import { portraitAfter, Portraits } from './portrait.ts';
 import { renderRole, renderSearcherRole, renderSystem, renderWake, renderWorkerRole } from './prompts.ts';
@@ -29,7 +29,7 @@ import { KIND, reviewSettings, route, runSettings, whyNot, type Why } from './ro
 import { TOOL_CALL_MS } from './runtimes/env.ts';
 import { specOf } from './runtimes/catalog.ts';
 import type { Account, Ask, RunOutcome, RunRequest, Runtime } from './runtimes/types.ts';
-import { learn, listSubscriptions, nameOf, noteAccount, noteModels, noteSignedOut, noteStart, vendorOf } from './subscriptions.ts';
+import { brokenWhy, isSignedIn, learn, listSubscriptions, nameOf, noteAccount, noteModels, noteSignedOut, noteStart, vendorOf } from './subscriptions.ts';
 import { giveBack, inWords, recentTalk, say, settleTalk, TALK, takeTalk } from './talk.ts';
 import { nameless, nameShortly } from './short-names.ts';
 import { askAboutSkills } from './skill-care.ts';
@@ -503,9 +503,8 @@ export class Scheduler {
       const quota = new Map((await listQuota(this.db)).map((q) => [q.runtime, q]));
       for (const [id, list] of await nameless(this.db)) {
         const org = currentOrg(id);
-        const runtime = accountFor(org, 'claude', 'work', (await getDirector(this.db, id)).runtime); // as askFor
-        const ask = mayStart(org, runtime, quota.get(runtime)) ? this.askOn(runtime) : undefined;
-        if (ask) await nameShortly(this.db, id, list, ask);
+        const asker = await this.askerFor(org, (await getDirector(this.db, id)).runtime, quota);
+        if (asker) await nameShortly(this.db, id, list, asker.ask);
       }
     } catch (e: any) {
       console.error('[scheduler] no short names yet:', e?.message ?? e); // the page shows the beginning of the title
@@ -604,15 +603,23 @@ export class Scheduler {
     this.asked = undefined;
   }
 
-  // Plain questions go to Claude, the only runtime that takes them: on the account of the agent they are
-  // for if that is a Claude one, else on the first that is on.
-  askFor(agent: Agent): { ask: Ask | undefined; runtime: string } {
-    const runtime = accountFor(currentOrg(agent.project_id), 'claude', 'work', agent.runtime);
-    return { ask: this.askOn(runtime), runtime };
+  // Who a plain question goes to: `own` (the subscription of the agent that it is for), else the first from the top that
+  // can take work now. Every tool answers one (ask.ts).
+  async askerFor(org: Org, own: string, quota?: Map<string, QuotaRow>): Promise<{ ask: Ask; runtime: string } | null> {
+    const used = quota ?? new Map((await listQuota(this.db)).map((q) => [q.runtime, q]));
+    for (const id of new Set([own, ...listSubscriptions().map((s) => s.id)])) {
+      if (!mayStart(org, id, used.get(id)) || isSignedIn(id, org.permissions.access) === false || brokenWhy(id)) continue;
+      const it = this.runtimes(id);
+      if (it.ask) return { ask: (req) => it.ask!(req), runtime: id };
+    }
+    return null;
   }
-  askOn(runtime: string): Ask | undefined {
-    const it = this.runtimes(runtime);
-    return it.ask && ((req) => it.ask!(req));
+  // The same for a question that belongs to a run of this agent: like the run, it may go on past the limit.
+  askAs(agent: Agent): Ask {
+    return async (req) => {
+      const asker = await this.askerFor(currentOrg(agent.project_id), agent.runtime);
+      return (await (asker ? asker.ask(req) : this.runtimes(agent.runtime).ask?.(req))) ?? { data: null, error: '没有可用的模型', costUsd: 0 };
+    };
   }
 
   // A portrait of this agent after a photo; it shows up in `portraits`. False: another one is being made.
@@ -631,8 +638,7 @@ export class Scheduler {
     try {
       const review = await openReview(this.db, projectId);
       const before = review?.rev && (await loadMemory(projectId, review.rev));
-      const { ask } = this.askFor(archivist);
-      if (before && ask) await quizFor(projectId, before, ask);
+      if (before) await quizFor(projectId, before, this.askAs(archivist));
     } catch (e: any) {
       console.error(`[memory] no quiz for ${projectId} yet:`, e?.message ?? e); // publishing tries again
     }

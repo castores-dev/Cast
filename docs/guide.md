@@ -17,7 +17,7 @@ For a computer that has never had a coding agent on it. Afterwards, go back to [
 
 **1. Install two programs.** Download each, open it and keep clicking Next. No option has to be changed.
 
-- [Node.js](https://nodejs.org), version 24 or newer. Claude Code and Cast run on it.
+- [Node.js](https://nodejs.org), version 24 or newer. Cast and most coding agents run on it.
 - [Git](https://git-scm.com). It keeps every change to your code. On Windows this is Git for Windows. On a Mac you can skip it: the system offers it when it is missing.
 
 **2. Open a command window.** It takes typed commands; you will only paste a few lines.
@@ -25,26 +25,25 @@ For a computer that has never had a coding agent on it. Afterwards, go back to [
 - Windows: click Start, type `cmd` and open Command Prompt.
 - Mac: press `⌘ Space`, type Terminal and press Enter.
 
-**3. Install Claude Code.** Copy this line, paste it into the window, press Enter and wait until it stops:
+**3. Install a coding agent.** One is enough, of any vendor. Choose the line of the plan you have; without one, get any of these first:
 
-```bash
-npm install -g @anthropic-ai/claude-code
-```
+| Your plan | Install | Sign in | Start |
+|---|---|---|---|
+| ChatGPT | `npm install -g @openai/codex` | `codex login` | `codex` |
+| Claude | `npm install -g @anthropic-ai/claude-code` | `claude auth login` | `claude` |
+| GLM, Kimi, DeepSeek and others | `npm install -g @anthropic-ai/claude-code` | See [Models of other vendors](#models-of-other-vendors) | `claude` |
 
-If `npm` is not found, close the window, open a new one and try again.
+Copy what stands under Install, paste it into the window, press Enter and wait until it stops. If `npm` is not found, close the window, open a new one and try again. If you already use OpenCode, Kimi Code, GitHub Copilot CLI or a similar tool, there is nothing to install: see [Other CLIs](#other-clis).
 
-**4. Give it a model.** One of the two:
+**4. Sign in.** Type what stands under Sign in, press Enter and sign in on the page that opens.
 
-- With a paid Claude plan: type `claude auth login`, press Enter and sign in on the page that opens.
-- Without one: get a plan or a key from GLM, Kimi, DeepSeek or another vendor and follow its page, see [Models of other vendors](#models-of-other-vendors).
+**5. Start it.** Type what stands under Start in the same window and press Enter. When there is a field to type in, paste the text from the README and press Enter.
 
-**5. Start it.** Type `claude` in the same window and press Enter. When there is a field to type in, paste the text from the README and press Enter.
-
-It asks before every step; Yes lets it go on. If something is unclear, type “What does this step do?”. After a restart of the computer, open the command window again, type `claude --continue` and tell it to go on.
+It asks before every step; Yes lets it go on. If something is unclear, type “What does this step do?”. After a restart of the computer, open the command window again, type `claude --continue` or `codex resume --last` and tell it to go on.
 
 ## Projects
 
-Add a Git address, a local folder or an empty project with **New** on the dashboard. A new folder can be made while choosing one. Claude proposes a team based on folder names, sizes and commit history. Edit it before you start. The main branch must be named `main`.
+Add a Git address, a local folder or an empty project with **New** on the dashboard. A new folder can be made while choosing one. A model proposes a team based on folder names, sizes and commit history. Edit it before you start. The main branch must be named `main`.
 
 The main agent reads the repository and publishes a first report. No code changes until you make a request. Agents follow the `CLAUDE.md` or `AGENTS.md` in your repository.
 
@@ -200,7 +199,21 @@ No account at Anthropic is needed. Several vendors serve their models to Claude 
 
 ### Other CLIs
 
-**Experimental.** Any CLI that speaks the [Agent Client Protocol](https://agentclientprotocol.com) can be added under **Add an account**: choose it from the list, or enter the command that starts it as an ACP agent. It takes one-off tasks and reviews, and can be the main agent if it can resume sessions and reach the agent tools. Each account has a home folder of its own; the dashboard shows the command to sign in. With **This project only** it runs inside a macOS sandbox: of your files it can read only the worktree and write only its own branch, and its commands have no network. It is not available there on Linux and Windows. None of these CLIs has been tried with a real account yet, and they report no usage.
+**Experimental.** Any CLI that speaks the [Agent Client Protocol](https://agentclientprotocol.com) (ACP) can be added under **Settings → Subscriptions → Add an account**. These are on the list, the ones on your computer first:
+
+| From | CLIs |
+|---|---|
+| China | Qwen Code, Kimi Code, CodeBuddy Code, TRAE CLI, Qoder CLI, MiniMax Code |
+| Elsewhere | GitHub Copilot CLI, Antigravity, Gemini CLI, Grok Build, OpenCode, Muse Code, Devin CLI, Kiro CLI, Cline, Kilo Code CLI, Factory Droid, Auggie, goose, Junie CLI, Mistral Vibe, IBM Bob, GitLab Duo CLI |
+
+For any other, choose **Another CLI** and enter the command that starts it as an ACP agent. Adapters written by others work the same way, such as `npx -y amp-acp` for Amp or `glm-acp-agent` for a GLM Coding Plan.
+
+Such a CLI alone is enough for Cast: start it, connect the CLI, then create a project. It takes one-off tasks and reviews, and can be the main agent if it can resume sessions and reach the agent tools. Each account has a home folder of its own; the dashboard shows the command to sign in. Which files and commands it can use: see [Security](#security). None of these CLIs has been tried with a real account yet, and they report no usage.
+
+- **Cursor** is now Grok Build: choose that.
+- **Google:** personal accounts sign in to Antigravity; Gemini CLI takes an API key or a Code Assist Standard or Enterprise license. Google's terms allow running the unmodified Antigravity CLI over ACP, which is what Cast does, and forbid using its sign-in in other software.
+- **Qwen Code:** do not sign in with an [Alibaba Cloud Coding Plan](https://help.aliyun.com/zh/model-studio/coding-plan), which forbids automated use.
+- **Muse Code:** with a subscription, [Contributor mode](https://dev.meta.ai/docs/muse-code/subscriptions) is on by default and lets Meta train on your code. Turn it off with `/settings` in the window where you sign in.
 
 Cast is not affiliated with, endorsed by or supported by any of these vendors.
 

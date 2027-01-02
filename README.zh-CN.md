@@ -28,6 +28,11 @@
 </p>
 
 <p align="center">
+  <b>已测试：</b>Claude Code · Codex<br />
+  <b>实验性：</b>Qwen Code · Kimi Code · CodeBuddy · TRAE · Gemini · Copilot · Grok Build · <a href="#支持的-agent">另外 16 个</a>
+</p>
+
+<p align="center">
   <img src="docs/images/zh/desk.gif" width="880" alt="Cast：确认一项决策，Agent 继续工作、进度增长，批准一次上线，预览里看到做出的效果" />
 </p>
 
@@ -38,7 +43,7 @@
 
 不需要会写代码，也不需要懂命令。共三步：
 
-**1. 打开一个编程 Agent。** 编程 Agent 是能在你的电脑上动手操作的 AI，例如 Claude Code 或 Codex。电脑上还没有的话，先按[从零开始](docs/guide.zh-CN.md#从零开始)安装，没有 Claude 账号也可以。
+**1. 打开一个编程 Agent。** 编程 Agent 是能在你的电脑上动手操作的 AI，例如 Claude Code、Codex 或 OpenCode，[支持的](#支持的-agent)任意一个就够。电脑上还没有的话，先按[从零开始](docs/guide.zh-CN.md#从零开始)安装。
 
 **2. 把下面这段话复制给它，按回车：**
 
@@ -58,7 +63,7 @@
 
 <br />
 
-需要 macOS、Windows 或 Linux、[Node](https://nodejs.org) 24+、[Git](https://git-scm.com)（Windows 上为 Git for Windows）、[Docker](https://docker.com)，以及 [Claude Code](https://code.claude.com)。不需要 Claude 账号：Claude Code 可以登录付费套餐，也可以[接入智谱、Kimi、DeepSeek 等模型](docs/guide.zh-CN.md#其他厂商的模型)。
+需要 macOS、Windows 或 Linux、[Node](https://nodejs.org) 24+、[Git](https://git-scm.com)（Windows 上为 Git for Windows）、[Docker](https://docker.com)，以及任意一个已登录的[支持的 Agent](#支持的-agent)，厂商不限。智谱、Kimi、DeepSeek 等套餐或 API Key [也可以使用](docs/guide.zh-CN.md#其他厂商的模型)。
 
 ```bash
 git clone https://github.com/castores-dev/Cast.git castores
@@ -133,7 +138,7 @@ npm start
 
 ### 用上全部订阅
 
-支持多家厂商，每家可接入多个账号。使用官方 CLI 和你自己的登录。拖动排序，任务交给最靠前、能完成它的订阅。用量实时显示，5 小时和 7 天窗口分别设上限。没有 Claude 账号，也可以使用智谱、Kimi、DeepSeek 等模型。
+支持多家厂商，每家可接入多个账号。使用官方 CLI 和你自己的登录。拖动排序，任务交给最靠前、能完成它的订阅。用量实时显示，5 小时和 7 天窗口分别设上限。接入一个就能开始，智谱、Kimi、DeepSeek 等套餐或 API Key 也可以使用。
 
 [订阅 →](docs/guide.zh-CN.md#订阅)
 
@@ -172,11 +177,19 @@ npm start
 
 ## 支持的 Agent
 
+有其中任意一个就能使用。有两家时，一家写的代码由另一家审查。
+
 | Agent | 主 Agent 和团队成员 | 临时任务 | 上线审查 |
 |---|:---:|:---:|:---:|
-| [Claude Code](https://code.claude.com)（必需） | ✓ | ✓ | ✓ |
-| [Codex](https://developers.openai.com/codex)（可选） | ✓ | ✓ | ✓ |
-| [支持 ACP 的其他 CLI](docs/guide.zh-CN.md#其他-cli) | 实验性 | 实验性 | 实验性 |
+| [Claude Code](https://code.claude.com) | ✓ | ✓ | ✓ |
+| [Codex](https://developers.openai.com/codex) | ✓ | ✓ | ✓ |
+| 下面列出的 CLI | 实验性 | 实验性 | 实验性 |
+
+✓：已用真实账号测试。实验性：按厂商的文档接入，还没有用真实账号验证。
+
+- **国内：** Qwen Code（阿里）、Kimi Code、CodeBuddy Code（腾讯）、TRAE CLI（字节）、Qoder CLI、MiniMax Code
+- **国外：** GitHub Copilot CLI、Antigravity、Gemini CLI、Grok Build（原 Cursor）、OpenCode、Muse Code、Devin CLI、Kiro CLI、Cline、Kilo Code、Factory Droid、Auggie、goose、Junie、Mistral Vibe、IBM Bob、GitLab Duo
+- **其他：** 任何[支持 ACP 的 CLI](docs/guide.zh-CN.md#其他-cli)，填写启动命令即可
 
 ## 使用前须知
 

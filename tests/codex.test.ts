@@ -244,3 +244,22 @@ test('whoever is stopped before it begins does not go on', async () => {
   });
   assert.deepEqual([out.isError, out.error], [true, 'killed (timeout or pause)']);
 });
+
+test('a plain question: nothing to run commands with, no session, the answer out of the last message', async () => {
+  process.env.SEEN = join(dir, 'asked.json'); // a question has no environment of its own
+  try {
+    const ask = (prompt: string, size: 'small' | 'plain' = 'small') => codex.ask({ size, system: 'SYSTEM', prompt, schema: { type: 'object', required: ['n'] } });
+    assert.deepEqual(await ask('QUESTION'), { data: { n: 7 }, error: undefined, costUsd: 0 });
+    const { args, prompt } = JSON.parse(readFileSync(process.env.SEEN, 'utf8'));
+    assert.ok(args.includes('--ephemeral') && args.some((a: string, i: number) => a === 'shell_tool' && args[i - 1] === '--disable'));
+    assert.equal(args[args.indexOf('-m') + 1], 'gpt-6-luna');
+    assert.match(prompt, /^SYSTEM[\s\S]+"required":\["n"\][\s\S]+QUESTION$/);
+    assert.deepEqual((await ask('QUESTION BREAK')).data, { n: 7 }, 'a connection that came back');
+    await ask('QUESTION', 'plain');
+    assert.ok(!JSON.parse(readFileSync(process.env.SEEN, 'utf8')).args.includes('-m'), 'the model that Codex takes by itself');
+    assert.match((await ask('LIMIT')).error!, /usage limit/);
+    assert.match((await ask('something else')).error!, /no answer: done/);
+  } finally {
+    delete process.env.SEEN;
+  }
+});

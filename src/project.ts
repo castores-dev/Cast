@@ -181,7 +181,7 @@ export function currentOrg(projectId: string): Org {
 
 // ---- subscriptions: what each may be used for, and how much of it ----
 export type RuntimeUse = 'full' | 'review' | 'off';
-export function runtimeUse(org: Org, runtime: string): RuntimeUse {
+export function runtimeUse(org: Pick<Org, 'disabled_runtimes' | 'review_only_runtimes'>, runtime: string): RuntimeUse {
   if (org.disabled_runtimes.includes(runtime) || !listSubscriptions().some((s) => s.id === runtime)) return 'off';
   return org.review_only_runtimes.includes(runtime) ? 'review' : 'full';
 }

@@ -17,7 +17,7 @@
 
 **1. 安装两个基础软件。** 下载后双击打开，一直点“下一步”，不用改任何选项。
 
-- [Node.js](https://nodejs.org)：选择 24 或更高版本。Claude Code 和 Cast 都靠它运行。
+- [Node.js](https://nodejs.org)：选择 24 或更高版本。Cast 和大多数编程 Agent 都靠它运行。
 - [Git](https://git-scm.com)：用来保存代码的每一次改动。Windows 上下载到的就是 Git for Windows。Mac 上可以跳过，缺少时系统会提示安装。
 
 **2. 打开命令窗口。** 这是一个用文字操作电脑的窗口，后面只需要粘贴几行字。
@@ -25,26 +25,25 @@
 - Windows：点“开始”，输入 `cmd`，打开“命令提示符”。
 - Mac：按 `⌘ 空格`，输入“终端”，按回车。
 
-**3. 安装 Claude Code。** 复制下面这行，粘贴到窗口里，按回车，等它停下来：
+**3. 安装一个编程 Agent。** 装一个就够，哪家都可以。按你有的套餐选一行；都没有的话，先在其中任意一家购买：
 
-```bash
-npm install -g @anthropic-ai/claude-code
-```
+| 你的套餐 | 安装 | 登录 | 启动 |
+|---|---|---|---|
+| ChatGPT | `npm install -g @openai/codex` | `codex login` | `codex` |
+| Claude | `npm install -g @anthropic-ai/claude-code` | `claude auth login` | `claude` |
+| 智谱、Kimi、DeepSeek 等 | `npm install -g @anthropic-ai/claude-code` | 按[其他厂商的模型](#其他厂商的模型)设置 | `claude` |
 
-如果提示找不到 `npm`，关掉窗口重新打开，再试一次。
+复制“安装”那一格，粘贴到窗口里，按回车，等它停下来。如果提示找不到 `npm`，关掉窗口重新打开，再试一次。已经在用 OpenCode、Kimi Code、GitHub Copilot CLI 等工具的，不用另外安装，见[其他 CLI](#其他-cli)。
 
-**4. 让它有模型可用。** 两种方式选一种：
+**4. 登录。** 输入“登录”那一格，按回车，在打开的网页上登录。
 
-- 有 Claude 付费套餐：输入 `claude auth login`，按回车，在打开的网页上登录。
-- 没有 Claude 账号：在智谱、Kimi、DeepSeek 等任意一家购买套餐或充值，按[其他厂商的模型](#其他厂商的模型)中对应的官方教程设置。
+**5. 启动。** 在同一个窗口输入“启动”那一格，按回车。出现输入框后，把 README 里的那段话粘贴进去，再按回车。
 
-**5. 启动。** 在同一个窗口输入 `claude`，按回车。出现输入框后，把 README 里的那段话粘贴进去，再按回车。
-
-它每次操作前都会询问，选“Yes”就是同意。看不懂时直接输入“这一步是做什么的？”。如果中途重启了电脑，重新打开命令窗口，输入 `claude --continue`，再对它说“继续”。
+它每次操作前都会询问，选“Yes”就是同意。看不懂时直接输入“这一步是做什么的？”。如果中途重启了电脑，重新打开命令窗口，输入 `claude --continue` 或 `codex resume --last`，再对它说“继续”。
 
 ## 项目
 
-在看板中点 **New**，添加 Git 地址、本地文件夹或空项目，选择位置时可以直接新建文件夹。Claude 根据目录名称、大小和提交历史推荐团队，启动前可以修改。项目主分支须命名为 `main`。
+在看板中点 **New**，添加 Git 地址、本地文件夹或空项目，选择位置时可以直接新建文件夹。模型根据目录名称、大小和提交历史推荐团队，启动前可以修改。项目主分支须命名为 `main`。
 
 主 Agent 会阅读仓库并发布首份汇报。提交需求之前，不会改动代码。Agent 遵循仓库中的 `CLAUDE.md` 或 `AGENTS.md`。
 
@@ -200,7 +199,21 @@ npm install
 
 ### 其他 CLI
 
-**试验功能。** 支持 [Agent Client Protocol](https://agentclientprotocol.com) 的 CLI 都可以在**添加账号**中接入：从列表中选择，或填写它启动 ACP 的命令。它执行临时任务和审查；能恢复会话并使用 Agent 工具的，也可以担任主 Agent。每个账号使用独立的主目录，登录命令显示在看板上。它能使用哪些文件和命令，见[安全](#安全)。这些 CLI 都还没有用真实账号验证过，也不提供用量。
+**试验功能。** 支持 [Agent Client Protocol](https://agentclientprotocol.com)（ACP）的 CLI 都可以在**设置 → 订阅 → 添加账号**中接入。列表里有以下这些，电脑上已安装的排在前面：
+
+| 厂商 | CLI |
+|---|---|
+| 国内 | Qwen Code（阿里）、Kimi Code（月之暗面）、CodeBuddy Code（腾讯）、TRAE CLI（字节）、Qoder CLI、MiniMax Code |
+| 国外 | GitHub Copilot CLI、Antigravity、Gemini CLI、Grok Build、OpenCode、Muse Code、Devin CLI、Kiro CLI、Cline、Kilo Code CLI、Factory Droid、Auggie、goose、Junie CLI、Mistral Vibe、IBM Bob、GitLab Duo CLI |
+
+列表里没有的，选择**其他 CLI**，填写它启动 ACP 的命令。别人写的转接程序也可以这样接入，例如 Amp 用 `npx -y amp-acp`，智谱 GLM Coding Plan 用 `glm-acp-agent`。
+
+只有这类 CLI 也能使用 Cast：启动后先接入，再新建项目。它执行临时任务和审查；能恢复会话并使用 Agent 工具的，也可以担任主 Agent。每个账号使用独立的主目录，登录命令显示在看板上。它能使用哪些文件和命令，见[安全](#安全)。这些 CLI 都还没有用真实账号验证过，也不提供用量。
+
+- **Cursor** 已并入 Grok Build，选择 Grok Build。
+- **Google：** 个人账号登录 Antigravity；Gemini CLI 需要 API Key，或 Code Assist 标准版、企业版。Google 的条款允许通过 ACP 运行未经修改的 Antigravity CLI，Cast 就是这样做的；条款禁止把它的登录凭据用在其他软件里。
+- **Qwen Code：** 不要用[阿里云百炼 Coding Plan](https://help.aliyun.com/zh/model-studio/coding-plan) 登录，它禁止自动化使用。
+- **Muse Code：** 订阅默认开启 [Contributor mode](https://dev.meta.ai/docs/muse-code/subscriptions)，Meta 可以用你的代码训练模型。登录时在同一个窗口输入 `/settings` 关闭。
 
 Cast 与以上各厂商无隶属关系，也未获其认可或支持。
 

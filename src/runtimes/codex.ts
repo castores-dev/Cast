@@ -5,6 +5,7 @@ import { createInterface } from 'node:readline';
 import { ROOT } from '../config.ts';
 import { clear } from '../files.ts';
 import type { RateLimitInfo } from '../quota.ts';
+import { ASK_TIMEOUT_MS, inWords, modelFor, objectIn } from './ask.ts';
 import { specOf } from './catalog.ts';
 import { elevatedEnv, ownTemp, PROXIES, setupIn, showParents, signIns, type Fence } from './codex-windows.ts';
 import { agentEnv, runCli, TOOL_CALL_MS } from './env.ts';
@@ -12,7 +13,7 @@ import { commitPaths, historyOf } from './history.ts';
 import { skillsIn, type OwnSkill } from './own-skills.ts';
 import { cacheEnv, settingsAround, toolsInHome } from './room.ts';
 import { onWindows, start, stop } from './start.ts';
-import type { Account, Model, ProbeResult, RunOutcome, RunRequest, Runtime } from './types.ts';
+import type { Account, AskOutcome, AskRequest, Model, ProbeResult, RunOutcome, RunRequest, Runtime } from './types.ts';
 
 // Drives the OpenAI Codex CLI headless (`codex exec --json`) on the user's ChatGPT login: one-shot workers and
 // reviewers, and the agents of the team, whose session goes on over many runs (`codex exec resume`).
@@ -392,35 +393,45 @@ export class CodexRuntime implements Runtime {
   async probe(): Promise<ProbeResult> {
     const info = (await readCodexLimits(this.bin, this.signIn)) ?? undefined;
     if (info?.status === 'rejected') return { ok: false, error: 'usage limit reached', info, resetAt: info.resetsAt ?? null };
-    const model = specOf('codex').probeModel || null;
+    const { error } = await this.once('Reply with the single word ok.', { model: specOf('codex').probeModel || null, ms: 120_000 });
+    return { ok: !error, error, info, resetAt: error ? (info?.resetsAt ?? null) : null };
+  }
+
+  // Codex can hold the last message to a schema, but takes only some of what a schema may say: so it goes along in words.
+  async ask(req: AskRequest): Promise<AskOutcome> {
+    const { text, error } = await this.once(inWords(req), { model: modelFor('codex', req.size), ms: ASK_TIMEOUT_MS });
+    const data = error ? null : objectIn(text);
+    return { data, error: data ? undefined : (error ?? `no answer: ${text.slice(0, 300)}`), costUsd: 0 };
+  }
+
+  // One prompt and its answer, with nothing to run a command with.
+  private async once(prompt: string, { model, ms }: { model: string | null; ms: number }): Promise<{ text: string; error?: string }> {
     const fence = await this.fence();
-    // with nothing to hold it, it gets nothing that could do anything
-    const permissions = onWindows && !fence ? ['--disable', 'shell_tool', ...UNLIMITED] : this.permissions(fence, false, DENIED, []);
-    const args = this.args({ cwd: tmpdir(), model, effort: null }, permissions, await takenBy(this.bin, this.signIn));
+    const permissions = onWindows && !fence ? UNLIMITED : this.permissions(fence, false, DENIED, []);
+    const args = this.args({ cwd: tmpdir(), model, effort: null }, ['--disable', 'shell_tool', ...permissions], await takenBy(this.bin, this.signIn));
     return new Promise((resolve) => {
       const child = start(this.bin, args, { env: agentEnv({ ...this.signIn, ...this.env(fence) }), stdio: ['pipe', 'pipe', 'pipe'] });
-      child.stdin!.end('Reply with the single word ok.');
-      let message = '';
-      let error = '';
+      child.stdin!.end(prompt);
+      let [text, error, stderr, completed] = ['', '', '', false];
       createInterface({ input: child.stdout! }).on('line', (line) => {
         try {
           const r = readCodexEvent(JSON.parse(line));
-          if (r.message) message = r.message;
+          if (r.message) text = r.message;
           if (r.error) error = r.error;
+          if (r.usage) completed = true; // what went wrong before that was a connection that came back
         } catch {
           // not JSON
         }
       });
-      child.stderr!.on('data', (d) => (error ||= String(d).slice(0, 300)));
-      const timer = setTimeout(() => stop(child), 120_000);
+      child.stderr!.on('data', (d) => (stderr = (stderr + d).slice(-500)));
+      const timer = setTimeout(() => stop(child), ms);
       child.on('error', (e) => {
         clearTimeout(timer);
-        resolve({ ok: false, error: e.message });
+        resolve({ text: '', error: e.message });
       });
       child.on('close', () => {
         clearTimeout(timer);
-        const ok = Boolean(message) && !error;
-        resolve({ ok, error: ok ? undefined : error || 'no reply', info, resetAt: ok ? null : (info?.resetsAt ?? null) });
+        resolve(completed && text ? { text } : { text, error: error || stderr.trim() || 'no reply' });
       });
     });
   }

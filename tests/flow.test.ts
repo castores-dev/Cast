@@ -1044,7 +1044,7 @@ test('settings page: a subscription that is switched off starts nothing, not eve
   await db.query(`UPDATE agents SET wake_requested_at = NULL, wake_reasons = '{}' WHERE project_id = 'demo'`);
   await post('/projects/demo/subscriptions/claude', { use: 'off', five_hour: 0.8 });
   assert.deepEqual(await of('claude'), {
-    ...{ id: 'claude', vendor: 'claude', name: 'Claude Code', named: false, broken: null, extra: false, login: 'claude auth login', can: { code: true, review: true, research: true }, models: [], leads: true },
+    ...{ id: 'claude', vendor: 'claude', name: 'Claude Code', named: false, broken: null, extra: false, login: 'claude auth login', can: { code: true, review: true, research: true }, models: [], leads: true, ready: true },
     ...{ use: 'off', agents: ['看板主任', '档案员'], pauseAt: { five_hour: 0.8, seven_day: 0.95 } },
   });
   await post('/projects/demo/subscriptions/codex', { use: 'off' });
@@ -1081,7 +1081,7 @@ test('a second account at a vendor: named, given to an agent, which starts a new
   const { id } = await post('/subscriptions', { vendor: 'claude', name: ' 公司的  Claude ' });
   assert.equal(id, 'claude-2');
   await assert.rejects(post('/subscriptions', { vendor: 'claude', name: '公司的 Claude' }), /400/, 'no two of the same name');
-  await assert.rejects(post('/subscriptions', { vendor: 'gemini' }), /400/);
+  await assert.rejects(post('/subscriptions', { vendor: 'nosuchtool' }), /400/);
   const of = async () => (await get('/projects/demo/state')).subscriptions.find((x: any) => x.id === id);
   assert.deepEqual([(await of()).name, (await of()).agents, (await of()).extra], ['公司的 Claude', [], true]);
 
@@ -1172,7 +1172,7 @@ test('a model draws the look the CEO describes', async () => {
   const quota = await import('../src/quota.ts');
   const agent = (await get('/projects/demo/state')).agents.find((a: any) => a.name === 'web');
   const draw = (wish: unknown) => post(`/agents/${agent.id}/avatar/draw`, { wish });
-  await assert.rejects(draw('an otter'), /^Error: 501/, 'no model that can draw');
+  await assert.rejects(draw('an otter'), /^Error: 429/, 'nobody who can draw');
 
   const asked: any[] = [];
   let answer: any = { data: { svg: '<svg viewBox="0 0 9 9"><circle cx="160" cy="150" r="90" fill="#8a5a3b"/></svg>', shirt: '#4a7fd0', skin: '#8a5a3b', background: '#fde8c8' }, costUsd: 0.02 };

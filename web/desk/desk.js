@@ -2,7 +2,11 @@
 
 // ---- opening a project, and keeping everything on the page up to date ----
 async function refresh() {
-  if (!project) return;
+  if (!project) {
+    if (!basics) return;
+    await loadBasics();
+    return void Settings.draw();
+  }
   const asked = project;
   const [next, doing] = await Promise.all([api(inProject('/state')), api(inProject('/now'))]);
   if (asked !== project) return; // another project was opened meanwhile

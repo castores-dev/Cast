@@ -1,8 +1,9 @@
 'use strict';
 
 // ---- the projects, and a new one in three steps: where it is, what for, the team ----
-// `setup` is { step, kind, where: { repo, folder, new }, folders, error, look, wishes, access, busy, s, team, name, kits, protect, basics };
-// null = none being set up. It stays while other pages are looked at. The team itself is edited with team.js.
+// `setup` is { step, kind, where: { repo, folder, new }, folders, error, look, wishes, access, busy, nobody, s, team, name, kits,
+// protect }; nobody: no tool that can lead is signed in. null = none being set up. It stays while other pages are looked at.
+// The team itself is edited with team.js.
 let setup = null;
 const SOURCES = () => [['repo', t('Git 仓库')], ['folder', t('本机文件夹')], ['new', t('新建')]];
 const PACES = () => [['save', t('节省用量')], ['normal', t('标准')], ['fast', t('更快')]];
@@ -23,8 +24,8 @@ DO['open-project'] = (id) => {
   if (id !== project) return openProject(id);
 };
 async function newProject(kind = 'repo') {
-  const basics = await api('/new-project');
-  setup = { step: 1, kind, naming: null, where: { repo: '', folder: '', new: '' }, wishes: { goal: '', careful: '', pace: 'normal', language: LANG }, access: 'project', basics };
+  await loadBasics();
+  setup = { step: 1, kind, naming: null, where: { repo: '', folder: '', new: '' }, wishes: { goal: '', careful: '', pace: 'normal', language: LANG }, access: 'project' };
   if (kind === 'folder') await readFolders('');
   Settings.top();
   setTimeout(() => $('[data-bind="where"]')?.focus());
@@ -60,7 +61,7 @@ DO['step-back'] = () => {
 // ---- step 1: where it is ----
 const inFolder = (path) => (/[\\/]$/.test(path) ? path : `${path}${path.includes('\\') ? '\\' : '/'}`);
 function whereHtml() {
-  const { kind, where, error, busy, basics, folders, naming } = setup;
+  const { kind, where, error, busy, folders, naming } = setup;
   const hint = { repo: 'https://github.com/…', folder: '~/…', new: t('项目名称') }[kind];
   const list = kind !== 'folder' || !folders ? '' : `<div class="s-dirs"><div class="scroll">${folders.up ? `<button type="button" data-do="folder" data-v="${esc(folders.up)}"><code>..</code><span>${esc(folders.shown)}</span></button>` : ''}${folders.folders.map((f) => `<button type="button" data-do="${f.git ? 'take-folder' : 'folder'}" data-v="${esc(f.path)}" ${f.git || where.folder === f.path ? pressed(where.folder === f.path) : ''}><code>${esc(f.name)}</code><span>${f.git ? 'Git' : ''}</span></button>`).join('') || (folders.up ? '' : none(t('没有子文件夹')))}</div>${!folders.shown ? '' : naming === null ? `<button type="button" class="add" data-do="name-folder" data-v=""><span>${ic('plus')}</span>${t('新建文件夹')}</button>` : `<div class="s-mix"><code>${esc(inFolder(folders.shown))}</code>${input('folder-name', naming, t('文件夹名称'), t('文件夹名称'), 'maxlength="60" data-enter="add-folder" spellcheck="false"')}${btn('add-folder', t('创建'))}</div>`}</div>`;
   return `<div class="s-form">${pickOne('source', SOURCES(), kind, t('来源'))}<div class="s-mix">${kind === 'new' ? `<code>${esc(inFolder(basics.folder))}</code>` : ''}${input('where', where[kind], hint, t('位置'), 'maxlength="400" data-enter="look" autocapitalize="none" spellcheck="false"')}</div>${list}
@@ -132,7 +133,7 @@ async function waitForLook(mine) {
 
 // ---- step 2: what for ----
 function wishesHtml() {
-  const { look: d, wishes: w, busy } = setup;
+  const { look: d, wishes: w, busy, nobody } = setup;
   const u = d.unseen ?? { files: 0, commits: 0 };
   const seen = !d.done ? [esc(d.name), t('正在读取…')]
     : d.isNew ? [esc(d.name), `<code>${esc(d.to)}</code>`]
@@ -142,7 +143,8 @@ function wishesHtml() {
     <div class="s-form"><label>${t('目标')}${area('wish-text:goal', w.goal, 3, t('例如：增加登录页，并适配手机'), t('目标'))}</label><label>${t('不能出错的部分')}${area('wish-text:careful', w.careful, 2, t('例如：付款、用户数据'), t('不能出错的部分'))}</label></div>
     ${setting(t('速度'), pickOne('pace', PACES(), w.pace, t('速度')))}
     ${setting(t('团队使用的语言'), pickOne('speak', Object.entries(LANGUAGES), w.language, t('团队使用的语言')))}
-    <div class="s-end"><button type="button" class="btn main" data-do="suggest" data-v="" title="${t('约需 10 秒，计入订阅用量')}"${busy ? ' disabled' : ''}>${busy ? t('正在分析…') : t('推荐团队')}</button></div>`;
+    ${nobody && !busy ? `<p class="s-bad" role="alert">${t('还没有能带团队的 CLI，请先登录或接入一个')}</p>` : ''}
+    <div class="s-end">${nobody ? btn('page', t('管理订阅'), 'subs') : ''}<button type="button" class="btn main" data-do="suggest" data-v="" title="${t('约需 10 秒，计入订阅用量')}"${busy ? ' disabled' : ''}>${busy ? t('正在分析…') : t('推荐团队')}</button></div>`;
 }
 BIND['wish-text'] = (v, key) => (setup.wishes[key] = v);
 DO.pace = (v) => void (setup.wishes.pace = v);
@@ -157,7 +159,10 @@ DO.suggest = async () => {
     if (!mine.look || setup !== mine || mine.step !== 2) return;
     const s = await api(`/new-project/${mine.look.id}/team`, { ...mine.wishes, like: project });
     if (setup !== mine || mine.step !== 2) return;
-    const { director: main, archivist, templates, maxLevels } = s;
+    const { director: main, archivist, templates, maxLevels, subscriptions } = s;
+    basics = { ...basics, subscriptions }; // by now every tool has been asked who is signed in
+    mine.nobody = s.because === 'nobody';
+    if (mine.nobody) return; // a team would be put on a tool that is not there
     const all = { fresh: true, rev: '', language: mine.wishes.language, director: main, archivist, leads: s.leads, templates, maxLevels, member: null, was: { director: main, archivist, leads: [] } };
     if (s.by === 'template') all.leads = s.leads.map((l) => ({ ...inLanguage(l, all.language), runtime: l.runtime, model: l.model }));
     Object.assign(mine, { s, team: all, step: 3, kits: mine.kits ?? mine.look.kits, protect: s.protect });
@@ -169,7 +174,7 @@ DO.suggest = async () => {
 
 // ---- step 3: the team, and what comes with it ----
 function teamHtmlNew() {
-  const { s, look: d, name, wishes, access, kits, basics, protect, team: all, busy } = setup;
+  const { s, look: d, name, wishes, access, kits, protect, team: all, busy } = setup;
   const why = s.by === 'model' ? s.why : s.because === 'quota' ? t('用量已到上限，未生成推荐') : t('无法生成推荐，请检查 CLI 登录和网络');
   const kit = (id) => basics.kits.find((k) => k.id === id);
   const plain = (commands) => commands.map(plainCommand).join(COMMA);

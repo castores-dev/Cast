@@ -18,7 +18,6 @@ export function shortName(text: string | null | undefined): string | null {
   return s && widthOf(s) <= SHORT ? s : null;
 }
 
-const MODEL = 'haiku';
 const AT_ONCE = 40;
 const TRIES = 2;
 const ROLE =
@@ -48,7 +47,7 @@ export async function nameShortly(db: Db, projectId: string, list: Nameless[], a
   const some = list.slice(0, AT_ONCE);
   for (const x of some) tried.set(x.id, (tried.get(x.id) ?? 0) + 1);
   const prompt = some.map((x) => JSON.stringify({ id: x.id, title: x.title, about: x.about ?? '' })).join('\n');
-  const { data, error } = await ask({ model: MODEL, system: ROLE, prompt, schema: ANSWER });
+  const { data, error } = await ask({ size: 'small', system: ROLE, prompt, schema: ANSWER });
   if (!Array.isArray(data?.items)) throw new Error(error ?? 'no answer');
   const wanted = new Set(some.map((x) => x.id));
   for (const { id, phrase } of data.items) {

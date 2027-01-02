@@ -28,6 +28,11 @@
 </p>
 
 <p align="center">
+  <b>Tested:</b> Claude Code · Codex<br />
+  <b>Experimental:</b> Gemini · Copilot · Grok Build · OpenCode · Qwen Code · Kimi Code · CodeBuddy · <a href="#supported-agents">16 more</a>
+</p>
+
+<p align="center">
   <img src="docs/images/desk.gif" width="880" alt="Cast: a decision is confirmed, the agents go on and their progress grows, a release is approved, and the preview shows what was built" />
 </p>
 
@@ -38,7 +43,7 @@
 
 No programming and no commands to know. Three steps:
 
-**1. Open a coding agent.** That is an AI that can work on your computer, such as Claude Code or Codex. If you have none yet, [start from zero](docs/guide.md#starting-from-zero). An account at Anthropic is not required.
+**1. Open a coding agent.** That is an AI that can work on your computer, such as Claude Code, Codex or OpenCode. Any [supported one](#supported-agents) is enough. If you have none yet, [start from zero](docs/guide.md#starting-from-zero).
 
 **2. Copy this text, paste it and press Enter:**
 
@@ -58,7 +63,7 @@ At the end it gives you an address. Open it in your browser and type your first 
 
 <br />
 
-Requires macOS, Windows or Linux, [Node](https://nodejs.org) 24+, [Git](https://git-scm.com) (on Windows: Git for Windows), [Docker](https://docker.com), and [Claude Code](https://code.claude.com), signed in with a paid plan or [running on another vendor's model](docs/guide.md#models-of-other-vendors) such as GLM, Kimi or DeepSeek.
+Requires macOS, Windows or Linux, [Node](https://nodejs.org) 24+, [Git](https://git-scm.com) (on Windows: Git for Windows), [Docker](https://docker.com), and one [supported agent](#supported-agents) of any vendor, signed in. Plans and keys of GLM, Kimi, DeepSeek and others [work too](docs/guide.md#models-of-other-vendors).
 
 ```bash
 git clone https://github.com/castores-dev/Cast.git castores
@@ -133,7 +138,7 @@ Open the finished page next to the conversation, at the size of a computer or a 
 
 ### All Your Subscriptions
 
-Several vendors, several accounts each, with the official CLIs and your own sign-in. Drag them into order: each task goes to the first one that can do it. Live usage, and a limit for each 5-hour and 7-day window. No Claude account? Use the models of GLM, Kimi, DeepSeek and others.
+Several vendors, several accounts each, with the official CLIs and your own sign-in. Drag them into order: each task goes to the first one that can do it. Live usage, and a limit for each 5-hour and 7-day window. One is enough to start. Plans and keys of GLM, Kimi, DeepSeek and others work too.
 
 [Subscriptions →](docs/guide.md#subscriptions)
 
@@ -172,11 +177,19 @@ The same page on your phone, over your own Tailscale network. Send a request, ch
 
 ## Supported Agents
 
+One of them is enough. With two vendors, one reviews what the other wrote.
+
 | Agent | Main agent and team | One-off tasks | Release review |
 |---|:---:|:---:|:---:|
-| [Claude Code](https://code.claude.com) (required) | ✓ | ✓ | ✓ |
-| [Codex](https://developers.openai.com/codex) (optional) | ✓ | ✓ | ✓ |
-| [Any CLI over ACP](docs/guide.md#other-clis) | experimental | experimental | experimental |
+| [Claude Code](https://code.claude.com) | ✓ | ✓ | ✓ |
+| [Codex](https://developers.openai.com/codex) | ✓ | ✓ | ✓ |
+| The CLIs below | experimental | experimental | experimental |
+
+✓ tested with real accounts. Experimental: connected as the vendor documents it, not yet tested with a real account.
+
+- **From China:** Qwen Code, Kimi Code, CodeBuddy Code, TRAE CLI, Qoder CLI, MiniMax Code
+- **From elsewhere:** GitHub Copilot CLI, Antigravity, Gemini CLI, Grok Build (formerly Cursor), OpenCode, Muse Code, Devin CLI, Kiro CLI, Cline, Kilo Code, Factory Droid, Auggie, goose, Junie, Mistral Vibe, IBM Bob, GitLab Duo
+- **Any other:** each [CLI that speaks ACP](docs/guide.md#other-clis), by its command
 
 ## Before You Start
 

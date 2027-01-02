@@ -12,7 +12,7 @@ import { emitChange } from '../bus.ts';
 import { notLive, type Change } from '../changes.ts';
 import { config } from '../config.ts';
 import type { Db } from '../db/pool.ts';
-import { fileAt, git, liveRef } from '../git.ts';
+import { fetchOrigin, fileAt, git, liveRef } from '../git.ts';
 import { Trouble } from '../language.ts';
 import { onlyOwnPages } from '../origin.ts';
 import { currentOrg, paths, type Org } from '../project.ts';
@@ -295,7 +295,7 @@ export class Previews {
   }
 
   async #checkOut(repo: string, dir: string, live: string): Promise<void> {
-    await git(repo, 'fetch', 'origin', '--prune').catch(() => undefined); // without a network: as it was last known
+    await fetchOrigin(repo).catch(() => undefined); // without a network: as it was last known
     if (existsSync(dir)) return void (await git(dir, 'checkout', '--quiet', '--force', '--detach', live));
     await git(repo, 'worktree', 'prune');
     await git(repo, 'worktree', 'add', '--quiet', '--detach', dir, live);

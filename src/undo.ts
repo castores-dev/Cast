@@ -1,6 +1,6 @@
 import { releaseRange } from './changes.ts';
 import type { Db } from './db/pool.ts';
-import { deployCommit, ensureName, git } from './git.ts';
+import { deployCommit, ensureName, fetchOrigin, git } from './git.ts';
 import { Trouble } from './language.ts';
 import { paths, wordsIn } from './project.ts';
 import { getDirector, logEvent, sendMessage } from './store.ts';
@@ -25,7 +25,7 @@ export async function undoRelease(db: Db, projectId: string, card: number): Prom
   if (under.has(projectId)) throw new Trouble('Another release is being undone at this moment', '正在撤回，请稍候');
   under.add(projectId);
   try {
-    await git(repo, 'fetch', 'origin', '--prune');
+    await fetchOrigin(repo);
     const main = await git(repo, 'rev-parse', `origin/${into}`);
     if (!(await git(repo, 'merge-base', '--is-ancestor', range.sha, main).then(() => true, () => false)))
       throw new Trouble(`${into} does not hold this release any more`, `${into} 里已经没有这次上线的内容`);

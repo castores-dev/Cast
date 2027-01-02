@@ -174,13 +174,41 @@ test('from scratch: an ordinary folder with a first commit, and the rules of the
 });
 
 test('without quota the smallest ready-made team comes at once', async () => {
-  await recordRateLimit(db, 'claude', { status: 'rejected', sevenDay: { utilization: 1, resetsAt: new Date(Date.now() + 86400e3) } } as any);
+  const full = { status: 'rejected', sevenDay: { utilization: 1, resetsAt: new Date(Date.now() + 86400e3) } } as any;
+  await recordRateLimit(db, 'claude', full);
   const d = await look('folder', folder('later'));
+  assert.equal((await call(`/new-project/${d.id}/team`, { language: 'en' })).by, 'model', 'the next subscription answers instead');
+  await recordRateLimit(db, 'codex', full);
   const before = asked.length;
   const team = await call(`/new-project/${d.id}/team`, { language: 'en' });
   assert.deepEqual([team.by, team.because, team.leads.length, asked.length], ['template', 'quota', 1, before]);
   // the ready-made team goes through as well, its names in both languages
   assert.equal((await call(`/new-project/${d.id}/create`, agreed(team, { name: 'Later' }))).id, 'Later');
+});
+
+test('with one tool only, whichever it is, a project comes about as with any other', async () => {
+  const { noteAccount } = await import('../src/subscriptions.ts');
+  const { parse } = await import('yaml');
+  await db.query('DELETE FROM runtime_quota');
+  const account = (loggedIn: boolean) => ({ installed: loggedIn, loggedIn, plan: null });
+  const here = (id: string | null) => ['claude', 'codex'].forEach((x) => noteAccount(x, account(x === id)));
+  try {
+    here('codex');
+    const d = await look('folder', folder('only-codex'));
+    const team = await call(`/new-project/${d.id}/team`, { language: 'en' });
+    assert.deepEqual([team.by, team.archivist.runtime, team.archivist.model, team.leads[0].runtime], ['model', 'codex', null, 'codex']);
+    assert.deepEqual(team.subscriptions.map((s: any) => [s.id, s.ready]), [['claude', false], ['codex', true]]);
+    const made = await call(`/new-project/${d.id}/create`, agreed(team, { name: 'only-codex' }));
+    const { director, archivist, leads } = parse(readFileSync(join(config.projectsDir, `${made.id}.yaml`), 'utf8'));
+    assert.deepEqual([director.runtime, archivist.runtime, leads[0].runtime, leads[0].worker], [undefined, 'codex', 'codex', { runtime: 'codex' }]);
+
+    here(null);
+    const none = await look('folder', folder('nobody-yet'));
+    const ready = await call(`/new-project/${none.id}/team`, { language: 'en' });
+    assert.deepEqual([ready.by, ready.because], ['template', 'nobody'], 'it says what is missing, and the project can be made all the same');
+  } finally {
+    here('claude');
+  }
 });
 
 test('what cannot work is said in the first step, in both languages', async () => {

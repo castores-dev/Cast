@@ -47,6 +47,6 @@ if (args[0] === 'app-server') {
     const record = ([usage, sum]) => JSON.stringify({ type: 'token_usage_record', payload: { turn_id: turn, usage, turn_token_usage: sum } }) + '\n';
     writeFileSync(file, before + calls.map(record).join(''));
   }
-  say({ type: 'item.completed', item: { id: 'item_0', type: 'agent_message', text: 'done' } });
+  say({ type: 'item.completed', item: { id: 'item_0', type: 'agent_message', text: prompt.includes('QUESTION') ? 'Here:\n```json\n{"n": 7}\n```' : 'done' } });
   say({ type: 'turn.completed', usage: before ? tokens(16000, 60) : tokens(8000, 30) });
 }

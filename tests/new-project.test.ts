@@ -205,7 +205,7 @@ test('suggest: the program checks what the model says, asks once more, and has a
   assert.ok(r.leads[0].owns.includes('src/?id?/**'));
   assert.deepEqual(r.protect, ['src/server/**']);
   assert.match(first.seen[0].prompt, /加一个登录页[\s\S]+付款/);
-  assert.equal(first.seen[0].model, 'sonnet');
+  assert.equal(first.seen[0].size, 'plain');
 
   const cases: [string, any, RegExp][] = [
     ['a part nobody looks after', { ...good, leads: [person('web', all.slice(1))] }, /没有人管：\*/],

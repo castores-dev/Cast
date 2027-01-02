@@ -10,6 +10,12 @@ export async function git(cwd: string, ...args: string[]): Promise<string> {
   return stdout.trim();
 }
 
+// Somebody else may be fetching at the same moment, an agent in its worktree for one. Then one of the two goes again.
+export async function fetchOrigin(repoDir: string): Promise<void> {
+  const go = () => git(repoDir, 'fetch', 'origin', '--prune');
+  await go().catch((e) => (/cannot lock ref/.test(e.stderr) ? go() : Promise.reject(e)));
+}
+
 // A file as it is in one commit, untrimmed so line numbers hold; null if the commit has no such file.
 export async function fileAt(repoDir: string, sha: string, path: string): Promise<string | null> {
   const isFile = (await git(repoDir, 'ls-tree', sha, '--', path)).includes(' blob ');
@@ -33,7 +39,7 @@ export async function ensureClone(repoUrl: string, repoDir: string): Promise<voi
     mkdirSync(dirname(repoDir), { recursive: true });
     await exec('git', ['clone', ...CLONE_FLAGS, repoUrl, repoDir], { windowsHide: true });
   } else {
-    await git(repoDir, 'fetch', 'origin', '--prune');
+    await fetchOrigin(repoDir);
   }
   await ensureName(repoDir);
 }
@@ -78,7 +84,7 @@ export type BranchSummary = {
 };
 
 export async function summarizeBranch(repoDir: string, worktreeDir: string, branch: string, live: string): Promise<BranchSummary> {
-  await git(repoDir, 'fetch', 'origin', '--prune');
+  await fetchOrigin(repoDir);
   const sha = await git(repoDir, 'rev-parse', branch);
   const commits = (await git(repoDir, 'log', '--format=%h %s', `${live}..${branch}`)).split('\n').filter(Boolean);
   const files = (await git(repoDir, '-c', 'core.quotepath=false', 'diff', '--name-only', `${live}...${branch}`)).split('\n').filter(Boolean);
@@ -117,7 +123,7 @@ export async function noPushTo(repoDir: string): Promise<Record<string, string>>
 // Moves the branch `to` to exactly the commit the CEO approved. A plain (non-force) push
 // only succeeds as a fast-forward, so nothing on it can be overwritten.
 export async function deployCommit(repoDir: string, sha: string, to: string): Promise<string> {
-  await git(repoDir, 'fetch', 'origin', '--prune');
+  await fetchOrigin(repoDir);
   await git(repoDir, 'merge-base', '--is-ancestor', `origin/${to}`, sha).catch(() => {
     throw new Error(`${to} 在审批之后有了新提交，不能快进；需要主任先 rebase 再重新申请部署`);
   });

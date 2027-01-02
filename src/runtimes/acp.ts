@@ -6,6 +6,7 @@ import { extname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { ASK_TIMEOUT_MS, inWords, objectIn } from './ask.ts';
 import { FENCED } from './catalog.ts';
 import { agentEnv } from './env.ts';
 import { historyOf } from './history.ts';
@@ -15,7 +16,7 @@ import { cacheEnv, settingsAround, toolsInHome } from './room.ts';
 import { KEYCHAINS, SANDBOX_EXEC, seatbelt } from './seatbelt.ts';
 import { skillsOfHome, type OwnSkill } from './own-skills.ts';
 import { onWindows, start, stop } from './start.ts';
-import type { Account, Model, ProbeResult, RunOutcome, RunRequest, Runtime } from './types.ts';
+import type { Account, AskOutcome, AskRequest, Model, ProbeResult, RunOutcome, RunRequest, Runtime } from './types.ts';
 
 // Drives any command line tool that speaks the Agent Client Protocol (https://agentclientprotocol.com, version 1):
 // JSON-RPC, a message per line, over the standard input and output of the tool. One call = one one-shot agent, or
@@ -285,10 +286,12 @@ class Heard {
 export class AcpRuntime implements Runtime {
   private readonly command: readonly string[];
   private readonly home: string;
+  private readonly env: Record<string, string>;
 
-  constructor(command: readonly string[], home: string) {
+  constructor(command: readonly string[], home: string, env: Record<string, string> = {}) {
     this.command = command;
     this.home = home;
+    this.env = env;
   }
 
   // Starts the tool in its fence, and leaves nothing behind but the account's home directory.
@@ -313,7 +316,7 @@ export class AcpRuntime implements Runtime {
       const clean = Object.fromEntries(Object.entries(agentEnv()).filter(([k]) => !NOT_FOR_IT.test(k)));
       const ofGit = [process.env.GIT_CONFIG_GLOBAL, join(homedir(), '.gitconfig')].find((f) => f && existsSync(f)); // the home directory is another one
       const env: NodeJS.ProcessEnv = {
-        ...clean, ...(fenced && job.room && cacheEnv(job.room.cache)), ...job.env, ...homeEnv(this.home), TMPDIR: scratch, ...(onWindows && { TEMP: scratch, TMP: scratch }),
+        ...clean, ...(fenced && job.room && cacheEnv(job.room.cache)), ...job.env, ...this.env, ...homeEnv(this.home), TMPDIR: scratch, ...(onWindows && { TEMP: scratch, TMP: scratch }),
         // git and npm give up on a config they may not read
         ...(fenced ? { GIT_CONFIG_GLOBAL: '/dev/null', NPM_CONFIG_USERCONFIG: '/dev/null', ...(!job.room && { npm_config_cache: join(scratch, 'npm') }) } : ofGit && { GIT_CONFIG_GLOBAL: ofGit }),
       };
@@ -502,5 +505,12 @@ export class AcpRuntime implements Runtime {
     const out = await this.turn({ cwd: null, may: NOTHING, signal: AbortSignal.timeout(120_000) }, 'Reply with the single word ok.');
     const ok = Boolean(out.resultText) && !out.isError;
     return { ok, error: ok ? undefined : (out.error ?? 'no reply') };
+  }
+
+  // On the model that the tool takes by itself: what the others of its vendor are good for, it does not say.
+  async ask(req: AskRequest): Promise<AskOutcome> {
+    const out = await this.turn({ cwd: null, may: NOTHING, signal: AbortSignal.timeout(ASK_TIMEOUT_MS) }, inWords(req));
+    const data = out.isError ? null : objectIn(out.resultText);
+    return { data, error: data ? undefined : out.error || `no answer: ${(out.resultText ?? '').slice(0, 300)}`, costUsd: out.costUsd ?? 0 };
   }
 }

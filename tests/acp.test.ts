@@ -46,7 +46,7 @@ before(() => {
 });
 after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
-const runtime = (mode: string) => new AcpRuntime([tool, mode], join(dir, 'home'));
+const runtime = (mode: string) => new AcpRuntime([tool, mode], join(dir, 'home'), { ITS_SWITCH: 'on' });
 const run = (mode: string, o: Partial<RunRequest> = {}) => {
   const logPath = join(dir, `${mode}.jsonl`);
   return runtime(mode).run({
@@ -62,8 +62,8 @@ test('a tool that speaks ACP does a task: with its own home, in its worktree, an
   const seen = JSON.parse(out.resultText!);
   assert.match(seen.prompt, /PROJECT RULE[\s\S]*sandbox[\s\S]*THE ROLE[\s\S]*THE TASK/);
   assert.deepEqual(
-    [seen.model, seen.a, seen.env, seen.home, seen.homeOfCommand, seen.key, seen.edit, seen.fetch, seen.commit],
-    ['big', 'hello', 'refused: EPERM', 'written', 'refused: 1', 'none', 'yes', 'no', 'done'],
+    [seen.model, seen.a, seen.env, seen.home, seen.homeOfCommand, seen.key, seen.switch, seen.edit, seen.fetch, seen.commit],
+    ['big', 'hello', 'refused: EPERM', 'written', 'refused: 1', 'none', 'on', 'yes', 'no', 'done'],
   );
   assert.match(git(tree, 'log', '--oneline', 'coord/web-w1'), /b\n/);
   assert.deepEqual([out.contextTokens, out.costUsd, out.isError], [1234, 0.5, false]);
@@ -252,6 +252,13 @@ test('whether it is there and signed in, without a call to a model', { skip }, a
   assert.ok(!('standing' in newer) && !('sees' in newer));
   assert.deepEqual(await runtime('guess').probe(), { ok: true, error: undefined });
   assert.match((await runtime('limit').probe()).error!, /premium requests/);
+});
+
+test('a plain question: nothing is allowed, the shape of the answer goes along in words', { skip }, async () => {
+  const q = { size: 'plain' as const, system: 'SYSTEM', prompt: 'PROMPT', schema: { type: 'object', required: ['n'] } };
+  assert.deepEqual((await runtime('ask').ask(q)).data, { allowed: 'no', schema: true, last: 'PROMPT' });
+  assert.match((await runtime('limit').ask(q)).error!, /premium requests/);
+  assert.match((await runtime('no-such-mode').ask(q)).error!, /./);
 });
 
 test('its models, with the one it starts with, without a call to a model', { skip }, async () => {

@@ -15,6 +15,6 @@ const ADAPTERS: Record<string, (signIn: Record<string, string>) => Runtime> = {
 // What drives this subscription.
 export function runtimeFor(id: string): Runtime {
   const vendor = vendorOf(id);
-  const { acp } = specOf(vendor);
-  return acp ? new AcpRuntime(acp, homeOf(id)!) : ADAPTERS[vendor](accountEnv(id));
+  const { acp, env } = specOf(vendor);
+  return acp ? new AcpRuntime(acp, homeOf(id)!, env) : ADAPTERS[vendor](accountEnv(id));
 }

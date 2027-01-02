@@ -60,6 +60,14 @@ test('a review goes to another vendor than the author’s; before a release to n
   assert.deepEqual(await go('review', { author: 'claude', onlyOthers: true }), ['codex', 'claude: same-vendor, codex: limit', 'waits']);
 });
 
+test('a tool that is not on this computer is not spoken of: the card then says that there is no other vendor', async () => {
+  subs.noteAccount('claude', { installed: true, loggedIn: false, plan: null });
+  assert.deepEqual(await go('review', { author: 'codex', onlyOthers: true }), [null, 'claude: signed-out, codex: same-vendor']);
+  subs.noteAccount('claude', { installed: false, loggedIn: false, plan: null });
+  assert.deepEqual(await go('review', { author: 'codex', onlyOthers: true }), [null, 'codex: same-vendor']);
+  assert.deepEqual(await go('code'), ['codex', '']);
+});
+
 test('a tool that nobody knows yet: added by its command, tried after the ones that surely can, and remembered', async () => {
   const id = addRuntime('  some-agent --acp "a b" ', 'Some Agent');
   assert.deepEqual([id, runtimes()[id].acp, isRuntime(id), specOf(id).label], ['someagent', ['some-agent', '--acp', 'a b'], true, 'Some Agent']);

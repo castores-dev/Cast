@@ -59,6 +59,7 @@ const TURNS = {
       home: attempt(() => writeFileSync(`${process.env.HOME}/state`, 'x') ?? 'written'),
       homeOfCommand: attempt(() => execFileSync('/bin/cat', [`${process.env.HOME}/state`], { stdio: 'pipe' })),
       key: process.env.OTHER_API_KEY ?? 'none',
+      switch: process.env.ITS_SWITCH ?? 'none',
       edit: (await may('edit')).outcome.optionId,
       fetch: (await may('fetch')).outcome.optionId,
       commit: attempt(() => (writeFileSync('b.txt', 'b\n'), execFileSync('git', ['add', 'b.txt'], { stdio: 'pipe' }), execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'b'], { stdio: 'pipe' }), 'done')),
@@ -106,6 +107,11 @@ const TURNS = {
   },
   async guess() {
     say('{"status":"done","summary":"I remember it"}');
+    return { stopReason: 'end_turn' };
+  },
+  async ask({ text }) {
+    const allowed = (await may('execute')).outcome.optionId;
+    say(`Here: {"allowed": "${allowed}", "schema": ${text.includes('"required":["n"]')}, "last": "${text.split('\n').at(-1)}"}`);
     return { stopReason: 'end_turn' };
   },
   async picture() {

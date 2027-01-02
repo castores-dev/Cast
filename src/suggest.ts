@@ -7,16 +7,16 @@ import type { Scan } from './scan.ts';
 // Which team suits a project: the program looks at it (scan.ts), a model suggests,
 // the program checks. Whenever that does not work out, it is the smallest ready-made team instead.
 
-export const ADVISER = 'sonnet'; // haiku tends to suggest more people than there is work for
 export const MAX_ANSWER = 2000; // characters of what the CEO writes in one field
 const MOST = 3; // small at first: adding somebody later is easier than letting them go
 
 export type Pace = 'save' | 'normal' | 'fast';
 export type Wishes = { goal: string; careful: string; pace: Pace; language: Language };
+type Newcomer = Omit<Person, 'runtime' | 'model'>; // on which subscription is not the model's to say
 export type Suggestion = {
   by: 'model' | 'template';
-  because?: 'quota' | 'failed'; // why it is the ready-made team
-  leads: Person[];
+  because?: 'quota' | 'failed' | 'nobody'; // why it is the ready-made team; nobody: no tool that can lead one is signed in
+  leads: Newcomer[];
   protect: string[]; // globs of what must never go wrong
   why: string;
   grow: string;
@@ -78,23 +78,24 @@ function wrong(a: Answer, s: Scan | null): string[] {
 
 const newcomer = { reports_to: 'director', notes: '', allow_network: false, max_workers: 2, effort: null };
 
-export function readyMade(because: 'quota' | 'failed', costUsd = 0): Suggestion {
+export function readyMade(because: 'quota' | 'failed' | 'nobody', costUsd = 0): Suggestion {
   return { by: 'template', because, leads: orgTemplates()[0].leads, protect: [], why: '', grow: '', costUsd };
 }
 
-export async function suggest(ask: Ask, s: Scan | null, w: Wishes, model = ADVISER): Promise<Suggestion> {
+// The smallest models tend to suggest more people than there is work for.
+export async function suggest(ask: Ask, s: Scan | null, w: Wishes): Promise<Suggestion> {
   const project = s && { files: s.files, commits: s.commits, languages: s.languages, parts: s.parts.map(({ globs: _g, ...p }) => p), together: s.together };
   const prompt = JSON.stringify({ ceo: { 想让团队做什么: w.goal || '（没写）', 绝对不能出错的部分: w.careful || '（没写）' }, project: project ?? '还没有文件，从零开始' }, null, 1);
   let [costUsd, again] = [0, ''];
   for (let attempt = 1; attempt <= 2; attempt++) {
-    const r = await ask({ model, system: system(w, s), prompt: prompt + again, schema: schemaFor(w.language) });
+    const r = await ask({ size: 'plain', system: system(w, s), prompt: prompt + again, schema: schemaFor(w.language) });
     costUsd += r.costUsd;
     if (!r.data) return readyMade('failed', costUsd); // not signed in, no network, out of quota: asking again changes nothing
     const a = answerSchema.safeParse(r.data);
     const problems = a.success ? wrong(a.data, s) : a.error.issues.slice(0, 5).map((i) => `${i.path.join('.')}：${i.message}`);
     if (a.success && !problems.length) {
       const globs = (ids: string[]) => ids.flatMap((id) => s?.parts.find((p) => p.id === id)?.globs ?? []);
-      const leads = a.data.leads.map((l) => ({ ...newcomer, ...l, owns: globs(l.owns), runtime: 'claude', model: null }));
+      const leads = a.data.leads.map((l) => ({ ...newcomer, ...l, owns: globs(l.owns) }));
       return { by: 'model', leads, protect: globs(a.data.careful), why: a.data.why, grow: a.data.grow, costUsd };
     }
     again = `\n\n你上一次的回答：\n${JSON.stringify(r.data)}\n\n要改的地方：\n${problems.map((p) => `- ${p}`).join('\n')}`;

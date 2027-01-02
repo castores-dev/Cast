@@ -8,7 +8,7 @@ const DO = {};
 const BIND = {};
 const PAGE_GROUPS = [['tasks', 'changes', 'ctx', 'members', 'rights', 'stats'], ['subs', 'skills', 'projects', 'general']]; // of the open project, of all
 const UNDER = { tests: 'stats', reports: 'stats' }; // pages that are reached from another one
-const ALONE = ['projects', 'general']; // what there is before the first project
+const ALONE = ['subs', 'projects', 'general']; // what there is before the first project
 
 const pressed = (yes) => `aria-pressed="${Boolean(yes)}"`;
 const pickOne = (name, choices, value, label) => `<div class="pick" role="group" aria-label="${esc(label)}">${choices.map(([v, text]) => `<button type="button" data-do="${name}" data-v="${esc(v)}" ${pressed(String(v) === String(value))}>${text}</button>`).join('')}</div>`;
@@ -18,7 +18,7 @@ let openMenu = '';
 function menu(name, choices, value, label, own = '') {
   const open = openMenu === name;
   const now = choices.find(([v]) => String(v) === String(value))?.[1] ?? value;
-  return `<div class="menu"><button type="button" data-do="menu" data-v="${esc(name)}" aria-expanded="${open}" aria-label="${esc(label)}: ${esc(now)}"><span>${esc(now)}</span></button>${open ? `<ul>${choices.map(([v, text]) => `<li><button type="button" data-do="${esc(name)}" data-v="${esc(v)}" ${pressed(String(v) === String(value))}>${esc(text)}</button></li>`).join('')}${own ? `<li><input data-own="${esc(name)}" placeholder="${esc(own)}" aria-label="${esc(own)}" autocomplete="off" spellcheck="false"></li>` : ''}</ul>` : ''}</div>`;
+  return `<div class="menu"><button type="button" data-do="menu" data-v="${esc(name)}" aria-expanded="${open}" aria-label="${esc(label)}: ${esc(now)}"><span>${esc(now)}</span></button>${open ? `<ul>${choices.map(([v, text]) => (v === null ? `<li class="of">${esc(text)}</li>` : `<li><button type="button" data-do="${esc(name)}" data-v="${esc(v)}" ${pressed(String(v) === String(value))}>${esc(text)}</button></li>`)).join('')}${own ? `<li><input data-own="${esc(name)}" placeholder="${esc(own)}" aria-label="${esc(own)}" autocomplete="off" spellcheck="false"></li>` : ''}</ul>` : ''}</div>`;
 }
 const input = (bind, value, hint = '', label = hint, more = '') => `<input data-bind="${esc(bind)}" value="${esc(value)}" placeholder="${esc(hint)}" aria-label="${esc(label)}" autocomplete="off" ${more}>`;
 const area = (bind, value, rows, hint = '', label = hint) => `<textarea data-bind="${esc(bind)}" rows="${rows}" placeholder="${esc(hint)}" aria-label="${esc(label)}">${esc(value)}</textarea>`;
@@ -340,7 +340,7 @@ const ACCESS = {
     const byRule = {
       win32: t('在 Windows 上，系统不会阻止命令打开项目外的文件，只靠规则约束。需要更严格时，选择“只运行指定的命令”。'),
       linux: t('在 Linux 上，只有 Claude Code 能阻止命令打开项目外的文件，并且需要安装 bubblewrap 和 socat；其他工具只靠规则约束。'),
-    }[(state ?? setup.basics).system];
+    }[ground().system];
     return byRule ? t('可以改代码、运行任何命令、联网和提交，不使用项目外的文件。') + byRule : t('可以改代码、运行任何命令、联网和提交，但打不开项目外的文件。');
   },
   listed: () => t('只能读写项目文件、使用 Git，以及运行下面的命令。需要其他命令时会请你确认。'),
@@ -406,20 +406,23 @@ PAGES.stats = {
 const OTHER = 'other'; // a tool that is not on the list, by the command that starts it
 const newAccount = { vendor: null, name: '', command: '' };
 const names = {}; // what is being typed as the name of a subscription
-const vendorOf = (s) => state.runtimes[s.vendor];
+const vendorOf = (s) => ground().runtimes[s.vendor];
 // The model and the effort that it really runs with: what has been chosen, else what the tool takes by itself.
 const modelOf = (s, id) => s?.models.find((m) => (id ? m.id === id || m.is === id : m.usual));
 const modelText = (s, id, effort) => [modelOf(s, id)?.label ?? (id || t('默认模型')), effort || modelOf(s, id)?.effort].filter(Boolean).join(' · ');
 const usualText = (what) => (what ? t('默认（{what}）', { what }) : t('默认'));
-const usersOf = (s) => s.agents.map((title) => state.agents.find((a) => a.title === title)).filter(Boolean);
+const usersOf = (s) => s.agents.map((title) => state?.agents.find((a) => a.title === title)).filter(Boolean);
 const namesOf = (s) => usersOf(s).map(titleOf).join(COMMA);
+const manual = (tool) => `<a href="${esc(tool.site)}" target="_blank" rel="noopener">${t('安装说明')}</a>`;
 // How to sign in, for an account that is not; nothing while all is well.
 function connection(s) {
   const a = accounts?.[s.id];
+  const { within } = vendorOf(s); // where the command only opens the tool
   const { trouble, fix } = troubleOf(s);
+  if (a && !a.installed && vendorOf(s).site) return setting(t('未安装'), manual(vendorOf(s)));
   if (!a?.installed || (a.loggedIn && !trouble)) return '';
   if (trouble && !fix) return setting(t('无法启动'), '', `${s.broken ? `${t('稍后自动重试。如果一直无法启动，请更新或重新安装这个工具。')}<br>` : ''}<code>${esc(trouble)}</code>`);
-  return setting(fix ? t('在终端设置隔离，需要管理员确认') : t('在终端登录'), btn('copy-login', t('复制'), s.id), `<code>${esc(fix ?? s.login)}</code>`);
+  return setting(fix ? t('在终端设置隔离，需要管理员确认') : t('在终端登录'), btn('copy-login', t('复制'), s.id), `<code>${esc(fix ?? s.login)}</code>${fix || within === undefined ? '' : `<br>${within ? t('打开后输入 {word}', { word: `<code>${esc(within)}</code>` }) : t('打开后按提示登录')}`}`);
 }
 DO['copy-login'] = async (id) => {
   await navigator.clipboard.writeText(troubleOf(subscription(id)).fix ?? subscription(id).login);
@@ -445,7 +448,7 @@ function canHtml(s, words) {
 }
 const CREW = 4;
 // the main agent goes from one to the next, so it is with the one it is on now
-const crewOf = (s) => [...(state.main.now === s.id ? [director()] : []), ...usersOf(s)];
+const crewOf = (s) => [...(state?.main.now === s.id ? [director()] : []), ...usersOf(s)];
 function crewHtml(s) {
   const all = crewOf(s);
   const seen = all.length > CREW ? all.slice(0, CREW - 1) : all;
@@ -470,6 +473,7 @@ function routeText(w) {
 PAGES.subs = {
   title: () => t('订阅'),
   async load() {
+    if (!state) await loadBasics();
     accounts = await api('/accounts').catch(() => ({}));
     renderDials();
     await loadSkills();
@@ -478,6 +482,7 @@ PAGES.subs = {
     if (id) opened.add(`sub-${id}`);
   },
   html() {
+    if (!ground()) return heading(t('订阅'));
     const top = topSubs();
     const row = (s, i, all) => {
       const key = `sub-${s.id}`;
@@ -486,11 +491,11 @@ PAGES.subs = {
       const rest = restingWhy(s);
       const facts = [s.name === vendorOf(s).label ? '' : vendorOf(s).label, at ?? (plan && plan[0].toUpperCase() + plan.slice(1)), rest || (s.use === 'review' ? t('仅审查') : ''), win.map((w) => `${w.name} ${pct(w.used)}`.replaceAll(' ', '\u00a0')).join(' · ') || (rest ? '' : t('未提供用量'))].filter(Boolean).join(' · ');
       const uses = [['full', t('正常使用')], ...(s.agents.length ? [] : [['review', t('仅审查')]]), ['off', t('停用')]]; // what agents run on cannot be kept for reviews
-      const limits = s.use === 'off' || (vendorOf(s).command && !win.length) ? [] : limitsOf(s);
+      const limits = !state || s.use === 'off' || (vendorOf(s).command && !win.length) ? [] : limitsOf(s);
       const inside = !opened.has(key) ? '' : `<div class="o-in">
         ${connection(s)}
         ${setting(t('名称'), `<input class="name" data-bind="sub-name:${esc(s.id)}" data-leave="rename" value="${esc(names[s.id] ?? s.name)}" placeholder="${esc(vendorOf(s).label)}" maxlength="24" aria-label="${t('名称')}" autocomplete="off" spellcheck="false">`)}
-        ${setting(t('用途'), pickOne(`use:${s.id}`, uses, s.use, t('用途')))}
+        ${state ? setting(t('用途'), pickOne(`use:${s.id}`, uses, s.use, t('用途'))) : '' /* each project has its own */}
         ${limits.map((w) => limitHtml(s, w)).join('')}
         ${setting(t('能力'), canHtml(s, true))}
         ${modelOf(s) ? setting(t('默认模型'), `<code>${esc(modelText(s))}</code>`) : ''}
@@ -499,16 +504,19 @@ PAGES.subs = {
         ${s.extra ? `<div class="s-end">${btn('remove-sub', t('移除账号'), s.id)}</div>` : ''}</div>`;
       return `<section class="o-row${top.includes(s) ? ' top' : ''}${rest ? ' off' : ''}" data-id="${esc(s.id)}"${s.use === 'off' ? '' : ' data-on'}>${all.length > 1 ? `<button type="button" class="grip" data-grip="${esc(s.id)}" title="${t('拖动排序')}" aria-label="${esc(t('调整 {name} 的顺序：第 {i} 位，共 {n} 位，按上下键移动', { name: s.name, i: i + 1, n: all.length }))}">${ic('grip')}</button>` : '<span></span>'}<button type="button" data-do="fold" data-v="${esc(key)}" aria-expanded="${opened.has(key)}"><span class="o-dial">${dialSvg(win)}</span><span><b>${esc(s.name)}${vendorOf(s).untried ? `<i>${t('实验性')}</i>` : ''}</b><small>${esc(facts)}</small></span>${canHtml(s)}${crewHtml(s)}</button>${inside}</section>`;
     };
-    return heading(t('订阅'), btn('adding', adding ? t('取消') : t('添加账号'))) + (adding ? addHtml() : '') + `<div id="subs-list">${state.subscriptions.map(row).join('')}</div>`;
+    return heading(t('订阅'), btn('adding', adding ? t('取消') : t('添加账号'))) + (adding ? addHtml() : '') + `<div id="subs-list">${ground().subscriptions.map(row).join('')}</div>`;
   },
 };
 let adding = false;
 function addHtml() {
-  const tools = Object.entries(state.runtimes).filter(([, r]) => r.offered !== false);
-  const vendors = tools.map(([id, r]) => [id, r.here === false ? t('{cli}（未安装）', { cli: r.label }) : r.label]);
-  if (tools.some(([, r]) => r.command)) vendors.push([OTHER, t('其他 CLI')]);
-  newAccount.vendor ??= vendors[0][0];
-  return `<div class="s-add"><div class="s-mix">${menu('vendor', vendors, newAccount.vendor, t('选择 CLI'))}${newAccount.vendor === OTHER ? input('command', newAccount.command, t('启动命令，例如：goose acp'), t('启动命令'), 'data-enter="add-sub"') : ''}${input('account-name', newAccount.name, t('名称，可留空'), t('名称'), 'maxlength="24" data-enter="add-sub"')}${btn('add-sub', t('添加'), '', 'main')}</div></div>`;
+  const tools = Object.entries(ground().runtimes).filter(([, r]) => r.offered !== false).sort(([, a], [, b]) => a.label.localeCompare(b.label, 'en'));
+  const gone = ([id, r]) => (r.here ?? accounts?.[id]?.installed) === false;
+  const missing = tools.filter(gone);
+  const vendors = tools.filter((x) => !gone(x)).concat(tools.some(([, r]) => r.command) ? [[OTHER, { label: t('其他 CLI') }]] : [], missing.length ? [[null, { label: t('未安装') }]] : [], missing).map(([id, r]) => [id, r.label]);
+  // most likely the tool that is on this computer and not connected yet
+  newAccount.vendor ??= (tools.find(([id, r]) => r.here && !ground().subscriptions.some((s) => s.vendor === id)) ?? tools[0])[0];
+  const lacks = missing.find(([id]) => id === newAccount.vendor)?.[1];
+  return `<div class="s-add"><div class="s-mix">${menu('vendor', vendors, newAccount.vendor, t('选择 CLI'))}${newAccount.vendor === OTHER ? input('command', newAccount.command, t('启动命令，例如：npx -y amp-acp'), t('启动命令'), 'data-enter="add-sub"') : ''}${input('account-name', newAccount.name, t('名称，可留空'), t('名称'), 'maxlength="24" data-enter="add-sub"')}${btn('add-sub', t('添加'), '', 'main')}</div>${lacks?.site ? `<p class="s-note">${t('未安装')} · ${manual(lacks)}</p>` : ''}</div>`;
 }
 DO.adding = () => {
   adding = !adding;
@@ -581,8 +589,8 @@ const order = (() => {
   let saves = 0;
   async function save() {
     const ids = rows().map((r) => r.dataset.id);
-    if (ids.join() === state.subscriptions.map((s) => s.id).join()) return;
-    state.subscriptions = ids.map((id) => subscription(id));
+    if (ids.join() === ground().subscriptions.map((s) => s.id).join()) return;
+    ground().subscriptions = ids.map((id) => subscription(id));
     body.shown = null;
     Settings.draw(true);
     renderDials();

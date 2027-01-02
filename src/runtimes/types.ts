@@ -86,8 +86,9 @@ export type Account = {
   held?: { can?: Can; trouble?: string; fix?: string; listed?: true };
 };
 
-// One question to a model without tools, with the answer in the shape of a JSON schema.
-export type AskRequest = { model: string; system: string; prompt: string; schema: object };
+// One question to a model without tools, with the answer in the shape of a JSON schema. `small`: the vendor's cheapest
+// model will do; `plain`: the one for everyday work.
+export type AskRequest = { size: 'small' | 'plain'; system: string; prompt: string; schema: object };
 export type AskOutcome = { data: any; error?: string; costUsd: number };
 export type Ask = (req: AskRequest) => Promise<AskOutcome>;
 
@@ -106,6 +107,6 @@ export interface Runtime {
   models?(): Promise<Model[]>;
   // The skills it brings along, as an agent would find them. Calls no model.
   skills?(): Promise<OwnSkill[]>;
-  // A plain question (AskRequest); adapters that cannot do this leave it out.
+  // A plain question (AskRequest); every adapter can (ask.ts), only a test's may not.
   ask?: Ask;
 }

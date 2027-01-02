@@ -4,7 +4,7 @@ import type { Language } from './language.ts';
 import { pauseLimits, runtimeUse, type LeadConfig, type Org } from './project.ts';
 import { canStart, listQuota } from './quota.ts';
 import { specOf } from './runtimes/catalog.ts';
-import { brokenWhy, canDo, canSee, hasModel, isSignedIn, listSubscriptions, nameOf, sameMaker, vendorOf } from './subscriptions.ts';
+import { brokenWhy, canDo, canSee, hasModel, isSignedIn, isThere, listSubscriptions, nameOf, sameMaker, vendorOf } from './subscriptions.ts';
 
 // Which subscription does a piece of work. Whoever hands it out says what kind of work it is; from there on the
 // user's own order decides: the first subscription from the top that can do this kind, is switched on, signed in
@@ -42,7 +42,7 @@ export async function route(db: Db, org: Org, kind: Kind, opts: Options = {}): P
     if (canDo(id, kind, access) === false || (opts.sees && canSee(id) === false)) return 'cannot';
     return canStart(quota.get(id), pauseLimits(org, id)) ? null : 'limit';
   };
-  const all = listSubscriptions().map((s) => ({ id: s.id, why: passed(s.id), known: canDo(s.id, kind, access) === true }));
+  const all = listSubscriptions().filter((s) => isThere(s.id)).map((s) => ({ id: s.id, why: passed(s.id), known: canDo(s.id, kind, access) === true }));
   const same = (id: string) => opts.author !== undefined && sameMaker(id, opts.author);
   const free = all.filter((s) => !s.why && !(opts.onlyOthers && same(s.id)));
   // of those that are free: another vendor before the author's own, one that surely can before one that may

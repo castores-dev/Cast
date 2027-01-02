@@ -38,13 +38,13 @@ function pictureOf(name, big) {
 }
 
 // what can carry a member of the team: the vendors whose tool can go on with a session, and what is in use already
-const standing = (now) => (state ?? setup.basics).subscriptions.filter((s) => s.id === now || (s.use !== 'off' && (state ?? setup.basics).runtimes[s.vendor].standing));
+const standing = (now) => ground().subscriptions.filter((s) => s.id === now || (s.use !== 'off' && s.leads));
 // The main agent may have none of its own (null): then it takes the first on the list that can carry it.
-const leading = () => (state ?? setup.basics).subscriptions.filter((s) => s.leads && s.use === 'full');
-const itsOwn = (p) => p.runtime ?? leading()[0]?.id ?? (state ?? setup.basics).subscriptions[0].id;
-const mainChoices = (now) => [['', t('自动（{name}）', { name: subName(itsOwn({ runtime: null })) })], ...(state ?? setup.basics).subscriptions.filter((s) => s.id === now || (s.leads && s.use === 'full')).map((s) => [s.id, s.name])];
-const runtimeOf = (p) => (state ?? setup.basics).runtimes[subscription(itsOwn(p))?.vendor ?? p.runtime];
-const accountOf = (p) => (state ?? setup.basics).subscriptions.find((s) => s.id === itsOwn(p));
+const leading = () => ground().subscriptions.filter((s) => s.leads && s.use === 'full');
+const itsOwn = (p) => p.runtime ?? (leading().find((s) => s.ready) ?? leading()[0])?.id ?? ground().subscriptions[0].id;
+const mainChoices = (now) => [['', t('自动（{name}）', { name: subName(itsOwn({ runtime: null })) })], ...ground().subscriptions.filter((s) => s.id === now || (s.leads && s.use === 'full')).map((s) => [s.id, s.name])];
+const runtimeOf = (p) => ground().runtimes[subscription(itsOwn(p))?.vendor ?? p.runtime];
+const accountOf = (p) => ground().subscriptions.find((s) => s.id === itsOwn(p));
 const runsOn = (p) => `${subName(itsOwn(p))} · ${modelText(accountOf(p), p.model, p.effort)}`;
 
 function rowsHtml() {
@@ -230,7 +230,7 @@ DO['bring-back'] = (name) => {
 const inLanguage = ({ en, ...p }, language) => (language === 'en' ? { ...p, ...en } : { ...p, en });
 DO.template = (id) => {
   const all = team();
-  const runtime = all.fresh ? all.archivist.runtime : (standing().find((s) => s.use === 'full') ?? standing()[0]).id;
+  const runtime = all.fresh ? all.archivist.runtime : itsOwn({ runtime: null });
   all.leads = all.templates.find((x) => x.id === id).leads.map((l) => (beforeOf(l.name) ? { ...structuredClone(beforeOf(l.name)), reports_to: l.reports_to } : { ...inLanguage(structuredClone(l), all.language ?? LANG), runtime }));
   Settings.top();
 };

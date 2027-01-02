@@ -11,11 +11,14 @@ import type { Db } from './db/pool.ts';
 import { clear, move } from './files.ts';
 import { CLONE_FLAGS, ensureName, git } from './git.ts';
 import { Trouble, wordsFor, type Language } from './language.ts';
-import { entryOf, firstTeam, orgTemplates } from './org-edit.ts';
-import { ACCESS, accountFor, initProject, listOrgIds, loadOrg, parseOrg, paths, wordsIn, type LeadConfig, type Org, type Access } from './project.ts';
+import { firstFor } from './main-agent.ts';
+import { entryOf, firstTeam, orgTemplates, workersFor } from './org-edit.ts';
+import { ACCESS, initProject, listOrgIds, loadOrg, parseOrg, paths, wordsIn, type LeadConfig, type Org, type Access } from './project.ts';
+import { specOf } from './runtimes/catalog.ts';
 import { onWindows } from './runtimes/start.ts';
 import { commandsOf, KITS, scan, type Scan } from './scan.ts';
 import { getDirector, listProjects, requestWake } from './store.ts';
+import { vendorOf } from './subscriptions.ts';
 import { MAX_ANSWER, type Pace } from './suggest.ts';
 
 // A new project, from the dashboard or with `npm run new-project`: find it (locate), take a copy and look at
@@ -184,13 +187,13 @@ async function needsMain(repo: string, folder?: string): Promise<void> {
 
 // ---- the project's file -------------------------------------------------------------------
 
-type Rules = Pick<Org, 'disabled_runtimes' | 'review_only_runtimes'> & { limits: Pick<Org['limits'], 'pause_at_utilization' | 'pause_at_weekly_utilization' | 'by_runtime'>; runtime: string };
-const FIRST_RULES: Rules = { limits: { pause_at_utilization: 1, pause_at_weekly_utilization: 1, by_runtime: {} }, disabled_runtimes: [], review_only_runtimes: [], runtime: 'claude' };
+type Rules = Pick<Org, 'disabled_runtimes' | 'review_only_runtimes'> & { limits: Pick<Org['limits'], 'pause_at_utilization' | 'pause_at_weekly_utilization' | 'by_runtime'> };
+const FIRST_RULES: Rules = { limits: { pause_at_utilization: 1, pause_at_weekly_utilization: 1, by_runtime: {} }, disabled_runtimes: [], review_only_runtimes: [] };
 // How much of which subscription may be used: as in the project the CEO is coming from.
 function rulesLike(project: string | undefined): Rules {
   if (!project || !listOrgIds().includes(project)) return FIRST_RULES;
-  const { limits, disabled_runtimes, review_only_runtimes, director } = loadOrg(project);
-  return { limits, disabled_runtimes, review_only_runtimes, runtime: accountFor(loadOrg(project), 'claude', 'work', director.runtime) };
+  const { limits, disabled_runtimes, review_only_runtimes } = loadOrg(project);
+  return { limits, disabled_runtimes, review_only_runtimes };
 }
 
 // Inside the project an agent may do anything; what is outside stays closed until the user opens it, here or later.
@@ -240,7 +243,13 @@ ${yaml(c.people)}
 `;
 }
 
-const heads = (language: Language) => (language === 'en' ? { director: { title: 'Director' }, archivist: { title: 'Archivist', model: 'claude-opus-5-6' } } : { director: { title: '总监' } });
+// Who is always there. The main agent has no subscription of its own to begin with: it takes whichever is on top
+// (main-agent.ts). The archivist, who condenses what everybody goes by, gets the strong model where the vendor has one.
+const heads = (language: Language, runtime: string) => {
+  const model = specOf(vendorOf(runtime)).hard;
+  const [director, archivist] = language === 'en' ? ['Director', 'Archivist'] : ['总监', '档案员'];
+  return { director: { title: director }, archivist: { title: archivist, runtime, ...(model && { model }) } };
+};
 
 // A ready-made team, with titles and duties in the language of the agents.
 export type NewProject = { id: string; repo: string; team: string; language: Language };
@@ -251,8 +260,9 @@ export function projectFile({ id, repo, team, language }: NewProject, commands: 
     throw new Trouble(`There is no team called ${team}. There are: ${all}`, `没有叫 ${team} 的团队。可以选：${all}`);
   }
   const english = language === 'en';
-  const leads = template.leads.map(({ en, ...l }) => entryOf({ ...l, ...(english ? en : { en }), runtime: undefined, model: undefined, effort: undefined, worker: { runtime: 'claude', model: 'sonnet' } } as unknown as LeadConfig));
-  return fileOf({ id, name: id, repo, language, goal: '', careful: '', atOnce: 2, protect: [], commands, rules: FIRST_RULES, permissions: AT_FIRST, people: { ...heads(language), leads } });
+  const runtime = firstFor({ ...FIRST_RULES, permissions: AT_FIRST, director: {} });
+  const leads = template.leads.map(({ en, ...l }) => entryOf({ ...l, ...(english ? en : { en }), runtime, model: undefined, effort: undefined, worker: workersFor(runtime) } as unknown as LeadConfig));
+  return fileOf({ id, name: id, repo, language, goal: '', careful: '', atOnce: 2, protect: [], commands, rules: FIRST_RULES, permissions: AT_FIRST, people: { ...heads(language, runtime), leads } });
 }
 
 // ---- setting it up ------------------------------------------------------------------------
@@ -391,24 +401,25 @@ function agreedFile(id: string, repo: string, like: string | undefined, a: Parti
     commands: commandsOf((Array.isArray(a.kits) ? a.kits : []).filter((k) => known.includes(k))),
     rules: rulesLike(like),
     permissions: { ...AT_FIRST, ...(a.access && ACCESS.includes(a.access) && { access: a.access }) },
-    people: { ...heads(language), leads: [{ name: 'builder', title: 'x' }] },
+    people: { ...heads(language, headsFor(language, like).runtime), leads: [{ name: 'builder', title: 'x' }] },
   };
   const team = firstTeam(parseOrg(fileOf(base)), a.team ?? {});
   const head = ({ title, runtime, model, effort }: Pick<Org['director'], 'title' | 'runtime' | 'model' | 'effort'>) => ({ title, ...(runtime && { runtime }), ...(model && { model }), ...(effort && { effort }) });
   return fileOf({ ...base, people: { director: head(team.director), archivist: head(team.archivist), leads: team.leads.map(entryOf) } });
 }
 
-// What the page starts the team from: who is always there, on the subscription that is free for work. The main agent
-// has none of its own to begin with: it takes whichever is on top (main-agent.ts).
+// What the page starts the team from, and the subscription for everybody in it.
 export function headsFor(language: Language, like?: string) {
-  const { runtime } = rulesLike(like);
-  const run = { runtime, model: null, effort: null };
-  return language === 'en'
-    ? { director: { title: 'Director', ...run, runtime: null }, archivist: { title: 'Archivist', ...run, model: 'claude-opus-5-6' } }
-    : { director: { title: '总监', ...run, runtime: null }, archivist: { title: '档案员', ...run, model: 'claude-opus-5-6' } };
+  const runtime = firstFor({ ...rulesLike(like), permissions: AT_FIRST, director: like && listOrgIds().includes(like) ? loadOrg(like).director : {} });
+  const { director, archivist } = heads(language, runtime);
+  return { runtime, director: { ...director, runtime: null, model: null, effort: null }, archivist: { model: null, ...archivist, effort: null } };
 }
+const firstPeople = (like: string | undefined) => {
+  const { runtime, ...people } = headsFor('zh', like);
+  return { ...people, leads: [{ name: 'builder', title: 'x', runtime }] };
+};
 // A project as it would be, for the question whether its subscription may be used now.
-export const orgLike = (like: string | undefined): Org => parseOrg(agreedFile('new', 'new', like, { language: 'zh', team: { ...headsFor('zh', like), leads: [{ name: 'builder', title: 'x', runtime: 'claude' }] } }));
+export const orgLike = (like: string | undefined): Org => parseOrg(agreedFile('new', 'new', like, { language: 'zh', team: firstPeople(like) }));
 
 async function freeId(db: Db, name: string): Promise<string> {
   const slug = name.normalize('NFKD').replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);

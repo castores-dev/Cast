@@ -13,14 +13,14 @@ import { answerSchema, checkAnswer, formatIssues, type Answer } from './decision
 import { applyOrg, orgDraft, orgTemplates, OrgChanged, planOrg, type Plan } from './org-edit.ts';
 import { DIRECTOR, MAX_LEVELS } from './org-tree.ts';
 import { liveRef } from './git.ts';
-import { mainNow, mainOrder } from './main-agent.ts';
+import { mainNow, mainOrder, someoneLeads } from './main-agent.ts';
 import { shaOf } from './org-code.ts';
-import { agentSettings, agentsOn, currentOrg, initProject, listOrgIds, loadOrg, mayStart, paths, pauseLimits, roles, roleWords, runtimeUse, saveAgentSettings, savePermissions, saveSubscription, wordsIn, type Org } from './project.ts';
+import { agentSettings, agentsOn, currentOrg, initProject, listOrgIds, loadOrg, paths, pauseLimits, roles, roleWords, runtimeUse, saveAgentSettings, savePermissions, saveSubscription, wordsIn, type Org } from './project.ts';
 import { notifierFromEnv, push } from './notify.ts';
 import { onlyOwnPages } from './origin.ts';
 import { occupancy } from './memory-budget.ts';
 import { loadMemory } from './memory.ts';
-import { getQuota, heldBy, listQuota, sinceReset } from './quota.ts';
+import { heldBy, listQuota, sinceReset } from './quota.ts';
 import { skillRoutes } from './skill-api.ts';
 import { usageReport } from './usage.ts';
 import { runningNow } from './progress.ts';
@@ -42,9 +42,9 @@ import { MAX_ANSWER, readyMade, suggest, type Pace } from './suggest.ts';
 import { KINDS } from './kinds.ts';
 import { underReview } from './reviews.ts';
 import { usualFor, usualReview } from './routing.ts';
-import { addRuntime, runtimes } from './runtimes/catalog.ts';
+import { addRuntime, runtimes, specOf } from './runtimes/catalog.ts';
 import { which } from './runtimes/program.ts';
-import { abilitiesOf, addSubscription, brokenWhy, canLead, listSubscriptions, loginCommand, modelsOf, nameOf, orderSubscriptions, removeSubscription, renameSubscription } from './subscriptions.ts';
+import { abilitiesOf, addSubscription, brokenWhy, canLead, isSignedIn, listSubscriptions, loginCommand, modelsOf, nameOf, orderSubscriptions, removeSubscription, renameSubscription, vendorOf } from './subscriptions.ts';
 import type { Scheduler } from './scheduler.ts';
 import {
   activeProjects,
@@ -88,7 +88,16 @@ const LOOK_FOR_MS = 20_000;
 
 // Every command line tool that can be connected, and whether it is on this machine. The two with an adapter of
 // their own can be moved by a setting, so for them this is not looked up here: /accounts knows.
-const toolsHere = () => Object.fromEntries(Object.entries(runtimes()).map(([id, { acp, ...r }]) => [id, { ...r, ...(acp && { command: acp.join(' '), here: which(acp[0]) !== null, offered: true }) }]));
+const toolsHere = () => Object.fromEntries(Object.entries(runtimes()).map(([id, { acp, env, ...r }]) => [id, { ...r, ...(acp && { command: acp.join(' '), here: isHere(acp[0]), offered: true }) }]));
+// Every page asks, again and again, and there are two dozen of them to look for in every directory of the PATH.
+const looked = new Map<string, { at: number; here: boolean }>();
+function isHere(bin: string): boolean {
+  const last = looked.get(bin);
+  if (last && Date.now() - last.at < 5_000) return last.here;
+  const here = which(bin) !== null;
+  looked.set(bin, { at: Date.now(), here });
+  return here;
+}
 
 // Agents that may run any command reach this server, too. What is the CEO's alone is taken from the dashboard only: a browser says
 // which page sent a request, a command does not. That stops an agent that tries what is at hand, not one set on lying.
@@ -99,7 +108,7 @@ const ONLY_THERE = '只有用户能在看板上做这件事';
 const subscriptionsFor = (org: Org) =>
   listSubscriptions().map(({ id, vendor, name, named, home }) => {
     const limits = pauseLimits(org, id);
-    return { id, vendor, name, named, broken: brokenWhy(id), extra: home !== null, login: loginCommand(id), can: abilitiesOf(id, KINDS, org.permissions.access), models: modelsOf(id), leads: canLead(id), use: runtimeUse(org, id), agents: agentsOn(org, id), pauseAt: { five_hour: limits.pause_at_utilization, seven_day: limits.pause_at_weekly_utilization } };
+    return { id, vendor, name, named, broken: brokenWhy(id), extra: home !== null, login: loginCommand(id), can: abilitiesOf(id, KINDS, org.permissions.access), models: modelsOf(id), leads: canLead(id), ready: isSignedIn(id, org.permissions.access) !== false && !brokenWhy(id), use: runtimeUse(org, id), agents: agentsOn(org, id), pauseAt: { five_hour: limits.pause_at_utilization, seven_day: limits.pause_at_weekly_utilization } };
   });
 
 // The agents' tools (stateless: one server per request, identity from the bearer token).
@@ -111,7 +120,7 @@ function mcpEndpoint(app: express.Express, db: Db, scheduler: Scheduler | null, 
       res.status(401).json({ jsonrpc: '2.0', error: { code: -32001, message: 'unknown agent token' }, id: null });
       return;
     }
-    const server = buildMcpServer(db, agent, scheduler?.askFor(agent).ask, scheduler, previews);
+    const server = buildMcpServer(db, agent, scheduler?.askAs(agent), scheduler, previews);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => {
       void transport.close();
@@ -546,7 +555,8 @@ export function createApp(
       res.status(400).json({ error: String(e?.stderr?.trim() || e?.message || e), ...(e instanceof Trouble && { en: e.en }) });
     }
   };
-  api.get('/new-project', step(() => ({ kits: KITS.map(({ id, label, commands }) => ({ id, label, commands })), folder: shortPath(config.newProjectsDir), system: process.platform, runtimes: toolsHere(), subscriptions: subscriptionsFor(orgLike(undefined)) })));
+  // `quota` and `permissions`: what the page with the subscriptions needs when there is no project yet
+  api.get('/new-project', step(async () => ({ quota: (await listQuota(db)).map((q) => sinceReset(q)), permissions: orgLike(undefined).permissions, kits: KITS.map(({ id, label, commands }) => ({ id, label, commands })), folder: shortPath(config.newProjectsDir), system: process.platform, runtimes: toolsHere(), subscriptions: subscriptionsFor(orgLike(undefined)) })));
   api.get('/folders', step((req) => foldersIn(String(req.query.at ?? ''))));
   api.post('/folders', step((req) => addFolder(String(req.body?.at ?? ''), String(req.body?.name ?? ''))));
   api.post('/new-project', step(async (req) => draftForPage(await lookAt((['repo', 'new'].includes(req.body?.kind) ? req.body.kind : 'folder') as Kind, String(req.body?.where ?? '')))));
@@ -564,18 +574,17 @@ export function createApp(
     if (d.trouble) throw d.trouble;
     const { goal, careful, pace, like } = req.body ?? {};
     const language = languages.find((l) => l === req.body?.language) ?? 'en';
-    const heads = headsFor(language, like);
-    const runtime = heads.archivist.runtime;
+    await scheduler?.accounts(); // who is signed in
+    const { runtime, ...heads } = headsFor(language, like);
     const wishes = { goal: String(goal ?? '').slice(0, MAX_ANSWER), careful: String(careful ?? '').slice(0, MAX_ANSWER), pace: (['save', 'fast'].includes(pace) ? pace : 'normal') as Pace, language };
-    const ask = scheduler?.askOn(runtime);
-    const free = ask && mayStart(orgLike(like), runtime, await getQuota(db, runtime));
+    const asker = await scheduler?.askerFor(orgLike(like), runtime);
     d.asked ??= Promise.resolve();
     // one at a time, so that impatient clicks do not cost a question each
-    const answer = d.asked.then(() => (free ? suggest(ask, d.scan, wishes) : readyMade('quota')));
+    const answer = d.asked.then(() => (!someoneLeads() ? readyMade('nobody') : asker ? suggest(asker.ask, d.scan, wishes) : readyMade('quota')));
     d.asked = answer.then(() => undefined, () => undefined);
     const s = await answer;
     await logEvent(db, null, null, 'team.suggested', { by: s.by, because: s.because, costUsd: s.costUsd, people: s.leads.length });
-    return { ...s, ...heads, leads: s.leads.map((l) => ({ ...l, runtime, model: wishes.pace === 'save' ? 'sonnet' : l.model })), templates: orgTemplates(), maxLevels: MAX_LEVELS };
+    return { ...s, ...heads, leads: s.leads.map((l) => ({ ...l, runtime, model: (wishes.pace === 'save' && specOf(vendorOf(runtime)).plain) || null })), templates: orgTemplates(), maxLevels: MAX_LEVELS, subscriptions: subscriptionsFor(orgLike(like)) };
   }));
   api.post('/new-project/:id/create', step(async (req) => {
     const org = await create(db, String(req.params.id), req.body ?? {}, req.body?.like);
@@ -706,9 +715,8 @@ export function createApp(
     const wish = String(req.body?.wish ?? '').trim();
     if (!wish) return fail(400, '写一句想要什么样子');
     if (wish.length > MAX_WISH) return fail(400, `描述最多 ${MAX_WISH} 个字`);
-    const painter = scheduler?.askFor(agent);
-    if (!painter?.ask) return fail(501, '现在没有能画画的模型');
-    if (!mayStart(loadOrg(agent.project_id), painter.runtime, await getQuota(db, painter.runtime))) return fail(429, 'Claude 额度不够了，或者在设置里停用了');
+    const painter = await scheduler?.askerFor(loadOrg(agent.project_id), agent.runtime);
+    if (!painter) return fail(429, '没有可用的订阅：未登录、已停用，或者额度不够了');
     if (drawing) return fail(409, '上一张还没画完，稍等一下');
     drawing = true;
     try {

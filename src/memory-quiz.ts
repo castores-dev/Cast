@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadMemory, memoryEntries, viewFor, type Memory } from './memory.ts';
 import { paths } from './project.ts';
-import type { Ask } from './runtimes/types.ts';
+import type { Ask, AskRequest } from './runtimes/types.ts';
 
 // Does a whole review (T2, T4) lose anything the agents need? Before it, questions are made from the
 // entries of the memory as it is. A cheap model that sees nothing but the memory answers them; the ones
@@ -11,7 +11,7 @@ import type { Ask } from './runtimes/types.ts';
 const QUESTIONS = 20;
 const CANDIDATES = 34; // the writer skips some of these entries, and the first round drops some questions
 const MAX_OPENED = 3; // topics the model may open for one question, as an agent would
-const [WRITER, READER, JUDGE] = ['sonnet', 'haiku', 'sonnet'] as const;
+const [WRITER, READER, JUDGE] = ['plain', 'small', 'plain'] as const;
 
 type Text = Pick<Memory, 'core' | 'ceo' | 'topics'>;
 export type Question = { id: number; question: string; answer: string; where: string; source: string };
@@ -31,9 +31,9 @@ const list = (item: object) => ({ type: 'object', properties: { items: { type: '
 const item = (properties: object, required = Object.keys(properties)) => ({ type: 'object', properties, required, additionalProperties: false });
 const [int, str, bool] = [{ type: 'integer' }, { type: 'string' }, { type: 'boolean' }];
 
-async function asked<T>(ask: Ask, cost: { usd: number }, model: string, system: string, prompt: string, schema: object): Promise<T[]> {
+async function asked<T>(ask: Ask, cost: { usd: number }, size: AskRequest['size'], system: string, prompt: string, schema: object): Promise<T[]> {
   for (let attempt = 1; ; attempt++) {
-    const r = await ask({ model, system, prompt, schema });
+    const r = await ask({ size, system, prompt, schema });
     cost.usd += r.costUsd;
     if (Array.isArray(r.data?.items)) return r.data.items;
     if (attempt === 2) throw new Error(r.error ?? '模型没有按格式回答');

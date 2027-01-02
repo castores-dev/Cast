@@ -302,11 +302,11 @@ test('a further account: every call of the CLI is pointed at its own directory',
   const claude = new ClaudeCodeRuntime(bin, { CLAUDE_CONFIG_DIR: '/a' });
   assert.equal((await claude.run(req)).unstarted, true, 'it ended without a word');
   assert.deepEqual(used(0), ['/a'], 'a project cannot move it');
-  await Promise.all([claude.account(), claude.probe(), claude.ask({ model: 'm', system: 's', prompt: 'p', schema: {} })]);
+  await Promise.all([claude.account(), claude.probe(), claude.ask({ size: 'plain', system: 's', prompt: 'p', schema: {} })]);
   assert.deepEqual(used(0), ['/a']);
   const codex = new CodexRuntime(bin, { CODEX_HOME: '/b' });
   assert.equal((await codex.run({ ...req, access: 'full' })).unstarted, true); // on Windows nothing else would start without its sandbox
   assert.deepEqual(used(1), ['/b']);
-  await Promise.all([codex.account(), codex.probe()]);
+  await Promise.all([codex.account(), codex.probe(), codex.ask({ size: 'plain', system: 's', prompt: 'p', schema: {} })]);
   assert.deepEqual(used(1), ['/b']);
 });

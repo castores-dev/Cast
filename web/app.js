@@ -325,7 +325,6 @@ async function refresh() {
   state = now;
   // an older coordinator process may not send every field yet
   state.quota ??= [];
-  state.runtimes ??= { claude: { label: 'Claude Code', models: [], efforts: [] } };
   state.settings ??= {};
   state.workers ??= [];
   // director first, then the leads, the archivist last
@@ -700,12 +699,12 @@ function fillRunFields(form, st, main) {
   fillField(form, 'effort', { items: list(rt.efforts), value: st.effort ?? '' });
 }
 
-const settingsOf = (name) => state.settings[name] ?? { runtime: 'claude', model: null, effort: null };
+const settingsOf = (name) => state.settings[name] ?? { runtime: leading(), model: null, effort: null };
 function settingsForm() {
   return `<form id="settings-form" class="settings runs g pad">
     ${runFields()}
     <div class="row"><button class="btn primary" type="submit">${t('保存')}</button><button class="btn" type="button" id="wake">${t('唤醒一次')}</button></div>
-    <div class="muted">${t('保存后从下一轮运行开始生效（写回 {file}）。', { file: `projects/${esc(project)}.yaml` })}${accountChoices().filter((c) => c.vendor === 'claude').length > 1 ? t('换到另一个订阅会开一个新会话，靠交接记录接着做。') : ''}</div>
+    <div class="muted">${t('保存后从下一轮运行开始生效（写回 {file}）。', { file: `projects/${esc(project)}.yaml` })}${accountChoices().length > 1 ? t('换到另一个订阅会开一个新会话，靠交接记录接着做。') : ''}</div>
   </form>`;
 }
 
@@ -1179,7 +1178,7 @@ function editorHtml() {
   const top = {
     ready: () => `<div class="faces">${Figures.PRESETS.map((p, i) => button(`data-look="preset" data-i="${i}" aria-label="${t('形象 {n}', { n: i + 1 })}"`, sameLook(p, spec), Figures.avatar(p))).join('')}</div>`,
     draw: () => `<textarea id="look-wish" rows="2" maxlength="300" aria-label="${t('想要什么样子')}" placeholder="${t('想要什么样子？比如：戴圆眼镜的水獭，蓝色毛衣')}" ${drawing ? 'disabled' : ''}>${esc(wish)}</textarea>
-       <div class="row wish"><button type="button" class="btn" data-look="draw" ${drawing ? 'disabled' : ''}>${drawing ? t('正在画…') : mine ? t('再画一张') : t('画一张')}</button><span class="s">${t('约 10 秒，会用一点 Claude 额度')}</span></div>`,
+       <div class="row wish"><button type="button" class="btn" data-look="draw" ${drawing ? 'disabled' : ''}>${drawing ? t('正在画…') : mine ? t('再画一张') : t('画一张')}</button><span class="s">${t('约 10 秒，会用一点额度')}</span></div>`,
     image: () => `<div class="row"><label class="btn">${t('选一张图片')}<input type="file" id="look-file" accept="image/*" hidden></label></div>
        <p class="s" style="margin-top:8px">${t('喜欢的人物、宠物照片都可以。会裁成方形，只存在你自己的机器上。')}</p>`,
   }[tab]();

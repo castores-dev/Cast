@@ -11,6 +11,8 @@ import { git } from './git.ts';
 import { oneAtATime, openBranch, ownWork, shelveBranch, trunkOf } from './org-code.ts';
 import { areaOf, ARCHIVIST, DIRECTOR, managerOf, MAX_LEVELS, orgProblems, reportsOf, superiorsOf, titleOf } from './org-tree.ts';
 import { wordsFor } from './language.ts';
+import { specOf } from './runtimes/catalog.ts';
+import { isSignedIn, isSubscriptionId, listSubscriptions, vendorOf } from './subscriptions.ts';
 import { checkRunSettings, editOrgFile, leadSchema, loadOrg, orgRev, paths, wordsIn, type LeadConfig, type Org } from './project.ts';
 import {
   closeDecision,
@@ -116,6 +118,14 @@ export function orgDraft(projectId: string) {
 
 // ---- what it would mean ------------------------------------------------------------------
 
+// The model for a newcomer's sub agents: the everyday one of a vendor that has such a model, its own vendor first. It
+// counts for the work that lands there; who gets the work is another matter (routing.ts).
+export function workersFor(runtime: string): LeadConfig['worker'] {
+  const others = listSubscriptions().map((s) => s.id).filter((id) => id !== runtime && isSignedIn(id, 'full') !== false);
+  const its = [runtime, ...others].filter(isSubscriptionId).map(vendorOf).find((v) => specOf(v).plain);
+  return its ? { runtime: its, model: specOf(its).plain } : { runtime };
+}
+
 const readDraft = (input: unknown): Draft => {
   const r = draftSchema.safeParse(input);
   if (!r.success) throw new Error(r.error.issues[0].message);
@@ -127,7 +137,7 @@ function targetOf(now: Org, draft: Draft): Org {
   const leads = draft.leads.map((p) => {
     const old = now.leads.find((l) => l.name === p.name);
     // a newcomer's workers run on the cheaper model unless the lead picks another
-    return { ...(old ?? { allowed_bash: [], worker: { runtime: 'claude', model: 'sonnet' } }), ...p, ...run(p), en: englishOf(old, p) } as LeadConfig;
+    return { ...(old ?? { allowed_bash: [], worker: workersFor(p.runtime) }), ...p, ...run(p), en: englishOf(old, p) } as LeadConfig;
   });
   return {
     ...now,

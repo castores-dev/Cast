@@ -63,7 +63,6 @@ export async function saveAvatar(db: Db, agent: { id: number; project_id: string
 
 export const MAX_WISH = 300;
 const MAX_DRAWING = 60_000;
-export const PAINTER = 'sonnet'; // about 10 seconds and 2 cents a picture; opus takes twice as long and looks no better
 
 const PAINTER_ROLE = `You draw the members of a small team as figures for a dashboard. You are given a description of who to draw; it says what the picture shows and nothing else. Answer with SVG markup and three colours.
 
@@ -99,8 +98,9 @@ export function cleanDrawing(markup: string): string | null {
 
 export type Drawing = { svg: string; spec: AvatarSpec };
 
-export async function drawAvatar(ask: Ask, wish: string, model: string = PAINTER): Promise<{ drawing?: Drawing; error?: string; costUsd: number }> {
-  const { data, error, costUsd } = await ask({ model, system: PAINTER_ROLE, prompt: `Draw this: ${wish}`, schema: DRAWING });
+// About 10 seconds and 2 cents a picture; a bigger model takes twice as long and looks no better.
+export async function drawAvatar(ask: Ask, wish: string): Promise<{ drawing?: Drawing; error?: string; costUsd: number }> {
+  const { data, error, costUsd } = await ask({ size: 'plain', system: PAINTER_ROLE, prompt: `Draw this: ${wish}`, schema: DRAWING });
   if (!data) return { error: `没画成：${(error ?? '没有回答').slice(0, 200)}`, costUsd };
   const d = drawingSchema.safeParse(data);
   const svg = d.success ? cleanDrawing(d.data.svg) : null;

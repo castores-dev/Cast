@@ -17,7 +17,7 @@ Assume that the user has never programmed and knows none of these programs, unti
 
 Ask the user before you:
 
-- install or start anything outside the `castores` folder (Node, Git, Docker, Claude Code);
+- install or start anything outside the `castores` folder (Node, Git, Docker, a coding agent);
 - connect a project: the first report uses their subscription;
 - set up start at login, remote access or push notifications;
 - delete anything, above all the Docker volume.
@@ -37,21 +37,22 @@ Before you install anything, tell the user in plain words and wait for their yes
 
 ## 1. Check the computer
 
-macOS, Linux or Windows 10/11. On Windows, run every command here in Git Bash, which comes with Git for Windows (`C:\Program Files\Git\bin\bash.exe`): the agents need it as well. WSL is not needed.
+macOS, Linux or Windows 10/11. On Windows, run every command here in Git Bash, which comes with Git for Windows (`C:\Program Files\Git\bin\bash.exe`): Claude Code needs it as well. WSL is not needed.
 
 ```bash
 node --version      # 24 or newer
 git --version
 docker info         # must succeed: installed and running
-claude --version    # Claude Code, required
 ```
+
+Cast also needs one coding agent, and it does not matter which: Claude Code, Codex, one from the [list](docs/guide.md#other-clis) (Qwen Code, Kimi Code, CodeBuddy Code, TRAE CLI, GitHub Copilot CLI, Gemini CLI, Grok Build, OpenCode and more) or another CLI that speaks the Agent Client Protocol. You are most likely one of them, and then that is enough. `npm run setup` lists those that it finds. Do not install a further one unless the user asks for it.
 
 | Missing | Fix |
 |---|---|
 | Node 24+ | https://nodejs.org, or the version manager that is there already (`nvm install 24`, `fnm install 24`, `brew install node`) |
 | Git | https://git-scm.com. Windows: Git for Windows, `winget install Git.Git`, then open a new terminal |
 | Docker | macOS and Windows: Docker Desktop, https://docker.com. Linux: Docker Engine with the Compose plugin. **User:** open Docker Desktop once and accept its terms; on Windows it may ask for WSL 2 and a restart. It is only used for the database: see [Without Docker](#without-docker) |
-| Claude Code | `npm install -g @anthropic-ai/claude-code` |
+| A coding agent | Ask which plan or key the user has. Claude, or GLM, Kimi, DeepSeek and the like: `npm install -g @anthropic-ai/claude-code`. ChatGPT: `npm install -g @openai/codex` |
 
 ## 2. Install
 
@@ -66,9 +67,11 @@ npm run setup
 
 `npm run setup` writes `.env` with a random password and free ports, then checks the requirements. It is safe to repeat. Exit code 0: go on. Exit code 1: fix every line marked `✗`, then run it again.
 
-**User:** if `Signed in to Claude Code` is marked `✗`, ask which they have. A paid Claude plan: they run `claude auth login` in a terminal and finish the sign-in in the browser. A plan or key of another vendor, such as GLM, Kimi, DeepSeek or MiniMax: follow [Models of other vendors](docs/guide.md#models-of-other-vendors). You may write the address and the model names into `~/.claude/settings.json`, keeping what is there; the key they enter themselves.
+**User:** if `A coding agent, any one` is marked `✗`, they sign in to one of those listed below it: `claude auth login` or `codex login` in a terminal, then the sign-in in the browser. A plan or key of another vendor, such as GLM, Kimi, DeepSeek or MiniMax: follow [Models of other vendors](docs/guide.md#models-of-other-vendors). You may write the address and the model names into `~/.claude/settings.json`, keeping what is there; the key they enter themselves.
 
-Codex is optional. It takes on work and reviews releases as a second vendor. If the user has a plan: `npm install -g @openai/codex`, then **user:** `codex login`.
+The other tools keep their sign-in for Cast apart and are connected on the dashboard, after step 3 and before step 4: **Settings → Subscriptions → Add an account**. **User:** signs in with the command shown there.
+
+More than one is optional. A second vendor takes on work, too, and reviews what the first one wrote before a release.
 
 ## 3. Start
 
@@ -129,7 +132,7 @@ Leave out `npm run db:up`. `npm run setup` then accepts the database in place of
 
 ## 4. Connect a project
 
-Ask the user which project, and confirm that the first report may use their subscription. If they have none, suggest a new, empty one on the dashboard and ask what they would like to build. Requirements: a Git repository with at least one commit, main branch named `main`.
+At least one subscription must be signed in under **Settings → Subscriptions** on the dashboard. Ask the user which project, and confirm that the first report may use their subscription. If they have none, suggest a new, empty one on the dashboard and ask what they would like to build. Requirements: a Git repository with at least one commit, main branch named `main`.
 
 On the dashboard: **Add project**, choose a Git address, a folder or a new project, check the proposed team, create it.
 
@@ -195,7 +198,7 @@ A change in `.env` counts after a full stop and start.
 | `password authentication failed` | The Docker volume is from an earlier installation with another password. Use the old `.env`, or, only after the user agrees to lose that data, `docker compose down -v` |
 | `The main branch is called …` | Rename it with the user's consent: `git branch -m <old> main` |
 | `This repository does not open` | Git on this computer has no access. **User:** `gh auth login`, or set up an SSH key |
-| Agents do not start | `Signed in to Claude Code` in `npm run setup`, the limits under **Settings → Subscriptions**, and the log |
+| Agents do not start | `A coding agent, any one` in `npm run setup`, the limits under **Settings → Subscriptions**, and the log |
 
 ## Uninstall
 

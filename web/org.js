@@ -119,7 +119,7 @@ function takeOut(name) {
 // An English team gets its English texts for good; for a team that exists, the dashboard's language decides.
 const inLanguage = ({ en, ...p }, language) => (language === 'en' ? { ...p, ...en } : { ...p, en });
 function takeTemplate(x) {
-  const free = accountChoices().find((c) => (c.vendor ?? 'claude') === 'claude' && (c.use ?? 'work') === 'work')?.id ?? 'claude';
+  const free = leading();
   team.leads = x.leads.map((l) => beforeOf(l.name) ? { ...structuredClone(beforeOf(l.name)), reports_to: l.reports_to } : { ...inLanguage(structuredClone(l), team.language ?? LANG), runtime: team.fresh ? team.archivist.runtime : free });
   renderTree();
   window.scrollTo({ top: 0, behavior: 'smooth' });

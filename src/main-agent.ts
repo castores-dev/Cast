@@ -9,11 +9,23 @@ import { brokenWhy, canLead, hasModel, isSignedIn, listSubscriptions, vendorOf }
 // hands back once it can. Which tools can carry a main agent at all they say themselves.
 
 // All that could, the one that should first.
-export function mainOrder(org: Org): string[] {
+export function mainOrder(org: { director: Pick<Org['director'], 'runtime'> }): string[] {
   const all = listSubscriptions().map((s) => s.id).filter(canLead);
   const chosen = org.director.runtime;
   return chosen && all.includes(chosen) ? [chosen, ...all.filter((id) => id !== chosen)] : all;
 }
+
+// The subscription that the others of a new team start on: the first in that order that is on for all work, signed in
+// and can carry an agent. With none of them it is the first of all.
+type Rules = Pick<Org, 'disabled_runtimes' | 'review_only_runtimes'> & { permissions: Pick<Org['permissions'], 'access'>; director: Pick<Org['director'], 'runtime'> };
+export function firstFor(org: Rules): string {
+  const { access } = org.permissions;
+  const on = mainOrder(org).filter((id) => runtimeUse(org, id) === 'full' && !brokenWhy(id));
+  return on.find((id) => isSignedIn(id, access)) ?? on.find((id) => isSignedIn(id, access) === undefined) ?? on[0] ?? listSubscriptions()[0].id;
+}
+
+// Whether any of them is signed in, as far as they have said. Without one there is no team.
+export const someoneLeads = (): boolean => mainOrder({ director: {} }).some((id) => isSignedIn(id, 'full') !== false);
 
 // Why it cannot go on with this one; null: it can.
 export function whyNotOn(org: Org, runtime: string, quota: Map<string, QuotaRow>): 'off' | 'signed-out' | 'broken' | 'limit' | null {

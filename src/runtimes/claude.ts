@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { RateLimitInfo } from '../quota.ts';
+import { ASK_TIMEOUT_MS, modelFor } from './ask.ts';
 import { specOf } from './catalog.ts';
 import { elsewhere, LIMITED_THERE, modelThere, SIGNED_OUT_THERE, TRIES, type Elsewhere } from './claude-elsewhere.ts';
 import { CLAUDE_LIMIT_TEXT, claudeLimitResetAt, parseClaudeRateLimit } from './claude-limits.ts';
@@ -12,7 +13,6 @@ import { cacheEnv, toolsInHome } from './room.ts';
 import { onWindows, start, stop } from './start.ts';
 import type { Account, AskOutcome, AskRequest, Model, ProbeResult, RunOutcome, RunRequest, Runtime } from './types.ts';
 
-const ASK_TIMEOUT_MS = 5 * 60_000;
 const TALK_TIMEOUT_MS = 30_000;
 
 // Without limits nothing is asked and nothing refused. As root Claude Code does not offer that: there the settings name
@@ -302,7 +302,7 @@ ${stderr}`;
   ask(req: AskRequest): Promise<AskOutcome> {
     const { env, there, model } = this.setup();
     const args = [
-      '-p', '--output-format', 'json', '--model', model(req.model), '--system-prompt', req.system, '--json-schema', JSON.stringify(req.schema),
+      '-p', '--output-format', 'json', '--model', model(modelFor('claude', req.size)!), '--system-prompt', req.system, '--json-schema', JSON.stringify(req.schema),
       '--tools', '', '--strict-mcp-config', '--safe-mode', '--no-session-persistence',
       '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
     ];

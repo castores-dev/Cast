@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import type { Db } from './db/pool.ts';
 import { workerRange } from './changes.ts';
-import { git, isBranch, leadBranch, liveRef } from './git.ts';
+import { fetchOrigin, git, isBranch, leadBranch, liveRef } from './git.ts';
 import { Trouble, wordsFor } from './language.ts';
 import { commitRest, heading, isDirect, mark, oneAtATime, shaOf, trunkOf } from './org-code.ts';
 import { DIRECTOR, superiorsOf, titleOf } from './org-tree.ts';
@@ -25,7 +25,7 @@ type Stand = Record<(typeof KEPT)[number], string | null> & { head: string };
 export async function branchesOf(projectId: string): Promise<{ current: string; list: string[] }> {
   const { branch: current } = currentOrg(projectId);
   const { repo } = paths(projectId);
-  const asked = git(repo, 'fetch', 'origin', '--prune').catch(() => undefined);
+  const asked = fetchOrigin(repo).catch(() => undefined);
   await Promise.race([asked, new Promise((r) => setTimeout(r, LOOK_MS).unref())]);
   const all = (await git(repo, 'for-each-ref', '--sort=-committerdate', '--format=%(refname:lstrip=3)', 'refs/remotes/origin')).split('\n');
   return { current, list: [current, ...all.filter((b) => b !== current && b !== 'HEAD' && isBranch(b))] };

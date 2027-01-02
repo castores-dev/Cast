@@ -48,12 +48,12 @@ Object.assign(EN, {
   '统计': 'Statistics', '近 {n} 天': 'Last {n} days', '成员': 'Members', '折算费用': 'Cost at API prices',
   '准确性': 'Accuracy', '退回补充的决策': 'Decisions sent back', '交叉审查发现必须修的问题': 'Cross reviews that found something to fix first', '交叉审查还没有完成，仍要批准？': 'The cross review is not finished yet. Approve anyway?', '立即唤醒': 'Woke at once', '合并唤醒': 'Woke together', '不唤醒': 'Did not wake', '拦截的无效消息': 'Blocked as useless',
   // subscriptions
-  '在终端登录': 'Sign in from a terminal', '在终端设置隔离，需要管理员确认': 'Set up its sandbox from a terminal, as an administrator', '复制': 'Copy', '已复制': 'Copied',
+  '在终端登录': 'Sign in from a terminal', '打开后输入 {word}': 'Then type {word} in it', '打开后按提示登录': 'It then asks you to sign in', '安装说明': 'How to install it', '在终端设置隔离，需要管理员确认': 'Set up its sandbox from a terminal, as an administrator', '复制': 'Copy', '已复制': 'Copied',
   '上限 {at}': 'Limit {at}', '用量上限': 'usage limit',
   '仅审查': 'Reviews only', '名称': 'Name', '用途': 'Use', '移除账号': 'Remove account',
   '调整 {name} 的顺序：第 {i} 位，共 {n} 位，按上下键移动': 'Move {name}: number {i} of {n}, use the up and down keys', '能力': 'Abilities', '编码': 'Code', '审查': 'Reviews', '调研': 'Research', '联网搜索': 'Web search', '生图': 'Pictures',
   '不支持：{kinds}': 'Not supported: {kinds}', '首次使用时识别：{kinds}': 'Found out on first use: {kinds}',
-  '{cli}（未安装）': '{cli} (not installed)', '其他 CLI': 'Another CLI', '启动命令': 'Command', '启动命令，例如：goose acp': 'Command, for example: goose acp',
+  '其他 CLI': 'Another CLI', '启动命令': 'Command', '启动命令，例如：npx -y amp-acp': 'Command, for example: npx -y amp-acp',
   // why a one-off agent runs where it does
   '{name} 仅用于审查': '{name} does reviews only', '{name} 未登录': '{name} is not signed in', '{name} 无法启动': '{name} does not start', '稍后自动重试。如果一直无法启动，请更新或重新安装这个工具。': 'It is tried again in a while. If it still does not start, update the tool or install it again.', '{name} 不支持{kind}': '{name} does not support {kind}', '{name} 已到上限': '{name} has reached its limit', '{name} 是否支持{kind}尚未确认': '{name} may not support {kind}', '{name} 与作者同属一家': '{name} is with the author’s vendor',
   '另有 {n} 个不可用': '{n} more not available', '指定的订阅': 'subscription asked for', '等待用量重置': 'waits for the reset',
@@ -94,7 +94,7 @@ Object.assign(EN, {
   '等待 {n} 个 agent 完成当前步骤，然后换到 {branch}': 'Changing to {branch} when the running steps finish: {n}', '正在换到 {branch}': 'Changing to {branch}', '分支已从 {from} 换到 {to}': 'Branch changed from {from} to {to}', '没有换到 {to}：{why}': 'Not changed to {to}: {why}', '请输入仓库地址': 'Enter the address of the repository', '请选择文件夹': 'Choose a folder', '请输入项目名称': 'Enter a name', '近 90 天 {n} 次提交': 'commits in 90 days: {n}',
   '{n} 个文件未提交': 'uncommitted files: {n}', '{n} 个提交未推送': 'commits not pushed: {n}', '团队无法看到：{what}': 'The team cannot see: {what}', '目标': 'Goal', '例如：增加登录页，并适配手机': 'For example: add a sign-in page and make it work on phones', '不能出错的部分': 'What must not go wrong', '例如：付款、用户数据': 'For example: payments, user data',
   '速度': 'Pace', '节省用量': 'Save usage', '标准': 'Standard', '更快': 'Faster', '团队使用的语言': 'Language of the team',
-  '正在分析…': 'Analysing…', '推荐团队': 'Suggest a team', '用量已到上限，未生成推荐': 'The usage limit is reached, so no suggestion was made', '无法生成推荐，请检查 CLI 登录和网络': 'No suggestion could be made. Check the CLI sign-in and the network',
+  '正在分析…': 'Analysing…', '推荐团队': 'Suggest a team', '还没有能带团队的 CLI，请先登录或接入一个': 'No CLI that can lead a team is signed in yet. Sign in to one or connect one first', '用量已到上限，未生成推荐': 'The usage limit is reached, so no suggestion was made', '无法生成推荐，请检查 CLI 登录和网络': 'No suggestion could be made. Check the CLI sign-in and the network',
   '主 agent 使用的订阅': 'Subscription of the main agent', '推荐的团队': 'Suggested team', '未识别到具体文件，已写入团队规则': 'No files recognised. It is in the rules of the team',
   '权限': 'Permissions', '文件、命令和网络': 'Files, commands, network', '不限制': 'No limits', '只限本项目': 'This project only',
   '只运行指定的命令': 'Listed commands only',
