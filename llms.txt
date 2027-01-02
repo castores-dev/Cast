@@ -6,12 +6,12 @@ To install Cast for a user, follow INSTALL_FOR_AGENTS.md step by step.
 
 ## Docs
 
-- [Installation for agents](https://raw.githubusercontent.com/castores-dev/castores/main/INSTALL_FOR_AGENTS.md): requirements, commands, checks after each step, what to ask the user first
-- [Guide](https://raw.githubusercontent.com/castores-dev/castores/main/docs/guide.md): configuration, remote access, security, subscriptions, architecture, limitations
-- [README](https://raw.githubusercontent.com/castores-dev/castores/main/README.md): what Cast does
+- [Installation for agents](https://raw.githubusercontent.com/castores-dev/Cast/main/INSTALL_FOR_AGENTS.md): requirements, commands, checks after each step, what to ask the user first
+- [Guide](https://raw.githubusercontent.com/castores-dev/Cast/main/docs/guide.md): configuration, remote access, security, subscriptions, architecture, limitations
+- [README](https://raw.githubusercontent.com/castores-dev/Cast/main/README.md): what Cast does
 
 ## Optional
 
-- [中文 README](https://raw.githubusercontent.com/castores-dev/castores/main/README.zh-CN.md)
-- [中文指南](https://raw.githubusercontent.com/castores-dev/castores/main/docs/guide.zh-CN.md)
-- [Security policy](https://raw.githubusercontent.com/castores-dev/castores/main/SECURITY.md)
+- [中文 README](https://raw.githubusercontent.com/castores-dev/Cast/main/README.zh-CN.md)
+- [中文指南](https://raw.githubusercontent.com/castores-dev/Cast/main/docs/guide.zh-CN.md)
+- [Security policy](https://raw.githubusercontent.com/castores-dev/Cast/main/SECURITY.md)

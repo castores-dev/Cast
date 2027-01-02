@@ -5,6 +5,8 @@
 <p align="center"><sub>Short for Castores</sub></p>
 
 <p align="center">
+  <a href="https://github.com/castores-dev/Cast/releases/latest"><img src="https://img.shields.io/github/v/release/castores-dev/Cast?label=release" alt="Latest release" /></a>
+  <a href="https://github.com/castores-dev/Cast/actions/workflows/test.yml"><img src="https://img.shields.io/github/actions/workflow/status/castores-dev/Cast/test.yml?branch=main&label=tests" alt="Tests" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT" /></a>
   <img src="https://img.shields.io/badge/node-24%2B-339933?logo=nodedotjs&logoColor=white" alt="Node 24+" />
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey" alt="Platforms: macOS, Windows, Linux" />
@@ -41,7 +43,7 @@ No programming and no commands to know. Three steps:
 **2. Copy this text, paste it and press Enter:**
 
 ```text
-Install Cast for me: https://github.com/castores-dev/castores
+Install Cast for me: https://github.com/castores-dev/Cast
 Follow INSTALL_FOR_AGENTS.md in that repository.
 ```
 
@@ -59,7 +61,7 @@ At the end it gives you an address. Open it in your browser and type your first 
 Requires macOS, Windows or Linux, [Node](https://nodejs.org) 24+, [Git](https://git-scm.com) (on Windows: Git for Windows), [Docker](https://docker.com), and [Claude Code](https://code.claude.com), signed in with a paid plan or [running on another vendor's model](docs/guide.md#models-of-other-vendors) such as GLM, Kimi or DeepSeek.
 
 ```bash
-git clone https://github.com/castores-dev/castores.git
+git clone https://github.com/castores-dev/Cast.git castores
 cd castores
 npm install
 npm run setup    # checks requirements, writes .env
@@ -91,13 +93,13 @@ Send requests to the main agent, with text, images or PDFs. It splits the work a
 
 ### Shared Context Across Vendors
 
-Agents of different vendors work on one project from the same curated memory. Each task carries its own acceptance criteria and context. Only the result comes back.
+Agents of different vendors work on one project from the same curated memory. Each task carries its own acceptance criteria and context. Only the result comes back. With two vendors or more, one reviews the code of the other.
 
 [Architecture →](docs/guide.md#architecture)
 
 </td>
 <td width="50%">
-<img src="docs/images/release.jpg" alt="Release with test results, commits and a review by Codex" />
+<img src="docs/images/release.jpg" alt="Release decision with test results and a review by Codex" />
 </td>
 </tr>
 <tr>
@@ -115,9 +117,23 @@ Options, trade-offs, effort and a recommendation in one place. By default, every
 <tr>
 <td width="50%" valign="middle">
 
+### Point at What to Change
+
+Open the finished page next to the conversation, at the size of a computer or a phone. Click the part you mean and write what should change: the agent gets its place and a picture. Agents open a page and check it themselves before they ask you to look.
+
+[Preview →](docs/guide.md#projects)
+
+</td>
+<td width="50%">
+<img src="docs/images/preview.jpg" alt="Preview at phone size, with an orange line around the chosen note" />
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
 ### All Your Subscriptions
 
-Several vendors, several accounts each, with the official CLIs and your own sign-in. Drag them into order: each task goes to the first one that can do it. Live usage, and a limit for each 5-hour and 7-day window.
+Several vendors, several accounts each, with the official CLIs and your own sign-in. Drag them into order: each task goes to the first one that can do it. Live usage, and a limit for each 5-hour and 7-day window. No Claude account? Use the models of GLM, Kimi, DeepSeek and others.
 
 [Subscriptions →](docs/guide.md#subscriptions)
 
@@ -147,7 +163,10 @@ The same page on your phone, over your own Tailscale network. Send a request, ch
 - **Team proposal:** A team that fits the project, based on its folders, sizes and commit history.
 - **Shared memory:** Project knowledge in a Git repository, reviewed by an archivist and kept within a token budget.
 - **Per-agent settings:** Subscription, model and effort.
+- **Skills:** From a folder, a `SKILL.md` or a GitHub link, for all projects or a single one.
 - **Permissions:** This project only by default. For each project: listed commands only, or no limits. Releases after your approval, or automatic.
+- **Release warnings:** The decision says where a release would make a phone number, an e-mail or street address, an identity card number or a key public.
+- **Branches:** Change the branch of the repository below the message field. What is not live yet is kept for its branch and comes back with it.
 - **Usage report:** Turns, cost at API prices and context size per agent.
 - **English and Chinese:** For the dashboard and for the team.
 
@@ -163,9 +182,9 @@ The same page on your phone, over your own Tailscale network. Send a request, ch
 
 - Agents run under your user account and can run any command inside a project. **Settings → Permissions** changes that. Use Cast with projects you trust. [Security →](docs/guide.md#security)
 - The dashboard has no login and listens on your computer only, unless you turn on remote access.
-- Cast 0.3 is an early release. [Limitations →](docs/guide.md#limitations)
+- Cast is an early release. [Limitations →](docs/guide.md#limitations)
 - Not affiliated with, endorsed by or supported by Anthropic or OpenAI.
 
 ## More
 
-[Guide](docs/guide.md) · [Security policy](SECURITY.md) · [Issues](https://github.com/castores-dev/castores/issues) · [Developing](docs/guide.md#developing) · [MIT License](LICENSE)
+[Guide](docs/guide.md) · [Security policy](SECURITY.md) · [Releases](https://github.com/castores-dev/Cast/releases) · [Issues](https://github.com/castores-dev/Cast/issues) · [Developing](docs/guide.md#developing) · [MIT License](LICENSE)

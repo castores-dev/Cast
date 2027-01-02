@@ -228,7 +228,7 @@ Cast 与以上各厂商无隶属关系，也未获其认可或支持。
 
 ## 当前限制
 
-Cast 0.3 是早期版本，目前在 macOS 上用于一个生产项目的日常开发。
+Cast 是早期版本，目前在 macOS 上用于一个生产项目的日常开发。
 
 - 上线直接推送到当前分支，计划支持 Pull Request。
 - 在 Windows 上，以及除 Claude Code 外的工具在 Linux 上，**只限本项目**主要靠规则，系统不会阻止命令打开项目外的文件。
@@ -249,4 +249,4 @@ npm run typecheck
 
 测试使用模拟 Agent，搭配真实的 Git、PostgreSQL 和 MCP，不消耗额度。看板文案以中文编写，英文翻译位于 `web/desk/words.js` 和 `web/i18n.js`。
 
-欢迎提交 [Issue](https://github.com/castores-dev/castores/issues) 和 Pull Request。
+欢迎提交 [Issue](https://github.com/castores-dev/Cast/issues) 和 Pull Request。

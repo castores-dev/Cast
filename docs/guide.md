@@ -228,7 +228,7 @@ Cast is not affiliated with, endorsed by or supported by any of these vendors.
 
 ## Limitations
 
-Cast 0.3 is an early release, used daily on macOS with one production project.
+Cast is an early release, used daily on macOS with one production project.
 
 - Releases push straight to the current branch. Pull requests are planned.
 - On Windows, and on Linux for every tool but Claude Code, **This project only** is mostly a rule: the system does not stop a command from opening files outside the project.
@@ -250,4 +250,4 @@ npm run typecheck
 
 Tests use a mock agent runtime with real Git, PostgreSQL and MCP. They consume no quota. Dashboard strings are written in Chinese and translated in `web/desk/words.js` and `web/i18n.js`.
 
-[Issues](https://github.com/castores-dev/castores/issues) and pull requests are welcome.
+[Issues](https://github.com/castores-dev/Cast/issues) and pull requests are welcome.

@@ -2,7 +2,7 @@
 
 For a coding agent (Claude Code, Codex or any other) whose user asked it to install Cast. People can follow it too.
 
-Cast, in full Castores, is a local coordinator for coding agents. The repository, the folder and the settings are named `castores`. It runs on the user's computer as one Node process with a PostgreSQL database in Docker, starts the official CLIs under the user's own subscriptions, and serves a dashboard on `127.0.0.1`. Source: https://github.com/castores-dev/castores (MIT).
+Cast, in full Castores, is a local coordinator for coding agents. The folder and the settings are named `castores`. It runs on the user's computer as one Node process with a PostgreSQL database in Docker, starts the official CLIs under the user's own subscriptions, and serves a dashboard on `127.0.0.1`. Source: https://github.com/castores-dev/Cast (MIT).
 
 Talk to the user in their language. Say in one sentence what each step does. Run the commands yourself and hand over only the steps marked **user**.
 
@@ -58,7 +58,7 @@ claude --version    # Claude Code, required
 Choose a folder with the user, for example their home or code folder. Do not install into another repository.
 
 ```bash
-git clone https://github.com/castores-dev/castores.git
+git clone https://github.com/castores-dev/Cast.git castores
 cd castores
 npm install
 npm run setup

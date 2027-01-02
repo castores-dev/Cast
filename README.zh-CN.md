@@ -5,6 +5,8 @@
 <p align="center"><sub>全名 Castores</sub></p>
 
 <p align="center">
+  <a href="https://github.com/castores-dev/Cast/releases/latest"><img src="https://img.shields.io/github/v/release/castores-dev/Cast?label=release" alt="最新版本" /></a>
+  <a href="https://github.com/castores-dev/Cast/actions/workflows/test.yml"><img src="https://img.shields.io/github/actions/workflow/status/castores-dev/Cast/test.yml?branch=main&label=tests" alt="自动化测试" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="许可证：MIT" /></a>
   <img src="https://img.shields.io/badge/node-24%2B-339933?logo=nodedotjs&logoColor=white" alt="Node 24+" />
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey" alt="平台：macOS、Windows、Linux" />
@@ -41,7 +43,7 @@
 **2. 把下面这段话复制给它，按回车：**
 
 ```text
-帮我安装 Cast：https://github.com/castores-dev/castores
+帮我安装 Cast：https://github.com/castores-dev/Cast
 按仓库里的 INSTALL_FOR_AGENTS.md 操作。
 ```
 
@@ -59,7 +61,7 @@
 需要 macOS、Windows 或 Linux、[Node](https://nodejs.org) 24+、[Git](https://git-scm.com)（Windows 上为 Git for Windows）、[Docker](https://docker.com)，以及 [Claude Code](https://code.claude.com)。不需要 Claude 账号：Claude Code 可以登录付费套餐，也可以[接入智谱、Kimi、DeepSeek 等模型](docs/guide.zh-CN.md#其他厂商的模型)。
 
 ```bash
-git clone https://github.com/castores-dev/castores.git
+git clone https://github.com/castores-dev/Cast.git castores
 cd castores
 npm install
 npm run setup    # 检查环境，生成 .env
@@ -91,13 +93,13 @@ npm start
 
 ### 跨厂商共享上下文
 
-不同厂商的 Agent 基于同一份项目记忆协作。每个任务自带验收标准和所需上下文，只回传结果。
+不同厂商的 Agent 基于同一份项目记忆协作。每个任务自带验收标准和所需上下文，只回传结果。接入两家以上时，一家写的代码由另一家审查。
 
 [架构 →](docs/guide.zh-CN.md#架构)
 
 </td>
 <td width="50%">
-<img src="docs/images/zh/release.jpg" alt="部署确认：测试结果、提交记录和 Codex 的交叉审查" />
+<img src="docs/images/zh/release.jpg" alt="部署确认：测试结果和 Codex 的审查结论" />
 </td>
 </tr>
 <tr>
@@ -115,9 +117,23 @@ npm start
 <tr>
 <td width="50%" valign="middle">
 
+### 点哪里，改哪里
+
+在对话旁边打开做好的网页，可切换电脑和手机尺寸。点一下要改的地方，写上要求，位置和截图会一起发给 Agent。Agent 请你查看之前，会先自己打开检查。
+
+[预览 →](docs/guide.zh-CN.md#项目)
+
+</td>
+<td width="50%">
+<img src="docs/images/zh/preview.jpg" alt="手机尺寸的预览，选中的一条笔记带有橙色边框" />
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
 ### 用上全部订阅
 
-支持多家厂商，每家可接入多个账号。使用官方 CLI 和你自己的登录。拖动排序，任务交给最靠前、能完成它的订阅。用量实时显示，5 小时和 7 天窗口分别设上限。
+支持多家厂商，每家可接入多个账号。使用官方 CLI 和你自己的登录。拖动排序，任务交给最靠前、能完成它的订阅。用量实时显示，5 小时和 7 天窗口分别设上限。没有 Claude 账号，也可以使用智谱、Kimi、DeepSeek 等模型。
 
 [订阅 →](docs/guide.zh-CN.md#订阅)
 
@@ -147,7 +163,10 @@ npm start
 - **团队推荐：** 根据目录结构、文件大小和提交历史，推荐适合项目的团队。
 - **共同记忆：** 项目知识保存在 Git 仓库中，由档案员审核，篇幅受 token 预算限制。
 - **独立配置：** 为每个 Agent 设置订阅、模型和思考强度。
+- **Skill：** 从文件夹、`SKILL.md` 或 GitHub 链接添加，用于全部项目或单个项目。
 - **权限：** 默认只限本项目，可按项目收紧为只运行指定的命令，或改为不限制；上线可选每次批准或自动进行。
+- **上线提醒：** 上线会公开电话、邮箱、住址、身份证号或密钥时，决策中会标明位置。
+- **换分支：** 在输入框下方切换仓库的分支。未上线的工作按分支保存，换回来时恢复。
 - **用量统计：** 每个 Agent 的轮数、按 API 价格折算的花费和上下文大小。
 - **中英双语：** 看板和团队输出均支持中文与英文。
 
@@ -163,9 +182,9 @@ npm start
 
 - Agent 以你的系统用户身份运行，可以在项目里运行任何命令。权限在**设置 → 权限**中调整。请仅用于可信项目。[安全 →](docs/guide.zh-CN.md#安全)
 - 看板没有登录验证，默认仅限本机访问，开启远程访问后除外。
-- Cast 0.3 是早期版本。[当前限制 →](docs/guide.zh-CN.md#当前限制)
+- Cast 是早期版本。[当前限制 →](docs/guide.zh-CN.md#当前限制)
 - 与 Anthropic、OpenAI 无隶属关系，也未获其认可或支持。
 
 ## 更多
 
-[使用指南](docs/guide.zh-CN.md) · [安全政策](SECURITY.md) · [Issues](https://github.com/castores-dev/castores/issues) · [开发](docs/guide.zh-CN.md#开发) · [MIT 许可证](LICENSE)
+[使用指南](docs/guide.zh-CN.md) · [安全政策](SECURITY.md) · [更新记录](https://github.com/castores-dev/Cast/releases) · [Issues](https://github.com/castores-dev/Cast/issues) · [开发](docs/guide.zh-CN.md#开发) · [MIT 许可证](LICENSE)
